@@ -1,0 +1,3 @@
+-r requirements.txt
+langchain-google-genai==4.5.3
+google-genai==3.6.1

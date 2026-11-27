@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Component
 @ConditionalOnProperty(name = "easyjob.nacos.enabled", havingValue = "true")
@@ -22,6 +23,7 @@ class BlogNacosRegistration {
 
     private final NacosDiscovery nacos;
     private final String advertiseHost;
+    private final ReentrantLock registrationLock = new ReentrantLock();
     private int port;
     private String ip;
     private boolean ready;
@@ -34,20 +36,40 @@ class BlogNacosRegistration {
     }
 
     @EventListener
-    synchronized void capturePort(WebServerInitializedEvent event) {
-        if (!"management".equals(event.getApplicationContext().getServerNamespace())) {
+    void capturePort(WebServerInitializedEvent event) {
+        if ("management".equals(event.getApplicationContext().getServerNamespace())) {
+            return;
+        }
+        registrationLock.lock();
+        try {
             port = event.getWebServer().getPort();
+        } finally {
+            registrationLock.unlock();
         }
     }
 
     @EventListener
-    synchronized void start(ApplicationReadyEvent event) {
-        ready = true;
-        renew();
+    void start(ApplicationReadyEvent event) {
+        registrationLock.lock();
+        try {
+            ready = true;
+            registerOrRenew();
+        } finally {
+            registrationLock.unlock();
+        }
     }
 
     @Scheduled(fixedDelay = 5000)
-    synchronized void renew() {
+    void renew() {
+        registrationLock.lock();
+        try {
+            registerOrRenew();
+        } finally {
+            registrationLock.unlock();
+        }
+    }
+
+    private void registerOrRenew() {
         if (!ready || port == 0) {
             return;
         }
@@ -70,15 +92,20 @@ class BlogNacosRegistration {
     }
 
     @PreDestroy
-    synchronized void stop() {
-        ready = false;
-        if (ip != null) {
-            try {
-                nacos.deregister(NacosDiscovery.BLOG_SERVICE, ip, port);
-            } catch (RuntimeException exception) {
-                LOG.warn("Nacos deregistration failed, the ephemeral instance will expire ({})",
-                        exception.getClass().getSimpleName());
+    void stop() {
+        registrationLock.lock();
+        try {
+            ready = false;
+            if (ip != null) {
+                try {
+                    nacos.deregister(NacosDiscovery.BLOG_SERVICE, ip, port);
+                } catch (RuntimeException exception) {
+                    LOG.warn("Nacos deregistration failed, the ephemeral instance will expire ({})",
+                            exception.getClass().getSimpleName());
+                }
             }
+        } finally {
+            registrationLock.unlock();
         }
     }
 }

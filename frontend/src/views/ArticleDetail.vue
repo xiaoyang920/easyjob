@@ -152,10 +152,18 @@
               </SpaceIcon>
               <span class="count">{{ article.likeCount || 0 }}</span>
             </button>
-            <button class="action-btn coin-btn" @click="toggleCoin">
-              <svg class="action-icon" viewBox="0 0 1024 1024">
-                <path d="M488.727273 396.8V314.181818h-139.636364a23.272727 23.272727 0 0 1 0-46.545454h325.818182a23.272727 23.272727 0 1 1 0 46.545454h-139.636364v82.618182A232.727273 232.727273 0 0 1 744.727273 628.363636v23.272728a23.272727 23.272727 0 1 1-46.545455 0v-23.272728a186.181818 186.181818 0 0 0-162.909091-184.785454V791.272727a23.272727 23.272727 0 1 1-46.545454 0V443.578182A186.181818 186.181818 0 0 0 325.818182 628.363636v23.272728a23.272727 23.272727 0 1 1-46.545455 0v-23.272728a232.727273 232.727273 0 0 1 209.454546-231.563636zM512 977.454545C254.929455 977.454545 46.545455 769.070545 46.545455 512S254.929455 46.545455 512 46.545455s465.454545 208.384 465.454545 465.454545-208.384 465.454545-465.454545 465.454545z m0-46.545454a418.909091 418.909091 0 1 0 0-837.818182 418.909091 418.909091 0 0 0 0 837.818182z" fill="currentColor"/>
-              </svg>
+            <button
+              :class="['action-btn coin-btn', { active: (article.userCoinedCount || 0) > 0 }]"
+              :aria-pressed="(article.userCoinedCount || 0) > 0"
+              :aria-label="(article.userCoinedCount || 0) > 0 ? `已投 ${article.userCoinedCount} 枚硬币` : '投币'"
+              :title="(article.userCoinedCount || 0) > 0 ? `已投 ${article.userCoinedCount} 枚` : '给文章投币'"
+              @click="toggleCoin"
+            >
+              <SpaceIcon site name="coin" :active="(article.userCoinedCount || 0) > 0">
+                <svg class="action-icon" viewBox="0 0 1024 1024">
+                  <path d="M488.727273 396.8V314.181818h-139.636364a23.272727 23.272727 0 0 1 0-46.545454h325.818182a23.272727 23.272727 0 1 1 0 46.545454h-139.636364v82.618182A232.727273 232.727273 0 0 1 744.727273 628.363636v23.272728a23.272727 23.272727 0 1 1-46.545455 0v-23.272728a186.181818 186.181818 0 0 0-162.909091-184.785454V791.272727a23.272727 23.272727 0 1 1-46.545454 0V443.578182A186.181818 186.181818 0 0 0 325.818182 628.363636v23.272728a23.272727 23.272727 0 1 1-46.545455 0v-23.272728a232.727273 232.727273 0 0 1 209.454546-231.563636zM512 977.454545C254.929455 977.454545 46.545455 769.070545 46.545455 512S254.929455 46.545455 512 46.545455s465.454545 208.384 465.454545 465.454545-208.384 465.454545-465.454545 465.454545z m0-46.545454a418.909091 418.909091 0 1 0 0-837.818182 418.909091 418.909091 0 0 0 0 837.818182z" fill="currentColor"/>
+                </svg>
+              </SpaceIcon>
               <span class="count">{{ article.coinCount || 0 }}</span>
             </button>
             <button :class="['action-btn collect-btn', { active: article.hasCollected }]" :disabled="collectPending" :aria-busy="collectPending" :aria-pressed="!!article.hasCollected" aria-label="收藏" @click="toggleCollect">
@@ -167,9 +175,11 @@
               <span class="count">{{ article.collectCount || 0 }}</span>
             </button>
             <button type="button" class="action-btn share-btn" aria-label="分享文章" aria-haspopup="dialog" :aria-expanded="shareFriendOpen" @click="shareArticle">
-              <svg class="action-icon" viewBox="0 0 1236 1024">
-                <path fill="currentColor" d="M741.743 1018.343c-28.287 0-50.917-11.315-73.547-28.288-22.63-22.63-39.602-50.917-39.602-84.862V792.044c-124.464 0-328.133 33.945-435.624 181.039-16.973 28.287-56.575 45.26-90.52 50.917H85.478C28.903 1012.685-5.042 961.768 0.616 905.193c28.287-243.27 113.15-418.652 260.243-537.458 107.492-84.862 231.956-130.122 367.735-141.437V118.807c0-50.917 22.63-96.177 67.89-113.15C736.086-5.657 781.345 0 815.29 33.945l362.077 367.735c28.288 22.63 45.26 56.574 50.918 96.176 5.657 39.603-5.658 79.205-33.945 107.492-5.658 5.658-11.315 16.972-22.63 22.63l-350.762 356.42c-22.63 22.63-50.918 33.945-79.205 33.945z m-90.52-339.448h90.52v226.298l356.42-367.734 5.658-5.658c5.657-5.657 5.657-16.972 5.657-22.63 0-11.315-5.657-16.972-11.315-22.63l-5.657-5.657-356.42-362.077V333.79l-79.205 5.658c-118.806 0-231.956 39.602-328.132 113.149-113.15 90.519-186.696 237.613-209.326 429.967 141.436-175.382 390.364-203.669 531.8-203.669z"/>
-              </svg>
+              <SpaceIcon site name="link">
+                <svg class="action-icon" viewBox="0 0 1236 1024">
+                  <path fill="currentColor" d="M741.743 1018.343c-28.287 0-50.917-11.315-73.547-28.288-22.63-22.63-39.602-50.917-39.602-84.862V792.044c-124.464 0-328.133 33.945-435.624 181.039-16.973 28.287-56.575 45.26-90.52 50.917H85.478C28.903 1012.685-5.042 961.768 0.616 905.193c28.287-243.27 113.15-418.652 260.243-537.458 107.492-84.862 231.956-130.122 367.735-141.437V118.807c0-50.917 22.63-96.177 67.89-113.15C736.086-5.657 781.345 0 815.29 33.945l362.077 367.735c28.288 22.63 45.26 56.574 50.918 96.176 5.657 39.603-5.658 79.205-33.945 107.492-5.658 5.658-11.315 16.972-22.63 22.63l-350.762 356.42c-22.63 22.63-50.918 33.945-79.205 33.945z m-90.52-339.448h90.52v226.298l356.42-367.734 5.658-5.658c5.657-5.657 5.657-16.972 5.657-22.63 0-11.315-5.657-16.972-11.315-22.63l-5.657-5.657-356.42-362.077V333.79l-79.205 5.658c-118.806 0-231.956 39.602-328.132 113.149-113.15 90.519-186.696 237.613-209.326 429.967 141.436-175.382 390.364-203.669 531.8-203.669z"/>
+                </svg>
+              </SpaceIcon>
               <span>分享</span><span class="count">{{ shareCount || 0 }}</span>
             </button>
           </div>
@@ -312,6 +322,15 @@
     </el-dialog>
 
     <ShareArticleDialog v-model="shareFriendOpen" :article-id="String(article.articleId || route.params.id || '')" :allow-friend-share="!article.requiredLevel && article.canReadFull !== false" @copy-link="copyArticleLink" @sent="recordArticleShare(3,$event)" />
+    <ArticleCoinDialog
+      :key="String(article.articleId || route.params.id || '')"
+      v-model:open="coinDialogOpen"
+      :article-id="String(article.articleId || route.params.id || '')"
+      :user-coined-count="article.userCoinedCount || 0"
+      :is-original="Number(article.isOriginal) === 1"
+      :has-liked="!!article.hasLiked"
+      @coined="handleArticleCoined"
+    />
     <!-- 登录弹窗 -->
     <el-dialog v-model="showLoginDialog" title="" :width="dialogWidth" :close-on-click-modal="true" class="modern-dialog ej-dialog" append-to-body>
       <LoginForm @success="handleLoginSuccess" @switchToRegister="switchToRegister" />
@@ -326,6 +345,7 @@
 
 <script setup lang="ts">
 import ShareArticleDialog from '@/components/ShareArticleDialog.vue'
+import ArticleCoinDialog, { type CoinResult } from '@/components/ArticleCoinDialog.vue'
 import { trackEffectiveReading } from '@/utils/effectiveReading'
 import ReadingProgress from '@/components/ReadingProgress.vue'
 import { ReadingHeartbeatPump, readingDuration, type ReadingProgress as Progress } from '@/utils/readingGrowth'
@@ -374,6 +394,7 @@ const article = ref<any>({
   likeCount: 0,
   collectCount: 0,
   coinCount: 0,
+  userCoinedCount: 0,
   hasLiked: false,
   hasCollected: false,
   summary: '',
@@ -804,9 +825,29 @@ async function toggleCollect() {
   }
 }
 
-// 投币（暂无后端接口，留作占位）
-async function toggleCoin() {
-  alert('投币功能开发中~')
+const coinDialogOpen = ref(false)
+// 投币
+function toggleCoin() {
+  if (!checkLogin()) return
+  const authorId = String(article.value.authorId || article.value.userId || '')
+  if (authorId && String(myUserId.value || '') === authorId) {
+    ElMessage.warning('不能给自己的文章投币')
+    return
+  }
+  if ((article.value.userCoinedCount || 0) > 0) {
+    ElMessage.info(`你已给这篇文章投过 ${article.value.userCoinedCount} 枚硬币`)
+    return
+  }
+  coinDialogOpen.value = true
+}
+
+function handleArticleCoined(result: CoinResult) {
+  article.value.coinCount = result.articleCoinCount
+  article.value.userCoinedCount = result.userCoinedCount
+  article.value.hasLiked = result.liked
+  article.value.likeCount = result.likeCount
+  const bonus = result.growthBonusSeconds > 0 ? `，获赠 +${result.growthBonusSeconds} 秒阅读成长` : ''
+  ElMessage.success(`投币成功${bonus}！当前余额 ${result.balance} 枚`)
 }
 
 // 分享文章
@@ -1593,7 +1634,8 @@ html .article-chatroom-dialog .el-dialog__headerbtn .el-icon { font-size:20px; f
 }
 
 /* 投币 */
-.action-btn.coin-btn:hover {
+.action-btn.coin-btn:hover,
+.action-btn.coin-btn.active {
   color: #daa520;
 }
 

@@ -1,8 +1,19 @@
-import axios from 'axios'
+import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios'
 import { ensureAccessToken, recoverAccessToken, expireSession, waitForLogout } from './authSession'
 import { traceIdFrom } from './traceId'
 
 type AuthConfig = import('axios').InternalAxiosRequestConfig & { _authRetried?: boolean; _authUser?: string | null }
+type ApiResponse<T> = { code: number; data: T; message: string; status?: string | number }
+type BodylessMethod = <T = any, R = ApiResponse<T>, D = any>(url: string, config?: AxiosRequestConfig<D>) => Promise<R>
+type BodyMethod = <T = any, R = ApiResponse<T>, D = any>(url: string, data?: D, config?: AxiosRequestConfig<D>) => Promise<R>
+type Request = Omit<AxiosInstance, 'get' | 'delete' | 'post' | 'put' | 'patch'> & {
+  <T = any, R = ApiResponse<T>, D = any>(config: AxiosRequestConfig<D>): Promise<R>
+  get: BodylessMethod
+  delete: BodylessMethod
+  post: BodyMethod
+  put: BodyMethod
+  patch: BodyMethod
+}
 
 async function retryAuth(config: AuthConfig) {
   if (config.url?.startsWith('/auth/')) throw new Error('登录信息不正确或已过期')
@@ -16,12 +27,14 @@ async function retryAuth(config: AuthConfig) {
   return request(config)
 }
 
-const request = axios.create({
+const client = axios.create({
   // 无论是开发还是生产，统一使用 /api 前缀
   // 生产环境下，它会请求 http://你的服务器IP/api/... 并由 Nginx 转发到 8080
   baseURL: '/api', 
   timeout: 10000
 })
+// This instance unwraps AxiosResponse in its response interceptor.
+const request = client as Request
 
 // 请求拦截器 - 自动添加token
 request.interceptors.request.use(

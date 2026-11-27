@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import { readFile, writeFile, mkdir, mkdtemp, copyFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const require = createRequire(join(root, 'frontend/package.json'))
@@ -17,7 +18,7 @@ const html = `<!doctype html><meta charset="utf-8"><title>浏览器适配验收<
 <label>姓名<input id="name" aria-label="姓名"></label>
 <button id="dropdown">民族</button><div id="menu" hidden><div class="choice" id="han">汉族</div></div>
 <p id="chosen">尚未选择</p><p id="input-state">尚未填写</p>
-<form action="/chat" target="_blank"><textarea name="question" aria-label="问题"></textarea><button id="send">发送</button></form>
+<form action="/chat" target="_blank"><input type="hidden" name="action" value=""><textarea name="question" aria-label="问题"></textarea><button id="send">发送</button></form>
 <button id="disabled" disabled>不可点击</button>
 <button type="button" id="icon-only"><svg width="10" height="10"><path d="M0 5 L10 5"/></svg></button>
 <div id="shadow"></div><canvas width="150" height="60"></canvas>
@@ -29,7 +30,7 @@ document.querySelector('textarea').onkeydown=e=>{if(e.key==='Enter'){e.preventDe
 document.querySelector('canvas').onclick=e=>{const r=e.target.getBoundingClientRect();
 if(e.clientX>r.x&&e.clientX<r.right&&e.clientY>r.y&&e.clientY<r.bottom)document.querySelector('#chosen').textContent='画布已点击'};
 const shadow=document.querySelector('#shadow').attachShadow({mode:'open'});
-shadow.innerHTML='<style>input,button{font:20px sans-serif;padding:12px}</style><input aria-label="影子输入"><button>影子按钮</button><p>等待操作</p>';
+shadow.innerHTML='<style>input,button{font:20px sans-serif;padding:12px}</style><input aria-label="影子输入"><span id="shadow-label" hidden>影子按钮</span><button aria-labelledby="shadow-label">✓</button><p>等待操作</p>';
 shadow.querySelector('input').oninput=e=>shadow.querySelector('p').textContent=e.target.value;
 shadow.querySelector('button').onclick=()=>shadow.querySelector('p').textContent='影子按钮已点击';
 </script>`
@@ -68,7 +69,7 @@ beforeEach(async () => {
   await worker.evaluate(async origin => {
     const tab = (await chrome.tabs.query({})).find(tab => tab.url === origin + '/')
     active = { site: 'https://easyjob.test', tabId: tab.id, origin, documentId: null,
-      shot: null, activation: 0, ready: false, expires: Date.now() + 60000, tabs: new Set() }
+      shot: null, controlId: crypto.randomUUID(), ready: false, expires: Date.now() + 60000, tabs: new Set() }
   }, origin)
 })
 
@@ -78,7 +79,9 @@ after(async () => {
 })
 
 async function action(value) {
-  return worker.evaluate(action => operate(active, { action, deadlineMs: Date.now() + 8000 }), value)
+  return worker.evaluate(action => operate(active, {
+    action, runId: active.runId, deadlineMs: Date.now() + Math.max(8000, (action.durationMs || 0) + 4000),
+  }), value)
 }
 async function point(selector) {
   const box = await page.locator(selector).boundingBox()
@@ -93,6 +96,237 @@ async function visual(selector) {
   return action({ kind: 'click_at', shotId: shot.shotId, ...await point(selector) })
 }
 
+test('background open, switch, screenshot and click preserve the user tab and input focus', async () => {
+  const userPage = page
+  const userField = userPage.locator('#name')
+  await userPage.bringToFront()
+  await userField.focus()
+  await userField.evaluate(input => {
+    window.focusLosses = 0
+    window.addEventListener('blur', () => window.focusLosses++)
+    input.addEventListener('blur', () => window.focusLosses++)
+  })
+  await worker.evaluate(() => { active.ready = true })
+  const openedPage = context.waitForEvent('page')
+  const opened = await action({ kind: 'open', url: origin + '/?task=background' })
+  assert.equal(opened.status, 'ok')
+  page = await openedPage
+  await action({ kind: 'tabs' })
+  assert.equal((await action({ kind: 'switch', tabId: opened.snapshot.tabId })).status, 'ok')
+  const [clicked] = await Promise.all([visual('canvas'), userPage.keyboard.type('持续输入', { delay: 90 })])
+  assert.equal(clicked.status, 'ok')
+  assert.match(clicked.snapshot.text, /画布已点击/)
+  assert.equal(await userField.inputValue(), '持续输入')
+  assert.equal(await userPage.evaluate(() => window.focusLosses), 0)
+  assert.equal((await worker.evaluate(() => chrome.tabs.query({ active: true })))[0].url, origin + '/')
+  assert.equal(await userPage.locator('[data-easyjob-ai-cursor]').count(), 0)
+  assert.equal(await page.locator('[data-easyjob-ai-cursor]').count(), 1)
+})
+
+test('trusted interaction on the task page hands control to the user and invalidates the screenshot', async () => {
+  const shot = await action({ kind: 'capture' })
+  assert.equal(shot.status, 'ok')
+  await page.locator('#name').click()
+  const result = await action({ kind: 'click_at', shotId: shot.shotId, ...await point('#dropdown') })
+  assert.equal(result.status, 'user_takeover')
+  assert.equal(await page.locator('#menu').isVisible(), false)
+})
+
+test('same run resumes once after takeover during submit and preserves a manually edited field', async () => {
+  const runId = '06e36086-3074-4112-b09f-984a434a3b3f'
+  await worker.evaluate(runId => {
+    active.runId = runId
+    active.browserResume = true
+    active.pauseEvents = true
+    active.receipts = new Map()
+    globalThis.testFrames = []
+    active.socket = { readyState: WebSocket.OPEN, send: raw => testFrames.push(JSON.parse(raw)), close() {} }
+  }, runId)
+  await page.locator('form').evaluate(form => {
+    window.submissions = 0
+    form.addEventListener('submit', event => { event.preventDefault(); window.submissions++ })
+  })
+  const { snapshot } = await action({ kind: 'observe' })
+  const submit = snapshot.buttons.find(button => button.label === '发送')
+  const actionId = 'S'.repeat(43)
+  const click = worker.evaluate(({ snapshotId, elementId, actionId }) => receive(active, JSON.stringify({
+    type: 'action', runId: active.runId, actionId, deadlineMs: Date.now() + 8000,
+    action: { kind: 'press', snapshotId, elementId },
+  })), { snapshotId: snapshot.id, elementId: submit.id, actionId })
+  await page.waitForFunction(() => window.submissions === 1)
+  await page.locator('#name').click()
+  await page.locator('#name').pressSequentially('Edited')
+  await click
+  const frames = await worker.evaluate(() => testFrames)
+  const takeover = frames.find(frame => frame.type === 'user_takeover')
+  const receipt = frames.find(frame => frame.actionId === actionId)
+  assert.equal(takeover.runId, runId)
+  assert.equal(receipt.status, 'user_takeover')
+  assert.equal(receipt.effectUnknown, true)
+  assert.equal(receipt.pauseId, takeover.pauseId)
+  const previousControl = await worker.evaluate(() => active.controlId)
+  // React/Vue may replace the original DOM node during an edit.
+  await page.locator('#name').evaluate(node => node.replaceWith(node.cloneNode(true)))
+  assert.equal((await action({ kind: 'resume', pauseId: takeover.pauseId })).status, 'ok')
+  assert.equal((await action({ kind: 'resume', pauseId: takeover.pauseId })).status, 'denied')
+  assert.notEqual(await worker.evaluate(() => active.controlId), previousControl)
+  assert.equal(await worker.evaluate(() => active.runId), runId)
+  const fresh = (await action({ kind: 'observe' })).snapshot
+  const edited = fresh.fields.find(field => field.label === '姓名')
+  assert.equal(edited.userEdited, true)
+  assert.equal((await action({ kind: 'fill', snapshotId: fresh.id,
+    fields: [{ elementId: edited.id, text: 'Overwrite' }] })).status, 'user_edited_field')
+  const latest = (await action({ kind: 'observe' })).snapshot
+  const sendAgain = latest.buttons.find(button => button.label === '发送')
+  const cursor = page.locator('[data-easyjob-ai-cursor]')
+  assert.equal((await action({ kind: 'press', snapshotId: latest.id, elementId: sendAgain.id })).status, 'submission_unconfirmed')
+  assert.equal(await cursor.count(), 0)
+  assert.equal((await visual('#send')).status, 'submission_unconfirmed')
+  assert.equal(await cursor.count(), 0)
+  assert.equal((await visual('#name')).status, 'user_edited_field')
+  assert.equal(await cursor.count(), 0)
+  const otherField = latest.fields.find(field => field.label === '问题')
+  assert.equal((await action({ kind: 'fill', snapshotId: latest.id,
+    fields: [{ elementId: otherField.id, text: 'Keep working' }] })).status, 'ok')
+  assert.equal(await page.locator('textarea').inputValue(), 'Keep working')
+  assert.equal(await page.evaluate(() => window.submissions), 1)
+  assert.equal(await page.locator('#name').inputValue(), 'Edited')
+})
+
+test('looking and scrolling do not take over, and the fill cursor stays until this run finishes', async () => {
+  const { snapshot } = await action({ kind: 'observe' })
+  const field = snapshot.fields.find(item => item.label === '姓名')
+  await page.mouse.wheel(0, 40)
+  const filled = await action({ kind: 'fill', snapshotId: snapshot.id,
+    fields: [{ elementId: field.id, text: '测试名称' }] })
+  assert.equal(filled.status, 'ok')
+  const cursor = page.locator('[data-easyjob-ai-cursor]')
+  assert.equal(await cursor.count(), 1)
+  await sleep(1350)
+  assert.equal(await cursor.count(), 1)
+  const controlId = await worker.evaluate(() => active.controlId)
+  await worker.evaluate(() => {
+    active.runId = 'run-2'
+    return receive(active, JSON.stringify({ type: 'run_finished', runId: 'run-1' }))
+  })
+  assert.equal(await cursor.count(), 1)
+  assert.equal(await worker.evaluate(() => active.controlId), controlId)
+  await worker.evaluate(() => receive(active, JSON.stringify({ type: 'run_finished', runId: 'run-2' })))
+  await cursor.waitFor({ state: 'detached' })
+  assert.notEqual(await worker.evaluate(() => active.controlId), controlId)
+})
+
+test('a DOM press reports the cursor tip coordinates even when the page root is transformed', async () => {
+  await page.locator('#dropdown').evaluate(button => {
+    document.documentElement.style.cssText = 'transform:translate(76px,42px) scale(.8);transform-origin:0 0;zoom:1.25'
+    button.addEventListener('click', event => {
+      window.easyJobClick = { x: event.clientX, y: event.clientY }
+    })
+  })
+  const { snapshot } = await action({ kind: 'observe' })
+  const button = snapshot.buttons.find(item => item.label === '民族')
+  const result = await action({ kind: 'press', snapshotId: snapshot.id, elementId: button.id })
+  assert.equal(result.status, 'ok')
+  assert.equal(await page.locator('#menu').isVisible(), true)
+  const { tip, click, target } = await page.locator('#dropdown').evaluate(button => {
+    const cursor = document.querySelector('[data-easyjob-ai-cursor]').getBoundingClientRect()
+    const rect = button.getBoundingClientRect()
+    return { tip: { x: cursor.x, y: cursor.y }, click: window.easyJobClick,
+      target: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } }
+  })
+  for (const axis of ['x', 'y']) {
+    assert.ok(Math.abs(click[axis] - target[axis]) < 1, 'click should use the verified point on the target')
+    assert.ok(Math.abs(tip[axis] - click[axis]) < 1, 'cursor tip should use the same viewport point as the click')
+  }
+  await page.evaluate(() => { document.body.style.minHeight = '3000px'; window.scrollBy(0, 300) })
+  await page.locator('[data-easyjob-ai-cursor]').waitFor({ state: 'detached' })
+})
+
+test('visual click and cursor use the visible screenshot bounds under pinch zoom', async () => {
+  const cdp = await context.newCDPSession(page)
+  try {
+    await page.locator('canvas').evaluate(canvas => {
+      canvas.style.cssText = 'position:fixed;left:180px;top:120px'
+      canvas.addEventListener('click', event => { window.easyJobClick = { x: event.clientX, y: event.clientY } })
+    })
+    await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 })
+    const shot = await action({ kind: 'capture' })
+    assert.equal(shot.status, 'ok')
+    const { point: center, rect } = await page.locator('canvas').evaluate(canvas => {
+      const rect = canvas.getBoundingClientRect()
+      const view = visualViewport
+      return { point: { x: (rect.x + rect.width / 2 - view.offsetLeft) / view.width,
+        y: (rect.y + rect.height / 2 - view.offsetTop) / view.height }, rect: rect.toJSON() }
+    })
+    const result = await action({ kind: 'click_at', shotId: shot.shotId, ...center })
+    assert.equal(result.status, 'ok')
+    assert.match(result.snapshot.text, /画布已点击/)
+    const { click, tip } = await page.evaluate(() => {
+      const box = document.querySelector('[data-easyjob-ai-cursor]').getBoundingClientRect()
+      return { click: window.easyJobClick, tip: { x: box.x, y: box.y } }
+    })
+    assert.ok(Math.abs(click.x - (rect.x + rect.width / 2)) < 1)
+    assert.ok(Math.abs(click.y - (rect.y + rect.height / 2)) < 1)
+    assert.ok(Math.abs(tip.x - click.x) < 1 && Math.abs(tip.y - click.y) < 1)
+  } finally {
+    await cdp.detach()
+  }
+})
+
+test('the next observation follows a late site popup after a regular button returns', async () => {
+  await page.locator('#dropdown').evaluate(button => {
+    button.onclick = () => { setTimeout(() => window.open('/chat', '_blank'), 1200) }
+  })
+  const { snapshot } = await action({ kind: 'observe' })
+  const button = snapshot.buttons.find(button => button.label === '民族')
+  const clicked = await action({ kind: 'press', snapshotId: snapshot.id, elementId: button.id })
+  assert.equal(clicked.status, 'ok')
+  assert.equal(clicked.snapshot.tabId, snapshot.tabId)
+  const opened = await action({ kind: 'wait', durationMs: 2000 })
+  assert.equal(opened.status, 'opened_tab')
+  assert.match(opened.snapshot.text, /问题已收到/)
+})
+
+test('a late popup restores the tab it displaced without waiting for another action', async () => {
+  const userPage = page
+  const created = context.waitForEvent('page')
+  const task = await action({ kind: 'open', url: origin + '/?task=delayed-popup' })
+  page = await created
+  await userPage.bringToFront()
+  const other = await context.newPage()
+  await other.goto(origin + '/?user=other')
+  await userPage.bringToFront()
+  await page.locator('#dropdown').evaluate(button => {
+    button.onclick = () => { setTimeout(() => window.open('/chat', '_blank'), 1100) }
+  })
+  const button = task.snapshot.buttons.find(item => item.label === '民族')
+  await worker.evaluate(() => {
+    globalThis.popupActivations = []
+    globalThis.trackPopupActivation = ({ tabId }) => popupActivations.push(tabId)
+    chrome.tabs.onActivated.addListener(trackPopupActivation)
+  })
+  const clicked = await action({ kind: 'press', snapshotId: task.snapshot.id, elementId: button.id })
+  assert.equal(clicked.status, 'ok')
+  await other.bringToFront()
+  const popup = await context.waitForEvent('page')
+  await popup.waitForURL(origin + '/chat')
+  const { otherId, popupId } = await worker.evaluate(async ({ otherUrl, popupUrl }) => {
+    const tabs = await chrome.tabs.query({})
+    return { otherId: tabs.find(tab => tab.url === otherUrl)?.id, popupId: tabs.find(tab => tab.url === popupUrl)?.id }
+  }, { otherUrl: other.url(), popupUrl: popup.url() })
+  let activations
+  for (let attempt = 0; attempt < 15; attempt += 1) {
+    activations = await worker.evaluate(() => popupActivations.slice())
+    if (activations.indexOf(popupId) >= 0 && activations.at(-1) === otherId) break
+    await sleep(35)
+  }
+  await worker.evaluate(() => chrome.tabs.onActivated.removeListener(trackPopupActivation))
+  assert.ok(popupId)
+  assert.deepEqual(activations.slice(activations.indexOf(popupId)), [popupId, otherId])
+  assert.equal((await worker.evaluate(() => chrome.tabs.query({ active: true })))[0].url, other.url())
+  assert.equal((await action({ kind: 'observe' })).status, 'opened_tab')
+})
+
 test('keyboard Enter sends from an observed input and follows its new tab', async () => {
   const observed = await action({ kind: 'observe' })
   assert.ok(observed.snapshot.buttons.some(button => button.label === '未命名图标按钮'))
@@ -103,6 +337,11 @@ test('keyboard Enter sends from an observed input and follows its new tab', asyn
   assert.equal(denied.status, 'denied')
   const stale = await action({ kind: 'keypress', snapshotId: 'old', elementId: field.id, key: 'Enter' })
   assert.equal(stale.status, 'stale_snapshot')
+  await page.locator('form').evaluate(form => { form.setAttribute('action', 'https://outside.example.test/') })
+  const crossOrigin = await action({ kind: 'observe' })
+  const blocked = await action({ kind: 'keypress', snapshotId: crossOrigin.snapshot.id, elementId: field.id, key: 'Enter' })
+  assert.equal(blocked.status, 'denied')
+  await page.locator('form').evaluate(form => { form.setAttribute('action', '/chat') })
   const current = await action({ kind: 'observe' })
   const sent = await action({ kind: 'keypress', snapshotId: current.snapshot.id, elementId: field.id, key: 'Enter' })
   assert.equal(sent.status, 'opened_tab')
@@ -139,6 +378,7 @@ test('open shadow DOM controls can be filled and visually clicked', async () => 
   const observed = await action({ kind: 'observe' })
   const field = observed.snapshot.fields.find(field => field.label === '影子输入')
   assert.ok(field)
+  assert.ok(observed.snapshot.buttons.some(button => button.label === '影子按钮'))
   const filled = await action({ kind: 'fill', snapshotId: observed.snapshot.id,
     fields: [{ elementId: field.id, text: '框架状态已更新' }] })
   assert.equal(filled.status, 'ok')
@@ -159,6 +399,113 @@ test('a changed target invalidates the screenshot and never clicks its replaceme
   assert.equal(await page.locator('#menu').isVisible(), false)
 })
 
+test('hidden frames and an unrelated text update do not invalidate a visual click', async () => {
+  await page.evaluate(() => {
+    const frame = document.createElement('iframe')
+    frame.style.cssText = 'width:0;height:0;border:0;position:absolute'
+    document.body.append(frame)
+  })
+  const shot = await action({ kind: 'capture' })
+  assert.equal(shot.status, 'ok')
+  await page.locator('#input-state').evaluate(node => { node.textContent = '其他区域已更新' })
+  await page.evaluate(() => document.body.classList.add('unrelated-toast-open'))
+  assert.equal((await action({ kind: 'click_at', shotId: shot.shotId, ...await point('#dropdown') })).status, 'ok')
+  assert.equal(await page.locator('#menu').isVisible(), true)
+  await page.locator('iframe').evaluate(node => { node.style.cssText = 'width:100px;height:100px;position:fixed;inset:0' })
+  assert.equal((await action({ kind: 'capture' })).status, 'sensitive_viewport')
+})
+
+test('observes editor and portal text, scrolls within the main panel and waits for visible feedback', async () => {
+  await page.evaluate(() => {
+    document.body.innerHTML = `<main style="height:900px;overflow:auto"><div style="height:1500px">
+      <div contenteditable aria-label="聊天输入" style="min-height:30px"></div>
+      <p id="feedback" style="margin-top:1000px">等待结果</p></div></main>
+      <div role="dialog" style="position:fixed;right:0;top:0">正文在外层的弹窗</div>`
+  })
+  const observed = await action({ kind: 'observe' })
+  assert.match(observed.snapshot.text, /正文在外层的弹窗/)
+  assert.ok(observed.snapshot.scroll.remaining > 0)
+  const editor = observed.snapshot.fields.find(field => field.label === '聊天输入')
+  assert.equal(editor.type, 'contenteditable')
+  const filled = await action({ kind: 'fill', snapshotId: observed.snapshot.id,
+    fields: [{ elementId: editor.id, text: '测试聊天内容' }] })
+  assert.equal(filled.status, 'ok')
+  assert.equal(await page.locator('[contenteditable]').textContent(), '测试聊天内容')
+  assert.doesNotMatch(filled.snapshot.text, /测试聊天内容/)
+  const scrolled = await action({ kind: 'scroll', dy: 700 })
+  assert.equal(scrolled.status, 'ok')
+  assert.match(scrolled.snapshot.text, /等待结果/)
+  assert.ok(scrolled.snapshot.scroll.top > 0)
+  assert.ok(scrolled.snapshot.scroll.remaining < observed.snapshot.scroll.remaining)
+  assert.equal(await page.evaluate(() => window.scrollY), 0)
+  assert.equal((await action({ kind: 'wait', durationMs: 100 })).status, 'invalid_wait_duration')
+  assert.equal((await action({ kind: 'wait', durationMs: 10001 })).status, 'invalid_wait_duration')
+  assert.equal((await action({ kind: 'wait', durationMs: 250 })).status, 'wait_unchanged')
+  await page.locator('#feedback').evaluate(node => {
+    setTimeout(() => { node.textContent = '已收到回复' }, 450)
+  })
+  const updated = await action({ kind: 'wait', durationMs: 1600 })
+  assert.equal(updated.status, 'wait_settled')
+  assert.match(updated.snapshot.text, /已收到回复/)
+  await page.locator('#feedback').evaluate(node => {
+    const chunks = ['第一段', '第一段，第二段', '第一段，第二段，完整结论']
+    chunks.forEach((text, index) => setTimeout(() => { node.textContent = text }, 150 + index * 250))
+  })
+  const streamed = await action({ kind: 'wait', durationMs: 3000 })
+  assert.equal(streamed.status, 'wait_settled')
+  assert.match(streamed.snapshot.text, /第一段，第二段，完整结论/)
+  await page.locator('#feedback').evaluate(node => {
+    for (let i = 1; i <= 8; i++) {
+      setTimeout(() => { node.textContent = `持续生成中 ${i}` }, i * 150)
+    }
+  })
+  const stillStreaming = await action({ kind: 'wait', durationMs: 900 })
+  assert.equal(stillStreaming.status, 'wait_changed')
+  assert.match(stillStreaming.snapshot.text, /持续生成中/)
+})
+
+test('follows a same-origin pagination link and excludes links with sensitive query parameters', async () => {
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('afterbegin', '<a href="/chat?page=2">第二页</a> <a href="/chat?token=private">敏感链接</a>')
+  })
+  const observed = await action({ kind: 'observe' })
+  assert.equal(observed.snapshot.links.some(link => link.label === '敏感链接'), false)
+  const next = observed.snapshot.links.find(link => link.label === '第二页')
+  const opened = await action({ kind: 'click', snapshotId: observed.snapshot.id, elementId: next.id })
+  assert.equal(opened.status, 'ok')
+  assert.equal(new URL(page.url()).search, '?page=2')
+})
+
+test('opens an observed blank-target link in the background and preserves its source', async () => {
+  await page.evaluate(() => document.body.insertAdjacentHTML('afterbegin',
+    '<a target="_blank" href="/chat?page=3">在新标签页打开</a>'))
+  const { snapshot } = await action({ kind: 'observe' })
+  const link = snapshot.links.find(item => item.label === '在新标签页打开')
+  const opened = await action({ kind: 'click', snapshotId: snapshot.id, elementId: link.id })
+  assert.equal(opened.status, 'opened_tab')
+  assert.notEqual(opened.snapshot.tabId, snapshot.tabId)
+  assert.equal(page.url(), origin + '/')
+  assert.equal((await worker.evaluate(() => chrome.tabs.query({ active: true })))[0].url, page.url())
+})
+
+test('an oversized screenshot is retried at lower JPEG quality', async () => {
+  await worker.evaluate(() => {
+    globalThis.originalScreenshot = chrome.debugger.sendCommand
+    globalThis.captureQualities = []
+    chrome.debugger.sendCommand = (target, method, params) => {
+      captureQualities.push(params.quality)
+      return captureQualities.length === 1 ? Promise.resolve({ data: 'A'.repeat(790001) }) :
+        originalScreenshot(target, method, params)
+    }
+  })
+  try {
+    assert.equal((await action({ kind: 'capture' })).status, 'ok')
+    assert.deepEqual(await worker.evaluate(() => captureQualities), [60, 35])
+  } finally {
+    await worker.evaluate(() => { chrome.debugger.sendCommand = originalScreenshot })
+    await action({ kind: 'discard_capture' })
+  }
+})
 test('disabled controls are not activated and screenshot handles are single use', async () => {
   const shot = await action({ kind: 'capture' })
   const result = await action({ kind: 'click_at', shotId: shot.shotId, ...await point('#disabled') })
@@ -167,9 +514,25 @@ test('disabled controls are not activated and screenshot handles are single use'
   assert.equal(repeat.status, 'stale_snapshot')
 })
 
+test('a stuck screenshot releases the debugger and leaves DOM actions available', async () => {
+  await worker.evaluate(() => {
+    globalThis.originalScreenshot = chrome.debugger.sendCommand
+    chrome.debugger.sendCommand = () => new Promise(() => {})
+  })
+  try {
+    const result = await worker.evaluate(() =>
+      operate(active, { action: { kind: 'capture' }, deadlineMs: Date.now() + 1600 }))
+    assert.equal(result.status, 'capture_unavailable')
+    assert.equal(await worker.evaluate(() => active.captureTarget), null)
+  } finally {
+    await worker.evaluate(() => { chrome.debugger.sendCommand = originalScreenshot })
+  }
+  assert.equal((await action({ kind: 'observe' })).status, 'ok')
+})
+
 test('sensitive fields block screenshots even inside open shadow DOM', async () => {
   await page.locator('#shadow input').evaluate(node => { node.type = 'password' })
-  assert.equal((await action({ kind: 'capture' })).status, 'denied')
+  assert.equal((await action({ kind: 'capture' })).status, 'sensitive_viewport')
 })
 
 test('canvas clicks still work and return an updated observation', async () => {
@@ -185,6 +548,40 @@ test('ordinary page screenshot is available for a real visual-model smoke test',
   await writeFile(join(root, 'temp/browser-vision-fixture.json'), JSON.stringify({
     image: shot.image, target, width: 1200, height: 1100,
   }))
+})
+
+test('clears the EasyJob AI tab group across child tabs and disconnects', async () => {
+  await page.evaluate(() => document.body.insertAdjacentHTML('afterbegin',
+    '<a target="_blank" href="/chat?page=4">新标签页</a>'))
+  await worker.evaluate(async () => {
+    active.ready = true
+    active.socket = { close() {} }
+    refreshControlIndicator()
+    await indicatorUpdate
+  })
+  const beforeGroups = await worker.evaluate(() => chrome.tabGroups.query({ title: CONTROL_GROUP_TITLE, color: 'purple' }))
+  assert.equal(beforeGroups.length, 1)
+
+  const { snapshot } = await action({ kind: 'observe' })
+  const link = snapshot.links.find(item => item.label === '新标签页')
+  const opened = await action({ kind: 'click', snapshotId: snapshot.id, elementId: link.id })
+  assert.equal(opened.status, 'opened_tab')
+  await worker.evaluate(() => indicatorUpdate)
+
+  const afterSwitch = await worker.evaluate(async () => {
+    const groups = await chrome.tabGroups.query({ title: CONTROL_GROUP_TITLE, color: 'purple' })
+    const members = groups.length ? await chrome.tabs.query({ groupId: groups[0].id }) : []
+    return { groupCount: groups.length, memberIds: members.map(tab => tab.id), activeTabId: active.tabId }
+  })
+  assert.equal(afterSwitch.groupCount, 1)
+  assert.deepEqual(afterSwitch.memberIds, [afterSwitch.activeTabId])
+
+  await worker.evaluate(async () => {
+    stop(active)
+    await indicatorUpdate
+  })
+  const afterStop = await worker.evaluate(() => chrome.tabGroups.query({ title: CONTROL_GROUP_TITLE, color: 'purple' }))
+  assert.equal(afterStop.length, 0)
 })
 
 test('live model locates a dropdown, chooses its option, and submits into a new tab', {

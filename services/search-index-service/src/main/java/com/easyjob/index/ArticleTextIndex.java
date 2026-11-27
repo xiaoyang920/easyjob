@@ -3,6 +3,7 @@ package com.easyjob.index;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import co.elastic.clients.json.JsonData;
+import com.easyjob.constants.ArticleTitlePinyinSchema;
 import com.easyjob.dto.ArticleEsDTO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -14,7 +15,7 @@ import java.io.IOException;
 @Component
 @RequiredArgsConstructor
 public class ArticleTextIndex {
-    private static final String INDEX_NAME = "article";
+    static final String INDEX_NAME = "article";
     private final ElasticsearchClient client;
 
     /**
@@ -22,6 +23,10 @@ public class ArticleTextIndex {
      * @param articleEsDTO 文章索引文档
      */
     public void saveDoc(ArticleEsDTO articleEsDTO){
+        ArticleTitlePinyin pinyin = ArticleTitlePinyin.fromTitle(articleEsDTO.getTitle());
+        articleEsDTO.setTitlePinyin(pinyin.full());
+        articleEsDTO.setTitlePinyinInitials(pinyin.initials());
+        articleEsDTO.setTitlePinyinVersion(ArticleTitlePinyinSchema.VERSION);
         try {
 
             String docId = articleEsDTO.getArticleId().toString();

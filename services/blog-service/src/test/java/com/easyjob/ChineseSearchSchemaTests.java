@@ -19,6 +19,9 @@ class ChineseSearchSchemaTests {
         assertEquals(old.path("title").path("fields").path("keyword"), current.path("title").path("fields").path("keyword"));
         assertEquals(old.path("articleId"), current.path("articleId"));
         assertEquals(old.path("tags"), current.path("tags"));
+        assertEquals("keyword", current.path("titlePinyin").path("type").asText());
+        assertEquals("keyword", current.path("titlePinyinInitials").path("type").asText());
+        assertEquals("byte", current.path("titlePinyinVersion").path("type").asText());
         for (String field : new String[]{"title", "summary", "content"}) {
             assertEquals("easyjob_zh_search", current.path(field).at("/fields/zh/search_analyzer").asText());
             assertEquals(old.path(field).path("analyzer"), current.path(field).path("analyzer"));

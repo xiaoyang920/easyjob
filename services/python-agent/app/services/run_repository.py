@@ -63,7 +63,7 @@ class RunRepository:
             AND NOT EXISTS (SELECT 1 FROM agent_run newer WHERE newer.conversation_id=r.conversation_id
                 AND newer.user_id=:uid AND (newer.created_at>r.created_at
                 OR (newer.created_at=r.created_at AND newer.run_id>r.run_id)))
-            ORDER BY (r.status IN ('running','awaiting_approval')) DESC,r.updated_at DESC LIMIT 100''', {'uid': uid})
+            ORDER BY (r.status IN ('running','awaiting_approval','awaiting_browser_resume')) DESC,r.updated_at DESC LIMIT 100''', {'uid': uid})
         return [dict(row._mapping) for row in rows]
 
     async def bind_admission(self, run_id, token, ticket):
@@ -74,7 +74,7 @@ class RunRepository:
 
     async def release_admission(self, run_id):
         await self.db.execute('''DELETE l FROM agent_execution_lease l JOIN agent_run r ON l.ticket=r.execution_token
-            WHERE r.run_id=:rid AND r.status IN ('succeeded','awaiting_approval','failed','expired','cancelled')''', {'rid': run_id})
+            WHERE r.run_id=:rid AND r.status IN ('succeeded','awaiting_approval','awaiting_browser_resume','failed','expired','cancelled')''', {'rid': run_id})
 
     async def renew_executor(self, run_id, token):
         # A delayed/old process cannot revive an expired lease or extend the run deadline.
@@ -133,9 +133,9 @@ class RunRepository:
                     (deadline<=UTC_TIMESTAMP(6) OR (status='running' AND executor_lease_until<=UTC_TIMESTAMP(6))) AS expired FROM agent_run
                     WHERE run_id=:rid FOR UPDATE""", {"rid": active._mapping["run_id"]})
                 current_values = dict(current._mapping) if current else {}
-                if current and current._mapping["status"] in ("running", "awaiting_approval"):
+                if current and current._mapping["status"] in ("running", "awaiting_approval", "awaiting_browser_resume"):
                     if not current_values["expired"] or current_values["draft_article_id"] is not None or current_values.get('draft_commit'):
-                        raise HTTPException(409, "当前会话已有运行或待处理审批")
+                        raise HTTPException(409, "当前会话已有正在执行或等待处理的任务")
                     # Expiration fences old executors; a committed draft must
                     # still be reconciled instead of opening a new run.
                     await self.db.execute("""UPDATE agent_run SET status='expired', updated_at=UTC_TIMESTAMP(6)
@@ -187,6 +187,34 @@ class RunRepository:
                 WHERE run_id=:rid""", {"rid": run_id, "token": token, "ttl": settings.RUN_TIMEOUT_SECONDS, "lease": settings.EXECUTOR_LEASE_SECONDS})
             await self.bind_auth(run_id,uid)
             return await self.get(run_id)
+
+    async def claim_browser_resume(self, cid, uid, rid, pause_id):
+        async with self.db.transaction():
+            await self._lock_conversation(cid, uid)
+            row = await self.db.fetch_one("""SELECT run_id FROM agent_run WHERE run_id=:rid
+                AND conversation_id=:cid AND user_id=:uid AND status='awaiting_browser_resume'
+                AND deadline>UTC_TIMESTAMP(6)
+                AND JSON_UNQUOTE(JSON_EXTRACT(result_json,'$.interrupted.pauseId'))=:pause_id FOR UPDATE""",
+                {'rid': rid, 'cid': cid, 'uid': uid, 'pause_id': pause_id})
+            if not row:
+                raise HTTPException(409, '这次浏览器暂停已处理或授权已过期')
+            await self.db.execute("""UPDATE agent_run SET status='running', execution_token=:token,
+                result_json=JSON_REMOVE(result_json,'$.interrupted'),
+                deadline=TIMESTAMPADD(SECOND,:ttl,UTC_TIMESTAMP(6)),
+                executor_lease_until=TIMESTAMPADD(SECOND,:lease,UTC_TIMESTAMP(6)), updated_at=UTC_TIMESTAMP(6)
+                WHERE run_id=:rid""", {'rid': rid, 'token': str(uuid4()), 'ttl': settings.RUN_TIMEOUT_SECONDS,
+                                      'lease': settings.EXECUTOR_LEASE_SECONDS})
+            await self.bind_auth(rid, uid)
+            return await self.get(rid)
+
+    async def expire_browser_pause(self, cid, uid, rid, pause_id):
+        async with self.db.transaction():
+            await self._lock_conversation(cid, uid)
+            await self.db.execute("""UPDATE agent_run SET status='expired', updated_at=UTC_TIMESTAMP(6)
+                WHERE run_id=:rid AND conversation_id=:cid AND user_id=:uid AND status='awaiting_browser_resume'
+                AND JSON_UNQUOTE(JSON_EXTRACT(result_json,'$.interrupted.pauseId'))=:pause_id""",
+                {'rid': rid, 'cid': cid, 'uid': uid, 'pause_id': pause_id})
+            await self.release_admission(rid)
 
     async def persist_metrics(self, run_id, token, metrics):
         await self.db.execute('''UPDATE agent_run SET result_json=JSON_SET(
@@ -278,11 +306,16 @@ class RunRepository:
             result = {**json.loads(current.get('result_json') or '{}'), **result}
             await self.db.execute("""UPDATE agent_run SET status=:status,result_json=:result,draft_hash=COALESCE(:hash,draft_hash),
                 executor_lease_until=NULL,
-                deadline=IF(:status='awaiting_approval',TIMESTAMPADD(SECOND,:ttl,UTC_TIMESTAMP(6)),deadline),
+                deadline=CASE WHEN :status='awaiting_approval' THEN TIMESTAMPADD(SECOND,:ttl,UTC_TIMESTAMP(6))
+                    WHEN :status='awaiting_browser_resume' THEN TIMESTAMPADD(MICROSECOND,:browser_us,'1970-01-01 00:00:00')
+                    ELSE deadline END,
                 updated_at=UTC_TIMESTAMP(6) WHERE run_id=:rid""",
                 {"rid": run_id, "status": status, "result": json.dumps(result, ensure_ascii=False),
                  "hash": (result.get("interrupted") or {}).get("draftHash"),
+                 "browser_us": (result.get("interrupted") or {}).get('expiresAt', 0) * 1000,
                  "ttl": settings.APPROVAL_TIMEOUT_SECONDS})
+            if status == 'awaiting_browser_resume':
+                await self.release_admission(run_id)
             return result
 
     async def fail(self, run_id, token):
@@ -302,7 +335,7 @@ class RunRepository:
                 (deadline<=UTC_TIMESTAMP(6) OR (status='running' AND executor_lease_until<=UTC_TIMESTAMP(6))) AS expired
                 FROM agent_run WHERE run_id=:rid AND user_id=:uid AND conversation_id=:cid FOR UPDATE""",
                 {'rid': run_id, 'uid': uid, 'cid': cid})
-            if not row or row._mapping['status'] not in ('running', 'awaiting_approval') or not row._mapping['expired'] or row._mapping['draft_article_id'] is not None:
+            if not row or row._mapping['status'] not in ('running', 'awaiting_approval', 'awaiting_browser_resume') or not row._mapping['expired'] or row._mapping['draft_article_id'] is not None:
                 return False
             if await self.db.fetch_val("SELECT JSON_EXTRACT(result_json,'$.draft_commit') FROM agent_run WHERE run_id=:rid", {'rid':run_id}):
                 return False
@@ -311,7 +344,7 @@ class RunRepository:
             await self.release_admission(run_id)
             return True
 
-    async def cancel(self, cid, uid):
+    async def cancel(self, cid, uid, expected_run_id=None):
         async with self.db.transaction():
             await self._lock_conversation(cid, uid)
             row = await self.db.fetch_one("""SELECT * FROM agent_run WHERE conversation_id=:cid
@@ -319,15 +352,18 @@ class RunRepository:
             if not row:
                 return {"status": "idle"}
             run = dict(row._mapping)
+            if expected_run_id and run['run_id'] != expected_run_id:
+                raise HTTPException(409, '任务已更新，请刷新状态')
             if run["draft_article_id"]:
                 return {"status": "draft_saved", "draftArticleId": str(run["draft_article_id"])}
             if json.loads(run.get('result_json') or '{}').get('draft_commit'):
                 return {"status": "saving", "message": "草稿正在保存，完成后可在草稿箱查看"}
-            if run["status"] in ("running", "awaiting_approval"):
+            active = run["status"] in ("running", "awaiting_approval", "awaiting_browser_resume")
+            if active:
                 await self.db.execute("UPDATE agent_run SET status='cancelled',updated_at=UTC_TIMESTAMP(6) WHERE run_id=:rid",
                                       {"rid": run["run_id"]})
                 await self.release_admission(run['run_id'])
-            return {"status": "cancelled" if run["status"] in ("running", "awaiting_approval") else run["status"],
+            return {"status": "cancelled" if active else run["status"],
                     "runId": run["run_id"], "_execution_token": run['execution_token']}
 
     async def event(self, run_id, node, status, duration_ms=None):

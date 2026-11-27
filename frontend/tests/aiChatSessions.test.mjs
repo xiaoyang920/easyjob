@@ -28,10 +28,23 @@ test('real chat component switches, receives parallel replies, resumes and cance
     const {h:hQa}=await import('vue')
     const ElMessage={warning:()=>{}}
     const ElDialog={props:['modelValue'],setup:(props,{slots})=>()=>props.modelValue?hQa('section',{},[slots.default?.(),slots.footer?.()]):null}
-  `).replace(/^import .* from ['"][^'"]+\.vue['"]\s*$/gm, `
-    const ArticleRichEditor={props:['modelValue'],emits:['update:modelValue'],setup:(props,{emit})=>()=>hQa('textarea',{class:'rich-editor-stub',value:props.modelValue,onInput:e=>emit('update:modelValue',e.target.value)})}
-  `).replace(/from ['"](@\/[^'"]+)['"]/g,(_,name)=>`from '${pathToFileURL(path.resolve(path.dirname(source),'../',name.slice(2))+'.ts').href}'`)
+  `).replace("await import('./ArticleRichEditor.vue')", 'await globalThis.__chatQa.loadRichEditor()')
+    .replace(/from ['"](@\/[^'"]+)['"]/g,(_,name)=>`from '${pathToFileURL(path.resolve(path.dirname(source),'../',name.slice(2))+'.ts').href}'`)
   await writeFile(editorPath,ts.transpileModule(editorScript,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText)
+  const sidebarPath = fileURLToPath(new URL(`.conversation-sidebar-qa-${process.pid}.mjs`, import.meta.url))
+  const sidebarSource = parse(await readFile(new URL('../src/components/AiConversationSidebar.vue', import.meta.url), 'utf8')).descriptor
+  const sidebarScript = compileScript(sidebarSource, { id: 'conversation-sidebar-qa', inlineTemplate: true }).content
+    .replace(/^import AiConversationItem .*\.vue['"]\s*$/m, `
+      const {h}=await import('vue')
+      const AiConversationItem={
+        props:['conversation','status'],
+        emits:['select'],
+        setup:(props,{emit})=>()=>h('button',{class:'conversation-item',onClick:()=>emit('select')},props.conversation.title+' '+(props.status || ''))
+      }
+    `)
+  await writeFile(sidebarPath, ts.transpileModule(sidebarScript, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
+  }).outputText)
   const streams = [], calls = [], notices = [], histories = new Map()
   let recovering = false
   const encoder = new TextEncoder()
@@ -47,8 +60,23 @@ test('real chat component switches, receives parallel replies, resumes and cance
   }
   const chats = [{conversationId:'101',title:'会话 A'},{conversationId:'102',title:'会话 B'}]
   let stoppedB = false
+  let richEditorLoads = 0
   globalThis.__chatQa = {
     route:vue.reactive({query:{}}), router:{push:async()=>{},replace:async()=>{}}, fetch:fetchStream,
+    async loadRichEditor() {
+      if (++richEditorLoads === 1) throw new Error('simulated editor load failure')
+      return { default: {
+        props: ['modelValue'],
+        emits: ['ready', 'update:modelValue'],
+        setup(props, { emit }) {
+          vue.onMounted(() => emit('ready', props.modelValue))
+          return () => vue.h('textarea', {
+            class: 'rich-editor-stub', value: props.modelValue,
+            onInput: event => emit('update:modelValue', event.target.value),
+          })
+        },
+      } }
+    },
     message:Object.assign(message=>notices.push(message),Object.fromEntries(['info','success','error','warning'].map(k=>[k,message=>notices.push(message)]))),
     request:{
       async get(url, options) {
@@ -74,7 +102,7 @@ test('real chat component switches, receives parallel replies, resumes and cance
   }
   script = script.replace(/^import .* from ['"]([^'"]+\.vue)['"]\s*$/gm, line => {
     const name=line.match(/^import (\w+)/)[1]
-    if(name==='AiConversationItem') return `const {h:conversationRow}=await import('vue');const AiConversationItem={props:['conversation','status'],emits:['select'],setup:(props,{emit})=>()=>conversationRow('button',{class:'conversation-item',onClick:()=>emit('select')},props.conversation.title+' '+(props.status || ''))}`
+    if(name==='AiConversationSidebar') return `const AiConversationSidebar=(await import('${pathToFileURL(sidebarPath).href}')).default`
     if(name==='CodeContent') return `const {h:codeRoot}=await import('vue');const CodeContent={props:['html'],setup:props=>()=>codeRoot('div',{innerHTML:props.html})}`
     return name==='AiDraftEditor'?`const AiDraftEditor=(await import('${pathToFileURL(editorPath).href}')).default`:`const ${name} = {render:()=>null}`
   })
@@ -178,13 +206,21 @@ test('real chat component switches, receives parallel replies, resumes and cance
     streams[3].finish()
     histories.set('101',[{role:'user',content:'生成待确认草稿'},{role:'assistant',content:'草稿正文',interrupted:true,isDraft:true,interruptPayload:draftPayload}])
     await settle(()=>button('保存草稿'))
+    assert.equal(richEditorLoads, 0, 'chat and draft previews do not load the rich editor')
     await click(button('直接编辑'))
+    await settle(() => button('重试'))
+    assert.equal(button('应用修改').disabled, true)
     const title=document.querySelector('.editor-fields input')
     title.value='我修改的标题';title.dispatchEvent(new window.Event('input',{bubbles:true}));await tick()
+    await click(button('重试'))
+    await settle(() => document.querySelector('.rich-editor-stub'))
+    assert.equal(title.value, '我修改的标题', 'retry preserves edits made while loading')
     assert.equal(document.querySelector('.rich-editor-stub').value.trim(),'<p>草稿正文。</p>','the rich editor starts without generated citations')
     await click(button('应用修改'))
     assert.equal(document.querySelector('.draft-review-body').textContent.trim(),'草稿正文。')
     await click(button('直接编辑'))
+    await settle(() => document.querySelector('.rich-editor-stub'))
+    assert.equal(richEditorLoads, 2, 'the loaded editor is reused when reopened')
     const body=document.querySelector('.rich-editor-stub')
     body.value='<h1>手动正文</h1><p>代码与图片链接</p>';body.dispatchEvent(new window.Event('input',{bubbles:true}));await tick()
     await click(button('应用修改'))
@@ -227,6 +263,7 @@ test('real chat component switches, receives parallel replies, resumes and cance
     app?.unmount()
     await unlink(modulePath)
     await unlink(editorPath)
+    await unlink(sidebarPath)
     dom.window.close()
     delete globalThis.__chatQa
   }

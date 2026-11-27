@@ -43,13 +43,22 @@
       "label": "全站图标包",
       "ready": true,
       "usage": "wear",
-      "hint": "佩戴后用于站内对应入口，也展示在佩戴者的个人空间。请按 128 × 128 绘制 5 个透明方形图标，确保缩小后在浅色和深色背景上都清晰。",
+      "hint": "佩戴后用于顶栏、文章互动和个人空间。请为下列入口分别绘制 128 × 128 的透明方形图标，确保缩小后在浅色和深色背景上都清晰。",
       "images": [
-        { "key": "article", "label": "文章与草稿", "rule": "icon" },
+        { "key": "article", "label": "空间文章", "rule": "icon" },
         { "key": "collect", "label": "收藏", "rule": "icon" },
         { "key": "like", "label": "点赞", "rule": "icon" },
-        { "key": "notice", "label": "通知与公告", "rule": "icon" },
-        { "key": "link", "label": "链接与分享", "rule": "icon" }
+        { "key": "notice", "label": "公告", "rule": "icon" },
+        { "key": "link", "label": "链接与分享", "rule": "icon" },
+        { "key": "compose", "label": "写文章", "rule": "icon" },
+        { "key": "draft", "label": "草稿", "rule": "icon" },
+        { "key": "message", "label": "消息", "rule": "icon" },
+        { "key": "bell", "label": "通知", "rule": "icon" },
+        { "key": "space", "label": "个人空间", "rule": "icon" },
+        { "key": "assistant", "label": "AI 助手", "rule": "icon" },
+        { "key": "sun", "label": "日间模式", "rule": "icon" },
+        { "key": "moon", "label": "夜间模式", "rule": "icon" },
+        { "key": "coin", "label": "硬币商城与投币", "rule": "icon" }
       ],
       "settings": []
     }

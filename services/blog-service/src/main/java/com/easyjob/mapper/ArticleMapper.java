@@ -39,6 +39,8 @@ public interface ArticleMapper extends BaseMapper<Article> {
 
     void changeCollectCount(Long articleId,@Param("count") int i);
 
+    void changeCoinCount(@Param("articleId") Long articleId, @Param("count") int count);
+
     IPage<ArticleListVO> listUserCollectionOrLike(Page<ArticleListVO> pageParam, 
                                                    @Param("userId") Long userId,
                                                    @Param("type") Integer type,

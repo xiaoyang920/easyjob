@@ -2,8 +2,10 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.easyjob.excel.ExcelJobMapper">
     <sql id="columns">
-        job_no AS jobNo, owner_id AS ownerId, days, source, from_day AS fromDay, to_day AS toDay,
-        status, attempts, row_count AS rowCount, file_name AS fileName, last_error AS lastError
+        job_no AS jobNo, owner_id AS ownerId, report_code AS reportCode, report_version AS reportVersion,
+        params_hash AS paramsHash, params_json AS paramsJson, status, attempts, row_count AS rowCount,
+        file_name AS fileName, last_error AS lastError,
+        COALESCE(expires_at &lt;= UTC_TIMESTAMP(6), FALSE) AS expired
     </sql>
     <sql id="ready">
         ((status = 'pending' AND available_at &lt;= UTC_TIMESTAMP(6))
@@ -14,12 +16,18 @@
           AND lease_until &gt; UTC_TIMESTAMP(6)
     </sql>
     <select id="probeQueue" resultType="String">
-        SELECT job_no FROM excel_export_job LIMIT 1
+        SELECT CONCAT(job_no, report_code) FROM excel_export_job LIMIT 1
+    </select>
+    <select id="probeTemplates" resultType="String">
+        SELECT CONCAT((SELECT COUNT(*) FROM excel_template_head),
+            COALESCE((SELECT report_version FROM excel_template_version LIMIT 1), 0))
     </select>
     <insert id="enqueue">
         INSERT INTO excel_export_job
-            (job_no, owner_id, request_id, days, source, from_day, to_day, available_at, created_at, updated_at)
-        VALUES (#{jobNo}, #{ownerId}, #{requestId}, #{days}, #{source}, #{fromDay}, #{toDay},
+            (job_no, owner_id, request_id, report_code, report_version, request_params_json, params_hash,
+             params_json, retention_days, available_at, created_at, updated_at)
+        VALUES (#{jobNo}, #{ownerId}, #{requestId}, #{reportCode}, #{reportVersion}, #{requestParams},
+                #{paramsHash}, #{paramsJson}, #{retentionDays},
                 UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
         ON DUPLICATE KEY UPDATE job_no = excel_export_job.job_no
     </insert>
@@ -51,11 +59,14 @@
     </update>
     <update id="succeed">
         UPDATE excel_export_job SET status = 'succeeded', row_count = #{rowCount}, file_name = #{fileName},
+            expires_at = TIMESTAMPADD(DAY, NULLIF(retention_days, 0), UTC_TIMESTAMP(6)),
             lease_until = NULL, lease_token = NULL, last_error = NULL, updated_at = UTC_TIMESTAMP(6)
         WHERE <include refid="ownedLease"/>
     </update>
     <update id="fail">
         UPDATE excel_export_job SET status = #{state}, last_error = #{error},
+            expires_at = CASE WHEN #{state} = 'failed'
+                THEN TIMESTAMPADD(DAY, NULLIF(retention_days, 0), UTC_TIMESTAMP(6)) ELSE NULL END,
             available_at = TIMESTAMPADD(SECOND, #{delay}, UTC_TIMESTAMP(6)),
             lease_until = NULL, lease_token = NULL, updated_at = UTC_TIMESTAMP(6)
         WHERE <include refid="ownedLease"/>
@@ -67,7 +78,23 @@
     </select>
     <update id="exhaust">
         UPDATE excel_export_job SET status = 'failed', last_error = 'attempts_exhausted',
+            expires_at = TIMESTAMPADD(DAY, NULLIF(retention_days, 0), UTC_TIMESTAMP(6)),
             lease_until = NULL, lease_token = NULL, updated_at = UTC_TIMESTAMP(6)
         WHERE job_no = #{jobNo} AND attempts &gt;= #{maxAttempts} AND <include refid="ready"/>
+    </update>
+    <select id="expiredResults" resultType="com.easyjob.excel.ExcelJobMapper$ExpiredResult">
+        SELECT job_no AS jobNo, owner_id AS ownerId, file_name AS fileName, expires_at AS expiresAt
+        FROM excel_export_job
+        WHERE purged_at IS NULL AND expires_at &lt;= UTC_TIMESTAMP(6)
+          AND status IN ('succeeded', 'failed')
+        <if test="after != null">
+          AND (expires_at &gt; #{after.expiresAt}
+              OR (expires_at = #{after.expiresAt} AND job_no &gt; #{after.jobNo}))
+        </if>
+        ORDER BY expires_at, job_no LIMIT 5
+    </select>
+    <update id="markPurged">
+        UPDATE excel_export_job SET purged_at = UTC_TIMESTAMP(6)
+        WHERE job_no = #{jobNo} AND purged_at IS NULL AND expires_at &lt;= UTC_TIMESTAMP(6)
     </update>
 </mapper>

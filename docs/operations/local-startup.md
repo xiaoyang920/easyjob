@@ -17,6 +17,8 @@ Checkpoint 容器为 `easyjob-checkpoint-redis`，数据卷为 `easyjob-checkpoi
 
 启动器默认启动 Excel 导出服务。已有数据库缺少导出任务表时使用 `启动项目.cmd -Migrate`，只调试其他功能时可用 `启动项目.cmd -SkipExcel`。详见 [Excel 导出启动和验收](excel-service.md)。
 
+Blog 的 Tomcat 请求默认使用 JDK 21 虚拟线程。需要临时切回平台线程时，在 PowerShell 中运行 `.\scripts\restart-java.ps1 -BlogVirtualThreads:$false`。Compose 环境可在 `deploy/.env` 中设置 `EASYJOB_BLOG_HTTP_VIRTUAL_ENABLED=false`，再重建 Blog 容器。
+
 已有环境升级空间装扮时，先停止 Blog、Python Agent 和 Excel，再运行 `启动项目.cmd -Migrate` 应用迁移 034 至 040。启动器会刷新本机 Blog 账号所需的空间装扮权限。登录后可在「硬币商城 → 空间皮肤」购买套装或单件，也可直接从「个人空间 → 空间装扮」试穿在售单件和保存已拥有的搭配。已购套装自动解锁其中的单件。日间、夜间、跟随系统由页头按钮切换并在当前浏览器保存。
 
 空间头图免费上传。默认按 16:9 取景，可改为 21:9、3:2 或 4:3，并调整横向和纵向位置。上传保留源图比例，最长边限制为 2560 像素。待审图片仅本人和有审核权限的人员可以预览，访客继续看到之前的头图。在「管理后台 → 空间头图审核」通过后，访客可看到新头图和保存的取景。旧头图可通过重新上传原图提升清晰度。
@@ -113,6 +115,18 @@ Invoke-RestMethod 'http://127.0.0.1:8084/actuator/health'
 
 切回直连时，Windows 本地将 `EASYJOB_NACOS_ENABLED` 设为 `false` 后重启 Blog 和索引服务。Compose 使用原来的 `deploy/compose.yml` 重建这两个容器。
 
+## 可选的 Gemini 主模型
+
+Python Agent 默认使用 DeepSeek。本地启用 Gemini 4 Hydrogen 时，在仓库根目录为启动脚本使用的虚拟环境安装可选依赖。
+
+```powershell
+.\services\python-agent\.venv\Scripts\python.exe -m pip install -r .\services\python-agent\requirements-gemini.txt
+```
+
+在已被 Git 忽略的 `services/python-agent/.env.runtime.local` 中设置 `GEMINI_API_KEY`，再运行 `scripts/restart-agent.ps1`。聊天输入框会列出当前服务已配置的模型，选择对下一轮新消息生效。`LLM_PROVIDER` 决定页面的初始默认项。此接入使用 Gemini Developer API。可用 `GEMINI_MODEL` 和 `GEMINI_THINKING_LEVEL` 覆盖模型和推理档位，Hydrogen 默认使用 `LOW`。
+
+切回时设置 `LLM_PROVIDER=deepseek` 并重启。网页搜索与抓取仍用 DeepSeek Tools 的配置。Embedding、重排和浏览器截图定位保留各自的配置。
+
 ## 本次数据库升级
 
 全库备份：`temp/backups/20261001-173447/easyjob.sql`。
@@ -122,6 +136,8 @@ Invoke-RestMethod 'http://127.0.0.1:8084/actuator/health'
 ```powershell
 .\.venv\Scripts\python.exe -m app.migrate
 ```
+
+从 053 起，普通功能迁移放在 `services/python-agent/migrations/` 中，文件名使用 `053_example.sql` 格式。迁移按数字编号执行，编号必须唯一。应用记录和校验和仍由原有迁移器管理。普通迁移应能在部分执行后安全重跑，并使用可按分号拆分的 SQL。需要额外处理的迁移应使用显式入口。
 
 ## 已验证
 

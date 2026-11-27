@@ -143,7 +143,7 @@ class Operations:
             from fastapi import HTTPException
             expired = await self.db.fetch_all("""SELECT r.run_id,r.user_id,r.conversation_id FROM agent_run r
                 JOIN ai_conversation c ON c.conversation_id=r.conversation_id AND c.user_id=r.user_id AND c.status=1
-                WHERE r.status IN ('running','awaiting_approval') AND
+                WHERE r.status IN ('running','awaiting_approval','awaiting_browser_resume') AND
                 (r.deadline<=UTC_TIMESTAMP(6) OR (r.status='running' AND r.executor_lease_until<=UTC_TIMESTAMP(6)))
                 AND r.draft_article_id IS NULL ORDER BY r.deadline LIMIT 100""")
             repository = RunRepository(self.db)
@@ -172,12 +172,12 @@ class Operations:
             if monotonic()-started>4:break
             frames=await self.db.fetch_all("""SELECT f.event_id FROM agent_stream_frame f
                 JOIN agent_run r ON r.run_id=f.run_id WHERE f.created_at<TIMESTAMPADD(DAY,-:days,UTC_TIMESTAMP(6))
-                AND r.status NOT IN ('running','awaiting_approval') ORDER BY f.event_id LIMIT 500""",{'days':settings.STREAM_RETENTION_DAYS})
+                AND r.status NOT IN ('running','awaiting_approval','awaiting_browser_resume') ORDER BY f.event_id LIMIT 500""",{'days':settings.STREAM_RETENTION_DAYS})
             if frames:
                 args={'days':settings.STREAM_RETENTION_DAYS,**{f'f{i}':r._mapping['event_id'] for i,r in enumerate(frames)}}
                 keys=','.join(f':f{i}' for i in range(len(frames)))
                 await self.db.execute(f"""DELETE f FROM agent_stream_frame f JOIN agent_run r ON r.run_id=f.run_id
-                    WHERE f.event_id IN ({keys}) AND r.status NOT IN ('running','awaiting_approval')
+                    WHERE f.event_id IN ({keys}) AND r.status NOT IN ('running','awaiting_approval','awaiting_browser_resume')
                     AND f.created_at<TIMESTAMPADD(DAY,-:days,UTC_TIMESTAMP(6))""",args)
             sizes=[len(frames)]
             for table in ('agent_background_job',):

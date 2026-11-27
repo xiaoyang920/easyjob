@@ -40,11 +40,36 @@ def verify_space_customization(connection):
         cursor.execute('UPDATE space_skin SET version = version WHERE 1 = 0')
 
 
+def grant_blog_excel_snapshots(connection, database, blog_user):
+    if not re.fullmatch(r'ej_blog_[a-z0-9_]{1,16}', blog_user):
+        raise ValueError('Unexpected local Blog runtime account')
+    with connection.cursor() as cursor:
+        cursor.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {identifier(database)}.blog_excel_report_snapshot "
+                       f"TO '{blog_user}'@'localhost'")
+
+
+def verify_blog_excel_snapshots(connection):
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT job_no FROM blog_excel_report_snapshot LIMIT 0')
+        cursor.execute('UPDATE blog_excel_report_snapshot SET captured_at=captured_at WHERE 1=0')
+
+
+def grant_excel_templates(connection, database, excel_user, host='localhost'):
+    if not re.fullmatch(r'ej_excel_[a-z0-9_]{1,16}', excel_user) or host not in ('localhost', '%'):
+        raise ValueError('Unexpected Excel runtime account')
+    schema = identifier(database)
+    account = f"'{excel_user}'@'{host}'"
+    with connection.cursor() as cursor:
+        cursor.execute(f'GRANT SELECT,UPDATE (active_version) ON {schema}.excel_template_head TO {account}')
+        cursor.execute(f'GRANT SELECT,INSERT ON {schema}.excel_template_version TO {account}')
+
+
 def provision(connection, database, accounts, host='localhost'):
     roles = set(accounts)
     if not {'auth', 'blog', 'agent'} <= roles <= {'auth', 'blog', 'agent', 'excel', 'index'} or host not in ('localhost', '%'):
         raise ValueError('Unexpected runtime account scope')
-    database = identifier(database)
+    schema_name = database
+    database = identifier(schema_name)
     with connection.cursor() as cursor:
         cursor.execute('SHOW TABLES')
         tables = [row[0] for row in cursor.fetchall()]
@@ -68,6 +93,7 @@ def provision(connection, database, accounts, host='localhost'):
                 continue
             if role == 'excel':
                 cursor.execute(f'GRANT SELECT,INSERT,UPDATE ON {database}.excel_export_job TO {user}')
+                grant_excel_templates(connection, schema_name, account['name'], host)
                 continue
             if role == 'auth':
                 cursor.execute(f'GRANT SELECT, INSERT ON {database}.user_info TO {user}')
@@ -79,9 +105,9 @@ def provision(connection, database, accounts, host='localhost'):
             if role == 'blog':
                 cursor.execute(f'GRANT UPDATE ({",".join(map(identifier, profile))}) ON {database}.user_info TO {user}')
             for table in tables:
-                if table in ('user_info', 'excel_export_job') or table.startswith('auth_'):
+                if table in ('user_info', 'excel_export_job', 'excel_template_head', 'excel_template_version') or table.startswith('auth_'):
                     continue
-                if table == 'space_banner_review' and role != 'blog':
+                if table in ('space_banner_review', 'blog_excel_report_snapshot') and role != 'blog':
                     continue
                 writable = (role == 'blog' and table != 'agent_schema_migration') or table in agent_owned
                 privileges = 'SELECT,INSERT,UPDATE,DELETE' if writable else 'SELECT'
@@ -112,7 +138,10 @@ def verify(connection, role, database=None):
         if role == 'excel':
             probe.execute('SELECT job_no FROM excel_export_job LIMIT 0')
             probe.execute('UPDATE excel_export_job SET status=status WHERE 1=0')
+            probe.execute('SELECT report_version FROM excel_template_version LIMIT 0')
+            probe.execute('UPDATE excel_template_head SET active_version=active_version WHERE 1=0')
             denied('DELETE FROM excel_export_job WHERE 1=0')
+            denied('UPDATE excel_template_version SET file_name=file_name WHERE 1=0')
             denied('SELECT user_id FROM user_info LIMIT 0')
             return
         probe.execute('SELECT user_id FROM user_info LIMIT 0')
@@ -128,6 +157,7 @@ def verify(connection, role, database=None):
             denied('UPDATE user_info SET auth_version=auth_version WHERE 1=0')
             denied('SELECT event_id FROM auth_outbox LIMIT 0')
             denied('UPDATE agent_schema_migration SET version=version WHERE 1=0')
+            denied('SELECT report_version FROM excel_template_version LIMIT 0')
             probe.execute('SELECT article_id FROM article_info LIMIT 0')
             if role == 'blog':
                 probe.execute('UPDATE user_info SET nick_name=nick_name WHERE 1=0')

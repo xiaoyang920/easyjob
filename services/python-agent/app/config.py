@@ -3,6 +3,9 @@
 对应 Java: application.yml + @Value 注入
 """
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Literal
 from pathlib import Path
 from dotenv import load_dotenv
 from app.services.traced_chat_model import TracedChatOpenAI
@@ -87,6 +90,14 @@ class Settings:
     DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY", "")
     DEEPSEEK_BASE_URL: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
     DEEPSEEK_MODEL: str = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
+    LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "deepseek").strip().lower()
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen").strip()
+    GEMINI_THINKING_LEVEL: str = os.getenv("GEMINI_THINKING_LEVEL", "LOW").strip().lower()
+
+    @property
+    def ACTIVE_LLM_MODEL(self) -> str:
+        return self.GEMINI_MODEL if active_llm_provider() == "gemini" else self.DEEPSEEK_MODEL
     
     # DashScope (阿里云 Reranker)
     DASHSCOPE_API_KEY: str = os.getenv("DASHSCOPE_API_KEY", "")
@@ -150,7 +161,68 @@ class Settings:
         )
 settings = Settings()
 
+ModelProvider = Literal['deepseek', 'gemini']
+ThinkingLevel = Literal['low', 'medium', 'high', 'xhigh']
+THINKING_LEVELS: tuple[ThinkingLevel, ...] = ('low', 'medium', 'high', 'xhigh')
+_run_llm_provider: ContextVar[ModelProvider | None] = ContextVar('run_llm_provider', default=None)
+_run_thinking_level: ContextVar[ThinkingLevel | None] = ContextVar('run_thinking_level', default=None)
+
+
+def active_llm_provider():
+    return _run_llm_provider.get() or settings.LLM_PROVIDER
+
+
+def active_thinking_level():
+    return _run_thinking_level.get() or settings.GEMINI_THINKING_LEVEL
+
+
+@contextmanager
+def use_llm_provider(provider: ModelProvider | None, thinking_level: ThinkingLevel | None = None):
+    token = _run_llm_provider.set(provider)
+    thinking_token = _run_thinking_level.set(thinking_level)
+    try:
+        yield
+    finally:
+        _run_thinking_level.reset(thinking_token)
+        _run_llm_provider.reset(token)
+
+
+def available_chat_models():
+    models = {}
+    if settings.DEEPSEEK_API_KEY and settings.DEEPSEEK_MODEL:
+        models['deepseek'] = 'DeepSeek'
+    if (settings.GEMINI_API_KEY and settings.GEMINI_MODEL
+            and settings.GEMINI_THINKING_LEVEL in {'low', 'medium', 'high', 'xhigh'}):
+        try:
+            from app.services import gemini_model
+        except ImportError:
+            pass
+        else:
+            models['gemini'] = 'Gemini 4 Hydrogen' if settings.GEMINI_MODEL == 'gemini-4-hydrogen' else settings.GEMINI_MODEL
+    return models
+
+
 def get_llm(temperature: float = 0.7, **kwargs):
+    provider = active_llm_provider()
+    if provider == "gemini":
+        if not settings.GEMINI_API_KEY:
+            raise ValueError("启用 Gemini 前请配置 GEMINI_API_KEY")
+        if not settings.GEMINI_MODEL:
+            raise ValueError("GEMINI_MODEL 不能为空")
+        thinking_level = active_thinking_level()
+        if thinking_level not in THINKING_LEVELS:
+            raise ValueError("GEMINI_THINKING_LEVEL 必须为 LOW、MEDIUM、HIGH 或 XHIGH")
+        try:
+            from app.services.gemini_model import TracedGemini
+        except ModuleNotFoundError as error:
+            if error.name in {"google", "google.genai", "langchain_google_genai"}:
+                raise RuntimeError("启用 Gemini 前请安装 requirements-gemini.txt") from None
+            raise
+        kwargs.pop("extra_body", None)
+        return TracedGemini(model=settings.GEMINI_MODEL, api_key=settings.GEMINI_API_KEY,
+                            vertexai=False, thinking_level=thinking_level, **kwargs)
+    if provider != "deepseek":
+        raise ValueError("LLM_PROVIDER 必须为 deepseek 或 gemini")
     # DeepSeek V4 系列的模型默认开启 thinking，会在多轮调用里要求回传 reasoning_content；
     # langchain-openai 当前版本不会自动保留 reasoning_content，所以显式关掉思考模式最稳
     extra_body = kwargs.pop("extra_body", {}) or {}

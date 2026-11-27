@@ -21,6 +21,7 @@ services/python-agent/.venv
 **/application-prod.yml
 !services/auth-service/src/main/resources/application.yml
 !services/excel-service/src/main/resources/application.yml
+!services/gateway/src/main/resources/application.yml
 !services/search-index-service/src/main/resources/application.yml
 logs
 temp

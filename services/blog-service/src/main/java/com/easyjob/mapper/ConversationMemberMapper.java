@@ -20,15 +20,6 @@ public interface ConversationMemberMapper extends BaseMapper<ConversationMember>
     int incrementUnreadCount(@Param("conversationId") Long conversationId, 
                              @Param("excludeUserId") Long excludeUserId);
     
-    /**
-     * 清空用户在某会话的未读数
-     * @param conversationId 会话ID
-     * @param userId 用户ID
-     * @return 影响行数
-     */
-    int clearUnreadCount(@Param("conversationId") Long conversationId, 
-                         @Param("userId") Long userId);
-
     Boolean isMember(Long conversationId, Long userId);
 
     Integer selectTotalUnreadCount(Long userId);

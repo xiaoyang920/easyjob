@@ -566,7 +566,7 @@ function authChanged() {
 
 // 判断是否是自己的评论
 function isMyComment(comment: any): boolean {
-  return myUserId.value && comment.userId === myUserId.value
+  return Boolean(myUserId.value) && comment.userId === myUserId.value
 }
 
 // 获取评论列表

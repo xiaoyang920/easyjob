@@ -6,6 +6,7 @@ The same model call continues to produce the validated structured decision.
 import json
 import time
 from langchain_core.utils.json import parse_partial_json
+from app.services.traced_chat_model import model_message_text
 
 
 class AnswerPreview:
@@ -33,8 +34,8 @@ class AnswerPreview:
         node = event.get('metadata', {}).get('langgraph_node')
         chunk = event.get('data', {}).get('chunk')
         if event.get('metadata', {}).get('public_preview') == 'draft':
-            content = getattr(chunk, 'content', None)
-            if not isinstance(content, str) or not content:
+            content = model_message_text(chunk)
+            if not content:
                 return None
             key = (event.get('run_id'), 'draft')
             call = self.calls.setdefault(key, {'reply': ''})

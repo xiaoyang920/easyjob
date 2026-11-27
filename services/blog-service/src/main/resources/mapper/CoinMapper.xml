@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.easyjob.mapper.CoinMapper">
+  <select id="findAccount" resultType="map" useCache="false" flushCache="true">
+    SELECT user_id, current_coin_count, total_coin_count, status, avatar, person_introduction
+    FROM user_info WHERE user_id = #{userId}
+  </select>
+  <select id="lockAccount" resultType="map" useCache="false" flushCache="true">
+    SELECT user_id, current_coin_count, total_coin_count, status, avatar, person_introduction
+    FROM user_info WHERE user_id = #{userId} FOR UPDATE
+  </select>
+  <select id="lockAccountsInOrder" resultType="map" useCache="false" flushCache="true">
+    SELECT user_id, current_coin_count, total_coin_count, status
+    FROM user_info WHERE user_id IN (#{firstId}, #{secondId}) ORDER BY user_id ASC FOR UPDATE
+  </select>
+  <update id="creditCoins">
+    UPDATE user_info
+    SET current_coin_count = current_coin_count + #{amount},
+        total_coin_count = total_coin_count + #{amount}
+    WHERE user_id = #{userId} AND status &lt;&gt; 0
+  </update>
+  <update id="debitCoins">
+    UPDATE user_info
+    SET current_coin_count = current_coin_count - #{amount}
+    WHERE user_id = #{userId} AND status &lt;&gt; 0 AND current_coin_count &gt;= #{amount}
+  </update>
+  <insert id="insertLedger">
+    INSERT INTO coin_ledger (user_id, order_id, business_type, ref_type, ref_id, remark, delta, balance_after)
+    VALUES (#{userId}, #{orderId}, #{businessType}, #{refType}, #{refId}, #{remark}, #{delta}, #{balanceAfter})
+  </insert>
+  <select id="findLedgerByOrder" resultType="map" useCache="false" flushCache="true">
+    SELECT ledger_id, user_id, order_id, business_type, ref_type, ref_id, remark, delta, balance_after, created_at
+    FROM coin_ledger WHERE order_id = #{orderId} AND business_type = #{businessType}
+  </select>
+  <select id="listLedger" resultType="map" useCache="false" flushCache="true">
+    SELECT ledger_id, order_id, business_type, ref_type, ref_id, remark, delta, balance_after, created_at
+    FROM coin_ledger
+    WHERE user_id = #{userId}
+    <if test="direction == 'IN'">AND delta &gt; 0</if>
+    <if test="direction == 'OUT'">AND delta &lt; 0</if>
+    ORDER BY created_at DESC, ledger_id DESC
+    LIMIT #{limit} OFFSET #{offset}
+  </select>
+  <select id="countLedger" resultType="long" useCache="false" flushCache="true">
+    SELECT COUNT(*) FROM coin_ledger
+    WHERE user_id = #{userId}
+    <if test="direction == 'IN'">AND delta &gt; 0</if>
+    <if test="direction == 'OUT'">AND delta &lt; 0</if>
+  </select>
+  <select id="findCheckinStat" resultType="map" useCache="false" flushCache="true">
+    SELECT user_id, last_checkin_date, current_streak, longest_streak, total_days
+    FROM user_checkin_stat WHERE user_id = #{userId}
+  </select>
+  <select id="lockCheckinStat" resultType="map" useCache="false" flushCache="true">
+    SELECT user_id, last_checkin_date, current_streak, longest_streak, total_days
+    FROM user_checkin_stat WHERE user_id = #{userId} FOR UPDATE
+  </select>
+  <insert id="upsertCheckinStat">
+    INSERT INTO user_checkin_stat (user_id, last_checkin_date, current_streak, longest_streak, total_days, updated_at)
+    VALUES (#{userId}, #{day}, #{currentStreak}, #{longestStreak}, #{totalDays}, NOW(3))
+    ON DUPLICATE KEY UPDATE
+      last_checkin_date = #{day},
+      current_streak = #{currentStreak},
+      longest_streak = #{longestStreak},
+      total_days = #{totalDays},
+      updated_at = NOW(3)
+  </insert>
+  <select id="listTaskClaims" resultType="map" useCache="false" flushCache="true">
+    SELECT task_code, period_key, reward_coins, created_at
+    FROM coin_task_claim
+    WHERE user_id = #{userId}
+      AND period_key IN
+      <foreach collection="periodKeys" item="key" open="(" close=")" separator=",">#{key}</foreach>
+  </select>
+  <insert id="insertTaskClaim">
+    INSERT IGNORE INTO coin_task_claim (user_id, task_code, period_key, reward_coins, ledger_order_id)
+    VALUES (#{userId}, #{taskCode}, #{periodKey}, #{rewardCoins}, #{orderId})
+  </insert>
+  <select id="findDailyReadMillis" resultType="java.lang.Long" useCache="false" flushCache="true">
+    SELECT total_millis FROM user_reading_daily WHERE user_id = #{userId} AND read_day = #{day}
+  </select>
+  <insert id="ensureIncomePool">
+    INSERT IGNORE INTO user_coin_income_pool (user_id) VALUES (#{userId})
+  </insert>
+  <select id="findIncomePool" resultType="map" useCache="false" flushCache="true">
+    SELECT user_id, pending_received_coins, total_received_coins, total_settled_coins
+    FROM user_coin_income_pool WHERE user_id = #{userId}
+  </select>
+  <select id="lockIncomePool" resultType="map" useCache="false" flushCache="true">
+    SELECT user_id, pending_received_coins, total_received_coins, total_settled_coins
+    FROM user_coin_income_pool WHERE user_id = #{userId} FOR UPDATE
+  </select>
+  <update id="updateIncomePool">
+    UPDATE user_coin_income_pool
+    SET pending_received_coins = #{pending},
+        total_received_coins = total_received_coins + #{receivedDelta},
+        total_settled_coins = total_settled_coins + #{settledDelta},
+        updated_at = NOW(3)
+    WHERE user_id = #{userId}
+  </update>
+  <select id="sumTodayCoinGrowthMillis" resultType="java.lang.Long" useCache="false" flushCache="true">
+    SELECT COALESCE(SUM(delta_millis), 0)
+    FROM growth_ledger
+    WHERE user_id = #{userId}
+      AND business_type = 'COIN_REWARD'
+      AND created_at &gt;= #{startAt}
+      AND created_at &lt; #{endAt}
+  </select>
+  <insert id="insertGrowthReward">
+    INSERT INTO growth_ledger (user_id, order_id, business_type, delta_millis)
+    VALUES (#{userId}, #{orderId}, 'COIN_REWARD', #{deltaMillis})
+  </insert>
+</mapper>

@@ -76,6 +76,7 @@ public class Article {
      * 收藏数
      */
     private Integer collectCount;
+    private Integer coinCount;
     
     /**
      * 评论数

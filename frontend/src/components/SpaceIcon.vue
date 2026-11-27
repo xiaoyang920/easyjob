@@ -8,13 +8,16 @@ import { computed, ref, watch } from 'vue'
 import type { SpaceArtwork } from '@/utils/spaceSkins'
 import { siteIconPack } from '@/utils/siteIconPack'
 
-const props = defineProps<{ pack?: SpaceArtwork, name: string, site?: boolean, active?: boolean }>()
-const url = computed(() => (props.site ? siteIconPack.value : props.pack)?.assets?.images?.[props.name])
+const props = defineProps<{ pack?: SpaceArtwork, name: string, fallbackName?: string, site?: boolean, active?: boolean }>()
+const url = computed(() => {
+  const images = (props.site ? siteIconPack.value : props.pack)?.assets?.images
+  return images?.[props.name] || (props.fallbackName ? images?.[props.fallbackName] : undefined)
+})
 const failed = ref<string>()
 watch(url, () => { failed.value = undefined })
 </script>
 
 <style scoped>
-.space-icon { display: inline-block; width: var(--space-icon-size, 1.25em); height: var(--space-icon-size, 1.25em); object-fit: contain; vertical-align: -0.25em; flex: none; }
-.space-icon.is-active { border-radius: 2px; outline: 1px solid currentColor; outline-offset: 2px; }
+.space-icon { display: inline-block; width: var(--space-icon-size, 1.25em); height: var(--space-icon-size, 1.25em); object-fit: contain; vertical-align: -0.25em; flex: none; transition: transform 0.18s ease, filter 0.18s ease; }
+.space-icon.is-active { transform: scale(1.06); filter: saturate(1.15) drop-shadow(0 1px 2px color-mix(in srgb, currentColor 28%, transparent)); }
 </style>

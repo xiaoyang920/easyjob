@@ -64,13 +64,14 @@ def services():
 class RagTests(unittest.IsolatedAsyncioTestCase):
     async def test_rewrite_preserves_filters_without_choosing_search_scope(self):
         service = QueryRewriteService()
-        service.llm = SimpleNamespace(ainvoke=AsyncMock(return_value=SimpleNamespace(content=json.dumps({
+        llm = SimpleNamespace(ainvoke=AsyncMock(return_value=SimpleNamespace(content=json.dumps({
             "semantic_queries": ["spring"], "keywords": ["spring"],
             "filters": {"tags": ["Spring"], "time_range": "week"},
             "search_mode": "platform", "need_web_search": True,
             "web_query": "Spring 入门 图文教程",
         }))))
-        result = await service.rewrite("q", [])
+        with patch('app.services.query_rewrite.get_llm', return_value=llm):
+            result = await service.rewrite("q", [])
         self.assertIsInstance(result["filters"], QueryFilters)
         self.assertEqual(result["filters"].tags, ["Spring"])
         self.assertNotIn("search_mode", result)
@@ -79,8 +80,9 @@ class RagTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rewrite_failure_still_returns_complete_contract(self):
         service = QueryRewriteService()
-        service.llm = SimpleNamespace(ainvoke=AsyncMock(side_effect=TimeoutError))
-        result = await service.rewrite("q", [])
+        llm = SimpleNamespace(ainvoke=AsyncMock(side_effect=TimeoutError))
+        with patch('app.services.query_rewrite.get_llm', return_value=llm):
+            result = await service.rewrite("q", [])
         self.assertEqual(result["semantic_queries"], ["q"])
         self.assertEqual(result["filters"], QueryFilters())
         self.assertEqual(result["status"], "degraded")

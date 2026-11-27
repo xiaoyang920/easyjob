@@ -54,8 +54,10 @@ class ToolContractTests(unittest.TestCase):
         self.assertNotIn('retrieval', schema['properties'])
         names = {item['properties']['name']['const'] for item in tool_call_adapter.json_schema()['$defs'].values()
                  if 'name' in item.get('properties', {})}
-        self.assertEqual(names, {item['name'] for item in tool_registry.main_catalog()})
-        self.assertEqual(len(names), 23)
+        catalog = {item['name']: item for item in tool_registry.main_catalog()}
+        self.assertEqual(names, set(catalog))
+        self.assertEqual(catalog['browser_keypress']['capability'], 'browser_control')
+        self.assertFalse(catalog['browser_keypress']['read_only'])
 
     def test_conflicting_actions_unknown_tools_and_old_wire_contract_are_rejected(self):
         call = decision().tool_call

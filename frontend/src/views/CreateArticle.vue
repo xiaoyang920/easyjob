@@ -225,7 +225,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, defineAsync
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import AdminCategoryCreator from '@/components/AdminCategoryCreator.vue'
 import { categoryOptions,type CategoryRow } from '@/utils/categories'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { notify } from '@/utils/feedback'
 import { goBackOr, returnTo } from '../utils/navigation'
 import LoginForm from '../components/LoginForm.vue'

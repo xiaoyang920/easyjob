@@ -12,6 +12,8 @@ from pathlib import Path
 from app.clients.mysql_client import db
 
 MIGRATION = Path(__file__).resolve().parent.parent / "migrations" / "001_message_metadata.sql"
+LAST_EXPLICIT_PRODUCT_MIGRATION = "052_excel_template_versions.sql"
+PRODUCT_MIGRATION_NAME = re.compile(r"([0-9]{3,})_[a-z][a-z0-9_]*\.sql")
 REQUIRED_COLUMNS = {"draft_article_id": "bigint", "citations": "json"}
 RUNTIME_MIGRATION = MIGRATION.with_name("002_agent_runs.sql")
 MEMORY_MIGRATION = MIGRATION.with_name("003_structured_memory.sql")
@@ -507,7 +509,25 @@ async def apply_view_sync_migration(database):
             await connection.fetch_val("SELECT RELEASE_LOCK('easyjob_agent_schema')")
 
 
+def new_product_migrations(directory: Path) -> list[str]:
+    baseline = int(LAST_EXPLICIT_PRODUCT_MIGRATION.split("_", 1)[0])
+    by_version: dict[int, str] = {}
+    for migration in sorted(directory.glob("*.sql")):
+        prefix = re.match(r"[0-9]+", migration.name)
+        if not migration.is_file() or prefix is None or int(prefix[0]) <= baseline:
+            continue
+        match = PRODUCT_MIGRATION_NAME.fullmatch(migration.name)
+        if match is None:
+            raise RuntimeError(f"功能迁移文件名无效：{migration.name}")
+        version = int(match[1])
+        if version in by_version:
+            raise RuntimeError(f"功能迁移编号重复：{by_version[version]}、{migration.name}")
+        by_version[version] = migration.name
+    return [by_version[version] for version in sorted(by_version)]
+
+
 async def main():
+    new_migrations = new_product_migrations(MIGRATION.parent)
     await db.connect()
     try:
         await apply_migration(db)
@@ -555,9 +575,17 @@ async def main():
         await apply_product_features(db, '043_avatar_pendant_slot.sql', suspend_foreign_key_checks=True)
         await apply_product_features(db, '044_space_skin_gifts.sql')
         await apply_product_features(db, '045_remove_preset_decorations.sql')
-        latest_product_migration = '046_space_artwork_assets.sql'
-        await apply_product_features(db, latest_product_migration)
-        print(f"Schema migrations applied through {latest_product_migration[:3]} (legacy data preserved)")
+        await apply_product_features(db, '046_space_artwork_assets.sql')
+        await apply_product_features(db, '047_browser_run_resume.sql')
+        await apply_product_features(db, '048_coin_system_expansion.sql')
+        await apply_product_features(db, '049_complete_space_icon_packs.sql')
+        await apply_product_features(db, '050_excel_report_definitions.sql')
+        await apply_product_features(db, '051_blog_excel_report_snapshot.sql')
+        await apply_product_features(db, LAST_EXPLICIT_PRODUCT_MIGRATION)
+        for migration in new_migrations:
+            await apply_product_features(db, migration)
+        latest_product_migration = new_migrations[-1] if new_migrations else LAST_EXPLICIT_PRODUCT_MIGRATION
+        print(f"Schema migrations applied through {latest_product_migration.split('_', 1)[0]} (legacy data preserved)")
     finally:
         await db.disconnect()
 
@@ -776,6 +804,12 @@ async def check_product_features(database):
     review=await database.fetch_val("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='agent_answer_feedback' AND column_name IN ('review_state','review_note','review_version','handled_by','handled_at','feedback_generation')")
     log=await database.fetch_val("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='agent_feedback_review_log'")
     if review!=6 or log!=1:raise RuntimeError('反馈处理迁移未就绪，请执行 python scripts/migrations/migrate-product-features.py')
+    browser_run=await database.fetch_all("""SELECT column_name AS name, character_maximum_length AS max_length,
+        generation_expression AS expr FROM information_schema.columns WHERE table_schema=DATABASE()
+        AND table_name='agent_run' AND column_name IN ('status','active_conversation_id')""")
+    browser_cols={row._mapping['name']:dict(row._mapping) for row in browser_run}
+    if ((browser_cols.get('status') or {}).get('max_length') or 0)<32 or 'awaiting_browser_resume' not in ((browser_cols.get('active_conversation_id') or {}).get('expr') or ''):
+        raise RuntimeError('浏览器暂停恢复迁移未就绪，请执行 python -m app.migrate')
 
 if __name__ == "__main__":
     asyncio.run(main())

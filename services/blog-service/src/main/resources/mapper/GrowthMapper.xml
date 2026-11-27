@@ -68,7 +68,9 @@
     UPDATE user_info SET current_coin_count=current_coin_count-#{price} WHERE user_id=#{uid} AND status=1 AND current_coin_count&gt;=#{minimum}
   </update>
   <insert id="recordCoinPurchase">
-    INSERT INTO coin_ledger(user_id,order_id,business_type,delta) VALUES(#{uid},#{order},'GROWTH_BUY',#{delta})
+    INSERT INTO coin_ledger(user_id,order_id,business_type,ref_type,ref_id,remark,delta,balance_after)
+    SELECT #{uid},#{order},'GROWTH_BUY','ORDER',#{order},'兑换阅读成长套餐',#{delta},current_coin_count
+    FROM user_info WHERE user_id=#{uid}
   </insert>
   <update id="creditGrowth">
     UPDATE user_reading_progress SET purchased_millis=#{purchased},earned_level=#{level},updated_at=NOW(3) WHERE user_id=#{uid}

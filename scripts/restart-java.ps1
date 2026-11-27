@@ -1,4 +1,4 @@
-param([switch]$KeepAlive, [switch]$Build, [string]$ValidatedJar)
+param([switch]$KeepAlive, [switch]$Build, [string]$ValidatedJar, [switch]$BlogVirtualThreads)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'java-tracing.ps1')
@@ -41,7 +41,12 @@ if ($Build) {
         if ($LASTEXITCODE -ne 0) { throw 'Java package failed; service not restarted.' }
     } finally { Pop-Location }
 }
-$started = Start-Process -FilePath $java -ArgumentList ($javaTracingArguments + @('-jar', $jar, '--server.address=127.0.0.1', '--spring.profiles.include=tracing', $runtimeArgument)) `
+$arguments = $javaTracingArguments + @('-jar', $jar, '--server.address=127.0.0.1', '--spring.profiles.include=tracing', $runtimeArgument)
+if ($PSBoundParameters.ContainsKey('BlogVirtualThreads')) {
+    $threadMode = $BlogVirtualThreads.IsPresent.ToString().ToLowerInvariant()
+    $arguments += "--easyjob.blog.http.virtual.enabled=$threadMode"
+}
+$started = Start-Process -FilePath $java -ArgumentList $arguments `
     -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root 'logs/java.out.log') `
     -RedirectStandardError (Join-Path $root 'logs/java.err.log') -PassThru
 for ($attempt = 0; $attempt -lt 25; $attempt++) {

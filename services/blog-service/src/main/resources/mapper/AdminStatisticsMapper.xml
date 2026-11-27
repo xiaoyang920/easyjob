@@ -68,4 +68,11 @@
 
         GROUP BY day
     </select>
+    <select id="topArticles" resultType="map">
+        SELECT title, COALESCE(view_count, 0) AS views
+        FROM article_info
+        WHERE deleted=0 AND status=1
+        <if test="source != 'all'"> AND data_source=#{source}</if>
+        ORDER BY views DESC, article_id DESC LIMIT 20
+    </select>
 </mapper>

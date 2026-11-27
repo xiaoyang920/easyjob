@@ -244,7 +244,9 @@ class ReadinessTests(unittest.IsolatedAsyncioTestCase):
         with patch('app.rpc.blog_client.maintenance', AsyncMock(return_value={})) as blog:
             await service.cleanup()
         queries=[call.args[0] for call in database.fetch_all.await_args_list]
-        self.assertTrue(any("NOT IN ('running','awaiting_approval')" in q for q in queries))
+        frame_query, = [q for q in queries if 'SELECT f.event_id' in q]
+        for status in ('running', 'awaiting_approval', 'awaiting_browser_resume'):
+            self.assertRegex(frame_query, rf"r\.status\s+NOT\s+IN\s*\([^)]*'{status}'")
         self.assertTrue(all(any(f'LIMIT {n}' in q for n in (20,100,500)) for q in queries))
         database.execute.assert_not_awaited()
         blog.assert_awaited_once_with('cleanup')

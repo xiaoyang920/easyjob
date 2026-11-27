@@ -9,10 +9,11 @@ import json
 import unittest
 from contextlib import ExitStack
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
+from langchain_core.runnables import RunnableParallel
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -140,28 +141,33 @@ class GraphDirectStreamTests(unittest.IsolatedAsyncioTestCase):
         service.finish.assert_not_awaited()
         repo.assert_executor.assert_awaited_once_with(RUN_ID, 'old')
 
-    async def collect_live(self, *, sourced=False, stale=False):
+    async def collect_live(self, *, sourced=False, stale=False, gemini=False):
         release, started, visible = asyncio.Event(), asyncio.Event(), asyncio.Event()
         text = '第一段第二段' + (' [source:1]' if sourced else '')
         decision = agent.MainDecision(action='answer', reply=text,
             **({'answer_dependencies': ['source'], 'evidence_assessment': EvidenceAssessment(
                 selected_ids=['source:1'], adequacy='sufficient', reason='资料支持')} if sourced else {}))
-        args = json.dumps(decision.model_dump(), ensure_ascii=False)
+        args = json.dumps(decision.model_dump(by_alias=gemini), ensure_ascii=False)
         cut = args.index('第一段') + len('第一段')
         model = ChatOpenAI(model='offline', api_key='offline-test')
+        structured = Mock(return_value=RunnableParallel(raw=model))
         calls = []
         async def model_stream(self, messages, **kwargs):
             calls.append(messages)
-            yield ChatGenerationChunk(message=AIMessageChunk(content='', tool_call_chunks=[
-                {'name': 'MainDecision', 'args': args[:cut], 'id': 'call-1', 'index': 0}]))
+            first = AIMessageChunk(content=args[:cut]) if gemini else AIMessageChunk(content='', tool_call_chunks=[
+                {'name': 'MainDecision', 'args': args[:cut], 'id': 'call-1', 'index': 0}])
+            yield ChatGenerationChunk(message=first)
             started.set()
             await release.wait()
-            yield ChatGenerationChunk(message=AIMessageChunk(content='', tool_call_chunks=[
-                {'name': None, 'args': args[cut:], 'id': None, 'index': 0}]))
+            last = AIMessageChunk(content=args[cut:], response_metadata={'finish_reason': 'STOP'}) if gemini else (
+                AIMessageChunk(content='', tool_call_chunks=[
+                    {'name': None, 'args': args[cut:], 'id': None, 'index': 0}]))
+            yield ChatGenerationChunk(message=last)
         service = SimpleNamespace(repository=repository(), finish=AsyncMock(return_value={
             'reply': text, 'articles': [], 'citations': [], 'interrupted': None,
             'cancelled': False, 'draft_article_id': None}))
         config = {'configurable': {'thread_id': 'direct-stream-' + str(sourced), 'run_id': RUN_ID, 'execution_token': 't'}}
+        config['configurable']['llm_provider'] = 'gemini' if gemini else 'deepseek'
         state = create_initial_state(7, '解释一个概念', [])
         if sourced:
             state.update(main_round=1, task_results={'source': {'status': 'succeeded', 'kind': 'search',
@@ -172,7 +178,9 @@ class GraphDirectStreamTests(unittest.IsolatedAsyncioTestCase):
         versions = AsyncMock(side_effect=ValueError('source changed') if stale else None)
         with ExitStack() as stack:
             stack.enter_context(patch.object(ChatOpenAI, '_astream', model_stream))
-            stack.enter_context(patch.object(agent, 'get_llm', return_value=model))
+            stack.enter_context(patch.object(agent, 'get_llm',
+                return_value=SimpleNamespace(with_structured_output=structured) if gemini else model))
+            stack.enter_context(patch.object(agent.settings, 'LLM_PROVIDER', 'deepseek' if gemini else 'gemini'))
             stack.enter_context(patch.object(main, 'run_service', service))
             stack.enter_context(patch('app.services.grounding.review_text', review))
             stack.enter_context(patch('app.graph.staged_runtime.verify_public_evidence', versions))
@@ -207,6 +215,8 @@ class GraphDirectStreamTests(unittest.IsolatedAsyncioTestCase):
                 await delivery.aclose()
                 await source.aclose()
         review.assert_not_awaited()
+        if gemini:
+            self.assertEqual(structured.call_args.kwargs['method'], 'json_schema')
         if stale:
             service.finish.assert_not_awaited()
             self.assertFalse(any('第一段' in f for f in frames))
@@ -229,3 +239,9 @@ class GraphDirectStreamTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_changed_source_blocks_first_text(self):
         await self.collect_live(sourced=True, stale=True)
+
+    async def test_gemini_sourced_json_is_visible_before_same_call_finishes(self):
+        await self.collect_live(sourced=True, gemini=True)
+
+    async def test_gemini_sourced_json_still_rejects_stale_evidence(self):
+        await self.collect_live(sourced=True, stale=True, gemini=True)

@@ -45,6 +45,27 @@ class PublicApiTests(unittest.TestCase):
     def call(self, method, path, *, changes=None, **kwargs):
         return self.client.request(method, path, headers={'X-Easyjob-Identity': self.token(path.split('?')[0], method, **(changes or {}))}, **kwargs)
 
+    def test_model_catalog_requires_identity_and_exposes_only_available_choices(self):
+        path = '/api/agent/models'
+        self.assertEqual(self.client.get(path).status_code, 401)
+        with (patch.object(public_api.settings, 'LLM_PROVIDER', 'gemini'),
+              patch.object(public_api, 'available_chat_models', return_value={'deepseek': 'DeepSeek'})):
+            response = self.call('GET', path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['data'], {'defaultProvider': 'deepseek', 'models': [
+            {'provider': 'deepseek', 'label': 'DeepSeek', 'thinkingLevels': [], 'defaultThinkingLevel': None},
+        ]})
+        with (patch.object(public_api.settings, 'LLM_PROVIDER', 'gemini'),
+              patch.object(public_api.settings, 'GEMINI_THINKING_LEVEL', 'medium'),
+              patch.object(public_api, 'available_chat_models', return_value={'deepseek': 'DeepSeek', 'gemini': 'Gemini 4 Hydrogen'})):
+            gemini_response = self.call('GET', path)
+        self.assertEqual(gemini_response.status_code, 200)
+        self.assertEqual(gemini_response.json()['data'], {'defaultProvider': 'gemini', 'models': [
+            {'provider': 'deepseek', 'label': 'DeepSeek', 'thinkingLevels': [], 'defaultThinkingLevel': None},
+            {'provider': 'gemini', 'label': 'Gemini 4 Hydrogen',
+             'thinkingLevels': ['low', 'medium', 'high', 'xhigh'], 'defaultThinkingLevel': 'medium'},
+        ]})
+
     def test_context_usage_endpoints_pass_authenticated_owner(self):
         from app.services.context_usage import context_usage
         self.application.context_usage_status = AsyncMock(return_value=context_usage({'total_tokens': 1024}))
@@ -103,14 +124,21 @@ class PublicApiTests(unittest.TestCase):
         async def chat(request, principal):
             self.assertEqual((request.user_id, principal.user_id), (7,7))
             self.assertEqual(request.conversation_id, BIG)
+            self.assertEqual(request.model_provider, 'gemini')
+            self.assertEqual(request.thinking_level, 'high')
             self.assertEqual(delegation.current_identity.get()['sid'], 'a'*64)
             return {'conversationId': BIG, 'reply': '中文', 'runId': RUN}
         self.application.chat = AsyncMock(side_effect=chat)
-        response = self.call('POST', '/api/agent/chat', json={'conversationId':str(BIG), 'message':'你好','mode':'agent'})
+        response = self.call('POST', '/api/agent/chat', json={
+            'conversationId': str(BIG), 'message': '你好', 'mode': 'agent',
+            'modelProvider': 'gemini', 'thinkingLevel': 'high',
+        })
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['data']['conversationId'], str(BIG))
         self.assertEqual(response.json()['code'], 200)
         self.assertIsNone(delegation.current_identity.get())
+        bad = self.call('POST', '/api/agent/chat', json={'message': '你好', 'thinkingLevel': 'minimal'})
+        self.assertEqual(bad.status_code, 422)
 
     def test_user_identity_cannot_be_supplied_in_chat_body(self):
         self.application.chat = AsyncMock()
@@ -216,9 +244,13 @@ class PublicApiTests(unittest.TestCase):
             yield asyncio.Event()
         self.application.chat_stream=AsyncMock(return_value=StreamingResponse(source(),media_type='text/event-stream'))
         with patch.object(public_api.sessions,'subscribe',subscribe):
-            reply=self.call('POST','/api/agent/chat/stream',json={'message':'hello'})
+            reply=self.call('POST','/api/agent/chat/stream',json={'message':'hello', 'modelProvider':'gemini'})
         self.assertEqual(reply.status_code,200)
         self.assertEqual(reply.text,f'data:__RUN_ID__:{RUN}\n\ndata:中文\n\ndata:[DONE]\n\n')
+        self.assertEqual(self.application.chat_stream.call_args.args[0].model_provider, 'gemini')
+        reply=self.call('POST','/api/agent/chat/stream',json={'message':'hello', 'modelProvider':'custom'})
+        self.assertEqual(reply.status_code, 422)
+        self.application.chat_stream.assert_awaited_once()
 
 
 class StreamSessionTests(unittest.IsolatedAsyncioTestCase):

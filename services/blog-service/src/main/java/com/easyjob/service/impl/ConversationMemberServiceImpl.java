@@ -40,12 +40,6 @@ public class ConversationMemberServiceImpl extends ServiceImpl<ConversationMembe
         conversationMemberMapper.incrementUnreadCount(conversationId, excludeUserId);
     }
     
-    @Override
-    public void clearUnreadCount(Long conversationId, Long userId) {
-        // TODO: 实现清空未读数
-        // 调用 conversationMemberMapper.clearUnreadCount(conversationId, userId)
-    }
-
     /**
      * 查询单聊中的receiveId
      * @param conversationId

@@ -177,6 +177,15 @@ class BrowserObserve(ToolRequest):
     args: ToolArgs
 
 
+class WaitArgs(ToolArgs):
+    durationMs: int = Field(ge=200, le=10000)
+
+
+class BrowserWait(ToolRequest):
+    name: Literal['browser_wait']
+    args: WaitArgs
+
+
 class ScrollArgs(ToolArgs):
     dy: int = Field(ge=-1600, le=1600)
 
@@ -260,7 +269,7 @@ class BrowserVisualClick(ToolRequest):
 
 
 BrowserToolCall = Annotated[
-    BrowserObserve | BrowserScroll | BrowserClick | BrowserPress | BrowserKeypress | BrowserFill | BrowserVisualClick |
+    BrowserObserve | BrowserWait | BrowserScroll | BrowserClick | BrowserPress | BrowserKeypress | BrowserFill | BrowserVisualClick |
     BrowserTabs | BrowserOpen | BrowserSwitch,
     Field(discriminator='name')]
 MainToolCall = Annotated[SearchKnowledge | ReadMemory | ReadDraft | ReadEditor | WebSearch |
@@ -293,7 +302,7 @@ def task_fields(call):
              'get_trending_topics': '读取热门话题', 'read_task_result': '回读已完成的公共任务结果',
              'read_task_results': '批量回读已完成的公共任务结果',
              'search_conversation_history': '搜索当前会话历史', 'read_conversation_messages': '读取当前会话原文',
-             'browser_observe': '读取已授权页面', 'browser_scroll': '滚动已授权页面',
+             'browser_observe': '读取已授权页面', 'browser_wait': '等待网页更新', 'browser_scroll': '滚动已授权页面',
              'browser_click': '打开页面链接', 'browser_press': '点击网页控件',
              'browser_keypress': '在网页控件按键',
              'browser_tabs': '查看浏览器标签页', 'browser_open': '打开网页',

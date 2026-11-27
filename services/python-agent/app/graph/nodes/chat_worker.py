@@ -7,6 +7,7 @@ import time
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from app.config import settings, get_llm
+from app.services.traced_chat_model import model_message_text
 from app.graph.state import AgentState
 from app.services.logging_config import get_logger, truncate
 from app.services.observability import trace_node
@@ -76,11 +77,12 @@ async def chat_worker_node(state: AgentState) -> dict:
     response = await llm.ainvoke(messages)
     cost = (time.perf_counter() - t0) * 1000
 
-    log.info("[chat_worker] 完成 | %.0fms | reply=%r", cost, truncate(response.content, 300))
+    text = model_message_text(response)
+    log.info("[chat_worker] 完成 | %.0fms | reply=%r", cost, truncate(text, 300))
 
     return {
         "worker_results": [{
             "worker_name": "chat",
-            "result": response.content
+            "result": text
         }]
     }

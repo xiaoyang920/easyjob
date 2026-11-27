@@ -13,12 +13,16 @@ def merge_turn_results(current: list[dict], update: list[dict] | None) -> list[d
 
 class AgentState(TypedDict):
     run_id: str
+    llm_provider: str
+    thinking_level: str | None
     execution_token: str
     conversation_id: int
     origin_article_id: int | None
     article_context: dict
     editor_context: dict
     browser_session_id: str
+    browser_resume_context: dict
+    browser_resumed_pause_id: str
     approximate_location: NotRequired[str]
     editor_edits: list[dict]
     memory_context: str

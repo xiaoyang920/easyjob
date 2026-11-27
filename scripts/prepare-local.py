@@ -42,11 +42,15 @@ if sys.argv[1:] == ["--check-excel-db"]:
                 database=unquote(target.path.lstrip("/")), charset="utf8mb4",
                 server_public_key=Path(rsa_file).read_bytes() if rsa_file else None,
                 connect_timeout=4, read_timeout=4, write_timeout=4) as connection, connection.cursor() as cursor:
-            cursor.execute("SELECT job_no FROM excel_export_job LIMIT 0")
+            cursor.execute("SELECT job_no, report_code, params_hash, expires_at FROM excel_export_job LIMIT 0")
+            cursor.execute("SELECT active_version FROM excel_template_head LIMIT 0")
+            cursor.execute("SELECT report_version FROM excel_template_version LIMIT 0")
     except pymysql.MySQLError as error:
         code = error.args[0] if error.args and isinstance(error.args[0], int) else "unknown"
         if code == 1146:
-            raise SystemExit("Missing Excel task table (migration 032).") from None
+            raise SystemExit("Missing Excel task or template tables (migrations 032 and 052).") from None
+        if code == 1054:
+            raise SystemExit("Missing Excel report fields (migration 050).") from None
         raise SystemExit(f"Could not query the Excel database (MySQL error {code}). Check Excel datasource settings.") from None
     except OSError:
         raise SystemExit("Could not read the configured MySQL public key file.") from None

@@ -29,6 +29,7 @@
         <AdminAgentMetricsPanel v-else-if="section==='agentMetrics'" ref="agentMetricsPanel" :permissions="operator?.permissions" />
         <AdminGrowthPanel v-else-if="section==='growth'" ref="growthPanel" />
         <AdminSpaceProductsPanel v-else-if="section==='spaceProducts'" ref="spaceProductsPanel" />
+        <AdminExcelTemplatesPanel v-else-if="section==='excelTemplates'" ref="excelTemplatesPanel" />
         <section v-else class="admin-panel admin-list-panel">
           <form v-if="section !== 'logs'" class="admin-filters" @submit.prevent="search">
             <label class="admin-search"><Search /><input v-model="keyword" maxlength="80" :placeholder="section === 'articles' ? '搜索文章标题、作者' : '搜索昵称、用户 ID'" :aria-label="section === 'articles' ? '搜索文章标题、作者' : '搜索昵称、用户 ID'"></label>
@@ -66,11 +67,12 @@ import AdminCategoriesPanel from '@/components/AdminCategoriesPanel.vue'
 import AdminAgentMetricsPanel from '@/components/AdminAgentMetricsPanel.vue'
 import AdminGrowthPanel from '@/components/AdminGrowthPanel.vue'
 import AdminSpaceProductsPanel from '@/components/AdminSpaceProductsPanel.vue'
+import AdminExcelTemplatesPanel from '@/components/AdminExcelTemplatesPanel.vue'
 import request from '@/utils/request'
 import { latestRequest } from '@/utils/latestRequest'
 import { readingDuration } from '@/utils/readingGrowth'
 
-type Section = 'overview'|'articles'|'users'|'logs'|'reviews'|'spaceBanners'|'operations'|'categories'|'agentMetrics'|'growth'|'spaceProducts'
+type Section = 'overview'|'articles'|'users'|'logs'|'reviews'|'spaceBanners'|'operations'|'categories'|'agentMetrics'|'growth'|'spaceProducts'|'excelTemplates'
 type Row = { articleId:string;title:string;authorName:string;status:number;requiredLevel:number;selectedLevel:number;viewCount:number;updateTime:string;userId:string;nickName:string;role:number;readingLevel:number;readingSeconds:number;joinTime:string;id:string;action:string;adminName:string;adminUserId:string;targetId:string;beforeValue:string;afterValue:string;createdAt:string;reason?:string;detailsJson?:string }
 type Overview = { users:number;published:number;restricted:number;removed:number;readingSeconds:number;pendingReviews:number;rules:{level:number;minSeconds:number}[] }
 const router=useRouter(),route=useRoute()
@@ -83,6 +85,7 @@ const sections=[
   {key:'users' as Section,title:'用户与成长',description:'管理用户资料、角色、账号状态与阅读成长。',icon:User},
   {key:'growth' as Section,title:'硬币商城',description:'发布阅读成长套餐，管理活动名额、上下架与库存对账。',icon:Coin},
   {key:'spaceProducts' as Section,title:'装扮商品管理',description:'上传原创头像挂件，管理作品库和商城商品。',icon:Coin},
+  {key:'excelTemplates' as Section,title:'报表模板',description:'配置 Excel 工作表、检查样例并发布新版本。',icon:Document},
   {key:'operations' as Section,title:'运行与任务',description:'检查后台积压、失败任务和索引同步状态。',icon:DataAnalysis},
   {key:'agentMetrics' as Section,title:'Agent 指标',description:'查看运行结果、活跃时长及供应商实际返回的 Token 使用量。',icon:DataAnalysis},
   {key:'logs' as Section,title:'操作日志',description:'查看用户与内容变更、任务重试及索引对账记录。',icon:Tickets}
@@ -90,7 +93,7 @@ const sections=[
 const section=ref<Section>(sections.some(s=>s.key===route.query.section)?route.query.section as Section:'overview')
 const currentSection=computed(()=>sections.find(s=>s.key===section.value)!)
 const operator=ref<{userId:string;nickName:string;role:number;permissions:string[]}>(),authorizing=ref(true),accessError=ref('')
-const sectionPermission:Record<Section,string>={overview:'overview.read',articles:'articles.read',reviews:'reviews.read',spaceBanners:'reviews.read',users:'users.read',categories:'categories.read',operations:'operations.read',logs:'logs.read',agentMetrics:'metrics.read',growth:'',spaceProducts:''}
+const sectionPermission:Record<Section,string>={overview:'overview.read',articles:'articles.read',reviews:'reviews.read',spaceBanners:'reviews.read',users:'users.read',categories:'categories.read',operations:'operations.read',logs:'logs.read',agentMetrics:'metrics.read',growth:'',spaceProducts:'',excelTemplates:'statistics.templates.manage'}
 const can=(permission:string)=>operator.value?.permissions?.includes(permission) || false
 const canSection=(key:Section)=>key==='growth'||key==='spaceProducts'?Number(operator.value?.role)===2:can(sectionPermission[key])
 const availableSections=computed(()=>sections.filter(s=>canSection(s.key)))
@@ -122,6 +125,7 @@ const categoriesPanel=ref<{reload:()=>Promise<void>}>()
 const agentMetricsPanel=ref<{reload:()=>Promise<void>}>()
 const growthPanel=ref<{reload:()=>Promise<void>}>()
 const spaceProductsPanel=ref<{reload:()=>Promise<void>}>()
+const excelTemplatesPanel=ref<{reload:()=>Promise<void>}>()
 const message=(error:unknown)=>error instanceof Error?error.message:'请求失败，请稍后重试'
 const articleStatus=(status:number)=>({0:'草稿',1:'已发布',2:'已下架'}[status] || '其他状态')
 const logLabel=(action:string)=>({category_create:'新增文章分类',category_update:'修改文章分类',category_migrate:'迁移文章分类',user_update:'修改用户资料',reading_level:'设置阅读等级',visibility:'调整文章状态',task_retry:'重试后台任务',index_reconcile:'安排索引对账'}[action] || action)
@@ -145,6 +149,7 @@ async function loadRecords(){
   if(section.value==='agentMetrics'){await agentMetricsPanel.value?.reload();return}
   if(section.value==='growth'){await growthPanel.value?.reload();return}
   if(section.value==='spaceProducts'){await spaceProductsPanel.value?.reload();return}
+  if(section.value==='excelTemplates'){await excelTemplatesPanel.value?.reload();return}
   const run=gate.begin();loading.value=true;error.value=''
   try{
     const result:any=await request.get(`/admin/${section.value}`,{params:{keyword:keyword.value.trim(),page:page.value,size:20,...(section.value==='articles' && status.value!==''?{status:Number(status.value)}:{})},signal:run.signal})

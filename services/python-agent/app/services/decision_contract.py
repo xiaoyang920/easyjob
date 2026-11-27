@@ -2,6 +2,7 @@
 import json
 from pydantic import BaseModel, ValidationError
 from langchain_core.exceptions import OutputParserException
+from app.services.traced_chat_model import model_message_text
 
 
 class DecisionFormatError(ValueError):
@@ -10,15 +11,25 @@ class DecisionFormatError(ValueError):
         self.reason = reason
 
 
-def parse_decision(response, schema, *, json_mode=False):
-    if json_mode:
+def parse_decision(response, schema, *, json_mode=False, gemini_json=False):
+    if json_mode or gemini_json:
         raw = response['raw']
-        content = getattr(raw, 'content', None)
-        finish_reason = (getattr(raw, 'response_metadata', None) or {}).get('finish_reason')
+        metadata = getattr(raw, 'response_metadata', None) or {}
+        content = model_message_text(raw) if gemini_json else getattr(raw, 'content', None)
+        finish_reason = metadata.get('finish_reason')
+        if gemini_json:
+            finish_reason = metadata.get('normalized_finish_reason') or (finish_reason.lower() if isinstance(finish_reason, str) else None)
         if (not isinstance(content, str) or not content.strip() or finish_reason not in (None, 'stop')
                 or getattr(raw, 'tool_calls', None) or getattr(raw, 'invalid_tool_calls', None)):
             raise DecisionFormatError('invalid_json_response', '模型没有返回完整的 JSON 动作')
         # Validate the original content. The SDK's JSON parser can complete partial objects.
+        if gemini_json:
+            def unique_fields(fields):
+                result = dict(fields)
+                if len(result) != len(fields):
+                    raise DecisionFormatError('duplicate_json_field', '模型返回了重复的 JSON 动作字段')
+                return result
+            return schema.model_validate(json.loads(content, object_pairs_hook=unique_fields))
         return schema.model_validate_json(content)
 
     if isinstance(response, dict) and {'raw', 'parsed', 'parsing_error'} <= response.keys():
@@ -48,6 +59,8 @@ def decision_response_diagnostics(response, schema):
     calls = getattr(raw, 'tool_calls', None) or []
     metadata = getattr(raw, 'response_metadata', None) or {}
     finish_reason = metadata.get('finish_reason')
+    if metadata.get('model_provider') == 'google_genai' or 'normalized_finish_reason' in metadata:
+        finish_reason = metadata.get('normalized_finish_reason') or (finish_reason.lower() if isinstance(finish_reason, str) else None)
     if finish_reason is not None and finish_reason not in (
         'stop', 'tool_calls', 'function_call', 'length', 'content_filter', 'insufficient_system_resource',
     ):

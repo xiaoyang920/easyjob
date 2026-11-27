@@ -137,12 +137,47 @@ class ConversationRunTests(unittest.IsolatedAsyncioTestCase):
         repo = SimpleNamespace(fail=AsyncMock(), get=AsyncMock(return_value=None))
         service = SimpleNamespace(repository=repo, finish=AsyncMock())
         config = {'configurable': {'run_id': RUN_ID, 'execution_token': 'token'}}
-        with patch.object(main, 'run_service', service):
-            frames = [frame async for frame in main._stream_source(SimpleNamespace(astream_events=events), {}, 11, 7, config)]
+        state = {'browser_session_id': 'browser-link'}
+        with (patch.object(main, 'run_service', service),
+                patch('app.services.browser_control.browser.notify_run_finished') as notify):
+            frames = [frame async for frame in main._stream_source(SimpleNamespace(astream_events=events), state, 11, 7, config)]
+        notify.assert_called_once_with({**state, 'run_id': RUN_ID, 'conversation_id': 11, 'user_id': 7})
         self.assertTrue(any('本次处理超时，已结束运行' in frame for frame in frames))
         self.assertEqual(frames[-1], 'data:[DONE]\n\n')
         repo.fail.assert_awaited_with(RUN_ID, 'token')
         service.finish.assert_not_awaited()
+
+    async def test_cancelling_a_browser_run_queues_cleanup_on_both_execution_paths(self):
+        config = {'configurable': {'run_id': RUN_ID, 'execution_token': 'token'}}
+        state = {'browser_session_id': 'browser-link'}
+        for streaming in (False, True):
+            with self.subTest(streaming=streaming):
+                entered = asyncio.Event()
+
+                async def execute(*args, **kwargs):
+                    entered.set()
+                    await asyncio.Event().wait()
+
+                async def events(*args, **kwargs):
+                    await execute()
+                    yield
+
+                async def consume():
+                    async for _ in main._stream_source(SimpleNamespace(astream_events=events), state, 11, 7, config):
+                        pass
+
+                repo = SimpleNamespace(fail=AsyncMock(), get=AsyncMock(return_value=None))
+                service = SimpleNamespace(repository=repo, finish=AsyncMock())
+                with (patch.object(main, 'run_service', service),
+                      patch.object(main.execution_admission, 'release', new_callable=AsyncMock),
+                      patch('app.services.browser_control.browser.notify_run_finished') as notify):
+                    run = consume() if streaming else main._invoke_admitted(SimpleNamespace(ainvoke=execute), state, 11, 7, config)
+                    running = asyncio.create_task(run)
+                    await asyncio.wait_for(entered.wait(), 1)
+                    running.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await asyncio.wait_for(running, 1)
+                notify.assert_called_once_with({**state, 'run_id': RUN_ID, 'conversation_id': 11, 'user_id': 7})
 
     async def test_draft_rejection_is_not_reported_as_service_outage(self):
         from app.services.grounding import DraftVerificationError

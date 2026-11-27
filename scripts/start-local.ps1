@@ -15,7 +15,8 @@ param(
     [string]$Node = 'D:\applications\nodejs\node.exe',
     [string]$ElasticsearchHome = 'D:\applications\ES\elasticsearch-9.2.4-windows-x86_64\elasticsearch-9.2.4',
     [string]$RabbitHome = 'D:\applications\rabbitmq\rabbitmq_server-4.1.8',
-    [switch]$SkipExcel
+    [switch]$SkipExcel,
+    [switch]$BlogVirtualThreads
 )
 
 $ErrorActionPreference = 'Stop'
@@ -234,6 +235,11 @@ try {
         Write-Host 'Prerequisites found. Check mode does not start services, build, or change database/configuration.'
         foreach ($port in @(3306,6379,6380,5672,9200,8500,8090,8080,8083,8084,8000,20881,50051,3000)) { Write-Host (':{0} listening={1}' -f $port,(Test-Port $port)) }
         Write-Host ('Java build needed when stopped: ' + !(Test-JarFresh))
+        if ($PSBoundParameters.ContainsKey('BlogVirtualThreads')) {
+            Write-Host "Blog HTTP virtual threads override: $BlogVirtualThreads"
+        } else {
+            Write-Host 'Blog HTTP virtual threads: enabled by default; see Blog runtime configuration for overrides.'
+        }
         Write-Host ('Search index build needed when stopped: ' + !(Test-IndexJarFresh))
         Write-Host "Excel startup enabled: $startExcel"
         if ($startExcel) { Write-Host ('Excel build needed when stopped: ' + !(Test-ExcelJarFresh)) }
@@ -304,14 +310,14 @@ try {
         Write-Step 'Applying explicitly requested database migrations.'
         Invoke-Logged 'database-migration' $python @('-m','app.migrate') (Join-Path $root 'services/python-agent')
         if (Test-Path -LiteralPath (Join-Path $root 'temp\auth-database-users.json') -PathType Leaf) {
-            Write-Step 'Refreshing local Blog permissions for space customization.'
-            Invoke-Logged 'space-db-grants' $python @('scripts\provision-auth-database.py','--refresh-space-grants') $root
+            Write-Step 'Refreshing owned local runtime permissions for space customization and Excel.'
+            Invoke-Logged 'blog-db-grants' $python @('scripts\provision-auth-database.py','--refresh-space-grants','--refresh-excel-grants') $root
         }
     }
     if ($startExcel) {
         try { Invoke-Logged 'excel-db-check' $python @('scripts\prepare-local.py','--check-excel-db') $root }
         catch {
-            throw "$($_.Exception.Message) If migration 032 is missing, stop Blog, Agent, and Excel and start the launcher with -Migrate."
+            throw "$($_.Exception.Message) If Excel migrations are missing, stop Blog, Agent, and Excel and start the launcher with -Migrate."
         }
     }
 
@@ -358,6 +364,11 @@ try {
         }
         $arguments = ($blogTracingArguments -join ' ') + ' -jar services\blog-service\target\easyjob-0.0.1-SNAPSHOT.jar --server.address=127.0.0.1 --spring.profiles.include=tracing --spring.config.additional-location=file:./temp/application-runtime.yml,file:./temp/search-index-blog.yml'
         if (Test-Path -LiteralPath $excelRuntime) { $arguments += ',file:./temp/excel-runtime.yml' }
+        if ($PSBoundParameters.ContainsKey('BlogVirtualThreads')) {
+            $threadMode = $BlogVirtualThreads.IsPresent.ToString().ToLowerInvariant()
+            $arguments += " --easyjob.blog.http.virtual.enabled=$threadMode"
+            Write-Step "Blog HTTP virtual threads override: $threadMode"
+        }
         if ($Reindex) { $arguments += ' --rag.reindex.enabled=true' }
         $javaProcess = Start-Hidden 'java' "$JavaHome\bin\java.exe" $arguments $root
         Wait-Ready 'java' { Test-Java } $javaProcess -SpringBoot

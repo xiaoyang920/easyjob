@@ -51,6 +51,7 @@ async def _editor(context):
 
 MAIN_TOOLS = {
     'browser_observe': MainToolSpec('browser_control', '读取已授权页面', browser_tool),
+    'browser_wait': MainToolSpec('browser_control', '等待网页更新', browser_tool),
     'browser_scroll': MainToolSpec('browser_control', '滚动已授权页面', browser_tool),
     'browser_click': MainToolSpec('browser_control', '打开页面链接', browser_tool),
     'browser_press': MainToolSpec('browser_control', '点击网页控件', browser_tool),

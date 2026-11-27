@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.*;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -16,6 +17,7 @@ public final class RpcPeerPool<T> implements AutoCloseable {
     private final LongSupplier clock;
     private final Function<String,T> factory;
     private final Consumer<T> disposer;
+    private final ReentrantLock poolLock = new ReentrantLock();
     private final Map<String,Entry> entries=new LinkedHashMap<>();
     private final Set<Entry> draining=new HashSet<>();
     private boolean closed;
@@ -44,13 +46,21 @@ public final class RpcPeerPool<T> implements AutoCloseable {
             entry.resource.run(); // Single initialization, outside the pool lock.
             try { return entry.resource.get(); }
             catch(InterruptedException error) { Thread.currentThread().interrupt();throw new IllegalStateException("RPC initialization interrupted",error); }
-            catch(ExecutionException error) { synchronized(RpcPeerPool.this) { entry.retired=true; }
-                throw new IllegalStateException("RPC initialization failed",error.getCause()); }
+            catch (ExecutionException error) {
+                poolLock.lock();
+                try {
+                    entry.retired = true;
+                } finally {
+                    poolLock.unlock();
+                }
+                throw new IllegalStateException("RPC initialization failed", error.getCause());
+            }
         }
         /** Retire a failed connection; never replay the operation that failed. */
         public void invalidate() {
             boolean dispose;
-            synchronized(RpcPeerPool.this) {
+            poolLock.lock();
+            try {
                 entry.invalid=true;entry.retired=true;
                 // A stopped/failed stream must not quarantine unrelated calls
                 // until every old subscriber finishes. New calls get a fresh
@@ -59,23 +69,29 @@ public final class RpcPeerPool<T> implements AutoCloseable {
                 dispose=entry.active==0;
                 if(!dispose) draining.add(entry);
                 else draining.remove(entry);
+            } finally {
+                poolLock.unlock();
             }
             if(dispose) dispose(entry);
         }
         @Override public void close() {
             if(!released.compareAndSet(false,true)) return;
             boolean dispose;
-            synchronized(RpcPeerPool.this) {
+            poolLock.lock();
+            try {
                 entry.active--;entry.used=clock.getAsLong();
                 dispose=entry.active==0 && (entry.retired || closed);
                 if(dispose) { entries.remove(entry.target,entry);draining.remove(entry); }
+            } finally {
+                poolLock.unlock();
             }
             if(dispose) dispose(entry);
         }
     }
     public Lease acquire(String target) {
         Entry evicted=null, entry;
-        synchronized(this) {
+        poolLock.lock();
+        try {
             if(closed) throw new IllegalStateException("RPC pool closed");
             entry=entries.get(target);
             if(entry==null) {
@@ -88,13 +104,16 @@ public final class RpcPeerPool<T> implements AutoCloseable {
                 entry=new Entry(target);entries.put(target,entry);
             }
             entry.retired=false;entry.active++;entry.used=clock.getAsLong();
+        } finally {
+            poolLock.unlock();
         }
         if(evicted!=null) dispose(evicted);
         return new Lease(entry);
     }
     public void reconcile(Collection<String> healthy) {
         ArrayList<RpcPeerPool<T>.Entry> removed=new ArrayList<Entry>();
-        synchronized(this) {
+        poolLock.lock();
+        try {
             long now=clock.getAsLong();
             Iterator<java.util.Map.Entry<String, RpcPeerPool<T>.Entry>> iterator=entries.entrySet().iterator();
             while(iterator.hasNext()) {
@@ -104,10 +123,19 @@ public final class RpcPeerPool<T> implements AutoCloseable {
                     iterator.remove();removed.add(entry);
                 }
             }
+        } finally {
+            poolLock.unlock();
         }
         removed.forEach(this::dispose);
     }
-    public synchronized int size() { return entries.size()+draining.size(); }
+    public int size() {
+        poolLock.lock();
+        try {
+            return entries.size() + draining.size();
+        } finally {
+            poolLock.unlock();
+        }
+    }
     private void dispose(Entry entry) {
         if(!entry.resource.isDone() || entry.resource.isCancelled()) return;
         if(!entry.disposed.compareAndSet(false,true)) return;
@@ -118,7 +146,12 @@ public final class RpcPeerPool<T> implements AutoCloseable {
             .warn("rpc_peer_close_failed type={}",error.getClass().getSimpleName()); }
     }
     @Override public void close() {
-        synchronized(this) { closed=true; }
+        poolLock.lock();
+        try {
+            closed = true;
+        } finally {
+            poolLock.unlock();
+        }
         reconcile(List.of());
     }
 }

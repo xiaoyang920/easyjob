@@ -18,6 +18,7 @@ import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 
 @Component
@@ -31,7 +32,8 @@ public class NacosDiscovery {
     private final String group;
     private final String username;
     private final String password;
-    private Token token;
+    private final ReentrantLock tokenLock = new ReentrantLock();
+    private volatile Token token;
 
     public NacosDiscovery(RestClient.Builder builder,
                           @Value("${easyjob.nacos.server-url:http://127.0.0.1:8848}") String serverUrl,
@@ -132,8 +134,17 @@ public class NacosDiscovery {
         }
     }
 
-    private synchronized Token accessToken(Token rejected) {
-        if (token == null || token == rejected || System.nanoTime() - token.refreshAt() >= 0) {
+    private Token accessToken(Token rejected) {
+        Token current = token;
+        if (isUsable(current, rejected)) {
+            return current;
+        }
+        tokenLock.lock();
+        try {
+            current = token;
+            if (isUsable(current, rejected)) {
+                return current;
+            }
             MultiValueMap<String, String> credentials = new LinkedMultiValueMap<>();
             credentials.add("username", username);
             credentials.add("password", password);
@@ -145,9 +156,16 @@ public class NacosDiscovery {
             if (value.isBlank() || ttl <= 0) {
                 throw new IllegalStateException("Nacos did not return a usable access token");
             }
-            token = new Token(value, System.nanoTime() + Duration.ofSeconds(ttl - Math.min(30, ttl / 2)).toNanos());
+            current = new Token(value, System.nanoTime() + Duration.ofSeconds(ttl - Math.min(30, ttl / 2)).toNanos());
+            token = current;
+            return current;
+        } finally {
+            tokenLock.unlock();
         }
-        return token;
+    }
+
+    private static boolean isUsable(Token current, Token rejected) {
+        return current != null && current != rejected && System.nanoTime() - current.refreshAt() < 0;
     }
 
     private static JsonNode requireResponse(JsonNode response) {

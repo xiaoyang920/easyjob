@@ -10,13 +10,6 @@
           AND user_id != #{excludeUserId}
     </update>
 
-    <!-- 清空用户在某会话的未读数 -->
-    <update id="clearUnreadCount">
-        UPDATE conversation_member
-        SET unread_count = 0
-        WHERE conversation_id = #{conversationId}
-          AND user_id = #{userId}
-    </update>
     <update id="updateIsDeleted">
         UPDATE conversation_member
         SET is_deleted = 1

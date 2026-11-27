@@ -37,7 +37,7 @@ function visible(cid: string, item?: RunSummary) {
     && document.visibilityState === 'visible'
 }
 function acknowledge(item: RunSummary, canPinPending = false) {
-  if (['running', 'awaiting_approval'].includes(item.status)) return false
+  if (['running', 'awaiting_approval', 'awaiting_browser_resume'].includes(item.status)) return false
   const previous = read.get(item.conversationId)
   if (previous?.runId === item.runId && (previous.generation || 0) === (item.generation || 0)) {
     if (!previous.updatedAt && !canPinPending) return false
@@ -122,7 +122,7 @@ export function markAiRunRead(cid: string, completedRunId?: string, completedGen
   const generation = completedGeneration ?? (cid === viewed && completedRunId === viewedRun ? viewedGeneration
     : item && item.runId === completedRunId ? item.generation || 0 : 0)
   const sameVersion = !completedRunId || (!!item && item.runId === completedRunId && (item.generation || 0) === generation)
-  if (completedRunId && (!item || !sameVersion || ['running', 'awaiting_approval'].includes(item.status))) {
+  if (completedRunId && (!item || !sameVersion || ['running', 'awaiting_approval', 'awaiting_browser_resume'].includes(item.status))) {
     // The response is already visible, although the overview poll still says
     // running (or has not discovered this run). Do not mark an older run read.
     const previous = read.get(cid)

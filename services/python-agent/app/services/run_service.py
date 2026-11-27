@@ -6,7 +6,7 @@ import re
 
 from fastapi import HTTPException
 
-from app.config import settings
+from app.config import available_chat_models, settings, use_llm_provider
 from app.graph.state_factory import create_initial_state
 from app.services.multimodal import validate_current_images
 from app.services.run_repository import run_repository, digest
@@ -75,9 +75,17 @@ class RunService:
         run = await self.reconcile_saved(run)
         if run['status'] == 'awaiting_approval':
             raise HTTPException(409, '上次任务正在等待草稿确认，请使用确认或拒绝按钮。')
+        if run['status'] == 'awaiting_browser_resume':
+            raise HTTPException(409, '上次任务正在等待交还浏览器，请使用任务卡片。')
         return run if run['status'] in ('running', 'failed', 'expired', 'cancelled') else None
 
     async def prepare_chat(self, request, graph, admission_ticket=None):
+        requested_provider = getattr(request, 'model_provider', None)
+        if requested_provider and requested_provider not in available_chat_models():
+            raise HTTPException(422, '所选模型暂不可用，请切换模型后重试。')
+        provider = requested_provider or settings.LLM_PROVIDER
+        requested_thinking = getattr(request, 'thinking_level', None)
+        thinking_level = requested_thinking if provider == 'gemini' else None
         for image in request.image_paths or []:
             normalized = image.replace("\\", "/")
             if not normalized.startswith(f"ai-chat/{request.user_id}/") or ".." in normalized.split("/"):
@@ -111,6 +119,10 @@ class RunService:
                 if is_new or exc.status_code != 404:
                     raise
         inputs = {"message": request.message, "images": request.image_paths or []}
+        if requested_provider:
+            inputs['model_provider'] = requested_provider
+        if thinking_level:
+            inputs['thinking_level'] = thinking_level
         editor = getattr(request, 'editor_context', None)
         if editor:
             inputs['editor_context'] = editor.model_dump(mode='json')
@@ -128,13 +140,15 @@ class RunService:
                 raise HTTPException(409, "幂等请求与原始输入不一致")
             await self.conversations.resolve_origin(previous["conversation_id"], request.user_id, origin)
             previous = await self.reconcile_saved(previous)
-            if previous["status"] not in ("succeeded", "awaiting_approval"):
+            if previous["status"] not in ("succeeded", "awaiting_approval", "awaiting_browser_resume"):
                 raise HTTPException(409, "请求正在执行或已失败，请查询运行状态")
             return previous["conversation_id"], self.config(previous, replay=True), None
         if browser_session:
             from app.security.delegation import current_identity
             from app.services.browser_control import browser
             browser.require_link(current_identity.get(), browser_session, conv_id)
+            if conv_id:
+                await self.reconcile_browser_pause(await self.repository.latest(conv_id, request.user_id))
         if is_new:
             extra = {'is_writing': True, 'writing_article_id': writing.article_id} if writing is not None else {}
             conv_id = await self.conversations.create_conversation(request.user_id, origin_article_id=origin, **extra)
@@ -142,6 +156,8 @@ class RunService:
         if not created:
             raise HTTPException(409, "请求已经存在")
         config = self.config(run, repository=self.repository)
+        config['configurable']['llm_provider'] = provider
+        config['configurable']['thinking_level'] = thinking_level
         try:
             if browser_session:
                 browser.bind(current_identity.get(), browser_session, conv_id, run['run_id'])
@@ -149,7 +165,8 @@ class RunService:
                 await self.repository.bind_admission(run['run_id'], run['execution_token'], admission_ticket)
                 config['configurable']['admission_ticket'] = run['execution_token']
             async with maintain_executor(self.repository, config):
-                context = await self.conversations.get_context_for_llm(conv_id)
+                with use_llm_provider(provider, thinking_level):
+                    context = await self.conversations.get_context_for_llm(conv_id)
                 message_id = await self.conversations.add_message(conv_id, "user", request.message, image_paths=request.image_paths)
                 if message_id:
                     config['configurable']['user_message_id'] = str(message_id)
@@ -166,6 +183,8 @@ class RunService:
             await self.repository.fail(run["run_id"], run["execution_token"])
             raise
         state = create_initial_state(request.user_id, message, context)
+        state['llm_provider'] = provider
+        state['thinking_level'] = thinking_level
         state['user_message_id'] = str(message_id) if message_id else None
         if not is_new and hasattr(self.history, 'task_context'):
             state['task_context'] = await self.history.task_context(conv_id, request.user_id, run['run_id'])
@@ -241,7 +260,8 @@ class RunService:
                 config = self.config(run, replay=True)
                 config['configurable']['reconnect'] = True
                 return run['conversation_id'], config
-        if await self.recovery_snapshot(run, graph) is None:
+        snapshot = await self.recovery_snapshot(run, graph)
+        if snapshot is None:
             raise HTTPException(409, '上次任务的检查点已失效或不支持恢复，请重新描述任务后再发送。')
         run = await self.repository.claim_recovery(run['conversation_id'], uid, rid)
         try:
@@ -250,6 +270,8 @@ class RunService:
             await self.repository.fail(rid, run['execution_token'])
             raise
         config = self.config(run, repository=self.repository)
+        config['configurable']['llm_provider'] = snapshot.values.get('llm_provider')
+        config['configurable']['thinking_level'] = snapshot.values.get('thinking_level')
         config['configurable']['admission_ticket'] = run['execution_token']
         config['configurable']['checkpoint_recovery'] = True
         config['configurable']['recovery_generation'] = run.get('recovery_count', 0)
@@ -305,6 +327,8 @@ class RunService:
                 await self.approval_conflict(str(request.run_id), str(exc.detail))
             raise
         config = self.config(run, repository=self.repository)
+        config['configurable']['llm_provider'] = snapshot.values.get('llm_provider')
+        config['configurable']['thinking_level'] = snapshot.values.get('thinking_level')
         if admission_ticket:
             try:
                 await self.repository.bind_admission(run['run_id'], run['execution_token'], admission_ticket)
@@ -315,6 +339,70 @@ class RunService:
         # Inputs do not re-enter the planner. The runtime config carries the
         # new fencing token; generated content remains in its original checkpoint.
         return request.conversation_id, config
+
+    async def reconcile_browser_pause(self, run):
+        if not run or run['status'] != 'awaiting_browser_resume':
+            return run
+        from app.security.delegation import current_identity
+        from app.services.browser_control import browser
+        identity = current_identity.get()
+        if not identity or run.get('auth_sid') != identity['sid']:
+            return run
+        payload = json.loads(run.get('result_json') or '{}').get('interrupted') or {}
+        link = browser.owned(identity)
+        if payload.get('pauseId') and (not link or link.id != payload.get('browserSessionId')):
+            await self.repository.expire_browser_pause(run['conversation_id'], run['user_id'], run['run_id'], payload['pauseId'])
+            return await self.repository.get(run['run_id'])
+        return run
+
+    async def prepare_browser_resume(self, request, identity, graph, ticket):
+        from app.services.browser_control import browser, send_action, BROWSER_RESUME_EXPIRED
+        cid, uid = request.conversation_id, identity['user_id']
+        rid, pause_id = str(request.run_id), str(request.pause_id)
+        await self.conversations.require_owner(cid, uid)
+        current = await self.repository.get(rid)
+        if not current or current['conversation_id'] != cid or current['user_id'] != uid:
+            raise HTTPException(404, '运行不存在')
+        if current['status'] != 'awaiting_browser_resume':
+            raise HTTPException(409, '这次浏览器暂停已处理')
+        if current.get('auth_sid') and current['auth_sid'] != identity['sid']:
+            raise HTTPException(409, '请回到接手浏览器的登录会话继续')
+        saved = json.loads(current.get('result_json') or '{}').get('interrupted') or {}
+        if saved.get('pauseId') != pause_id:
+            raise HTTPException(409, '这次浏览器暂停已处理')
+        snapshot = await graph.aget_state(self.config(current))
+        payload = interrupt_payload(snapshot) or {}
+        link = browser.owned(identity)
+        if (not link or not link.socket or link.id != saved.get('browserSessionId') or link.conversation != cid
+                or link.run != rid or not link.paused or link.pause_id != pause_id
+                or payload.get('kind') != 'browser_takeover' or payload.get('runId') != rid or payload.get('pauseId') != pause_id
+                or payload.get('browserSessionId') != link.id):
+            # A competing resume can have already claimed the row. The guarded
+            # expiration cannot invalidate that new execution generation.
+            await self.repository.expire_browser_pause(cid, uid, rid, pause_id)
+            raise HTTPException(409, BROWSER_RESUME_EXPIRED)
+        await self.repository.expire_existing(cid, uid, rid)
+        run = await self.repository.claim_browser_resume(cid, uid, rid, pause_id)
+        token = run['execution_token']
+        try:
+            await self.repository.bind_admission(rid, token, ticket)
+            await self.repository.assert_executor(rid, token)
+            ack = await send_action(link, {'kind': 'resume', 'pauseId': pause_id})
+            if ack.status != 'ok' or not link.live():
+                raise ConnectionError()
+            await self.repository.assert_executor(rid, token)
+            link.clear_observations()
+        except BaseException as error:
+            link.close()
+            await asyncio.shield(self.repository.fail(rid, token))
+            if isinstance(error, ConnectionError):
+                raise HTTPException(409, BROWSER_RESUME_EXPIRED) from None
+            raise
+        config = self.config(run, repository=self.repository)
+        config['configurable']['llm_provider'] = snapshot.values.get('llm_provider')
+        config['configurable']['thinking_level'] = snapshot.values.get('thinking_level')
+        config['configurable'].update(admission_ticket=token, browser_session_id=link.id, browser_resume_pause_id=pause_id)
+        return config
 
     async def finish(self, conv_id: int, user_id: int, snapshot, config=None) -> dict:
         values = snapshot.values
@@ -335,8 +423,11 @@ class RunService:
         if result["interrupted"] is not None or result["cancelled"]:
             if config and result["interrupted"] is not None:
                 cfg = config["configurable"]
-                await self.repository.settle(conv_id, user_id, cfg["run_id"], cfg["execution_token"],
-                                             "awaiting_approval", result)
+                status = ('awaiting_browser_resume' if result['interrupted'].get('kind') == 'browser_takeover'
+                          else 'awaiting_approval')
+                await self.repository.settle(conv_id, user_id, cfg["run_id"], cfg["execution_token"], status, result)
+                if status == 'awaiting_browser_resume':
+                    cfg['browser_paused'] = True
             return result
         if snapshot.next or not result["reply"].strip():
             raise RuntimeError("运行未完成或未产生有效回复")

@@ -18,7 +18,8 @@ public enum NotificationTypeEnum {
     /** 系统通知 */
     SYSTEM(5, "系统"),
     REVIEW_APPROVED(6, "审核通过"),
-    REVIEW_REJECTED(7, "审核驳回");
+    REVIEW_REJECTED(7, "审核驳回"),
+    COIN(8, "投币");
 
     private final Integer code;
     private final String desc;

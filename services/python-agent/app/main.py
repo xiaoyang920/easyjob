@@ -17,14 +17,16 @@ from app.services.operations import operations
 
 from app.clients import mysql_client
 from app.clients.mcp_client import mcp_manager
-from app.config import settings
+from app.config import ModelProvider, ThinkingLevel, settings, use_llm_provider
 from app.graph.builder import get_graph, close_graph
 from app.migrate import check_message_schema, check_content_schema, check_jobs_schema, check_article_conversation_schema, check_delivery_schema
 from app.services.durable_jobs import background_worker
 from app.services.conversation import ConversationService
 from app.services.logging_config import setup_logging, get_logger, set_request_trace, set_run_trace
 from app.services.tracing import init_tracing, mark_error, shutdown_tracing
-from app.services.traced_chat_model import MODEL_BALANCE_MESSAGE, is_model_balance_error
+from app.services.traced_chat_model import (
+    MODEL_BALANCE_MESSAGE, MODEL_RATE_LIMIT_MESSAGE, ModelRateLimitError, is_model_balance_error,
+)
 from app.services.memory import memory_service
 from app.services.run_service import RunService
 from app.services.executor_heartbeat import maintain_executor
@@ -141,6 +143,8 @@ class ChatRequest(BaseModel):
     editor_context: 'EditorSnapshot | None' = None
     browser_session_id: str | None = None
     writing_context: WritingContext | None = None
+    model_provider: ModelProvider | None = None
+    thinking_level: ThinkingLevel | None = None
     approximate_location: str | None = Field(default=None, exclude=True, max_length=186)
 
 
@@ -199,14 +203,26 @@ async def _complete(graph, conv_id, user_id, config) -> dict:
     return await run_service.finish(conv_id, user_id, snapshot, config)
 
 
+def _notify_browser_finished(graph_input, conv_id, user_id, config):
+    cfg = config['configurable']
+    session_id = cfg.get('browser_session_id') or (graph_input.get('browser_session_id') if isinstance(graph_input, dict) else None)
+    if cfg.get('replay') or cfg.get('reconnect') or cfg.get('browser_paused') or not session_id:
+        return
+    from app.services.browser_control import browser
+    browser.notify_run_finished({'browser_session_id': session_id,
+                                 'conversation_id': conv_id, 'user_id': user_id, 'run_id': cfg['run_id']})
+
+
 async def _invoke(graph, graph_input, conv_id, user_id, config) -> ChatResponse:
     set_request_trace(conv_id)
     set_run_trace(config['configurable']['run_id'])
     recovered = None
     if not config["configurable"].get("replay"):
         try:
-            async with asyncio.timeout(settings.RUN_TIMEOUT_SECONDS):
-                await graph.ainvoke(graph_input, config=config)
+            with use_llm_provider(config['configurable'].get('llm_provider'),
+                                  config['configurable'].get('thinking_level')):
+                async with asyncio.timeout(settings.RUN_TIMEOUT_SECONDS):
+                    await graph.ainvoke(graph_input, config=config)
         except BaseException as error:
             await run_service.repository.fail(config["configurable"]["run_id"], config["configurable"]["execution_token"])
             run = await run_service.repository.get(config["configurable"]["run_id"])
@@ -214,6 +230,8 @@ async def _invoke(graph, graph_input, conv_id, user_id, config) -> ChatResponse:
                 from app.services.grounding import DraftVerificationError
                 if is_model_balance_error(error):
                     raise HTTPException(402, MODEL_BALANCE_MESSAGE) from error
+                if isinstance(error, ModelRateLimitError):
+                    raise HTTPException(429, MODEL_RATE_LIMIT_MESSAGE) from error
                 if isinstance(error, DraftVerificationError) and error.audit.get('reason_code') == 'model_balance_exhausted':
                     raise HTTPException(402, str(error)) from error
                 raise
@@ -255,7 +273,9 @@ def _stream_source(graph, graph_input, conv_id, user_id, config):
                             while True:
                                 controls_token = live_answer_controls.set(answer_stream.controls)
                                 try:
-                                    item = await anext(source)
+                                    with use_llm_provider(config['configurable'].get('llm_provider'),
+                                  config['configurable'].get('thinking_level')):
+                                        item = await anext(source)
                                 except StopAsyncIteration:
                                     return
                                 finally:
@@ -342,6 +362,8 @@ def _stream_source(graph, graph_input, conv_id, user_id, config):
                 from app.services.grounding import DraftVerificationError
                 if is_model_balance_error(error):
                     message = MODEL_BALANCE_MESSAGE
+                elif isinstance(error, ModelRateLimitError):
+                    message = MODEL_RATE_LIMIT_MESSAGE
                 elif isinstance(error, (RunTokenBudgetExceeded, DraftConflict, DraftVerificationError)):
                     message = str(error)
                 elif isinstance(error, TimeoutError):
@@ -351,6 +373,7 @@ def _stream_source(graph, graph_input, conv_id, user_id, config):
                 yield _sse("[ERROR] " + message)
         finally:
             # This producer belongs to the application, not to an HTTP connection.
+            _notify_browser_finished(graph_input, conv_id, user_id, config)
             await run_service.repository.fail(config["configurable"]["run_id"], config["configurable"]["execution_token"])
         yield _sse(json.dumps({"conversationId": str(conv_id)}))
         yield _sse("[DONE]")
@@ -409,6 +432,7 @@ async def _invoke_admitted(graph, graph_input, cid, uid, config):
         async with maintain_executor(run_repository, config):
             return await _invoke(graph, graph_input, cid, uid, config)
     finally:
+        _notify_browser_finished(graph_input, cid, uid, config)
         await asyncio.shield(execution_admission.release(config['configurable'].get('admission_ticket')))
 
 
@@ -501,14 +525,30 @@ async def chat_resume_stream(request: ResumeRequest, principal: Principal = Depe
                                         "editedDraft": request.edited_draft.model_dump() if request.edited_draft else None}), conv_id, request.user_id, config)
 
 
+async def browser_resume_stream(request, identity):
+    graph = await get_graph()
+    ticket = await execution_admission.acquire(identity['user_id'])
+    try:
+        config = await run_service.prepare_browser_resume(request, identity, graph, ticket)
+        return _stream(graph, Command(resume={'pauseId': str(request.pause_id)}),
+                       request.conversation_id, identity['user_id'], config)
+    except BaseException:
+        await asyncio.shield(execution_admission.release(ticket))
+        raise
+
+
 @app.post("/chat/{conversation_id}/cancel")
-async def cancel_chat(conversation_id: int, user_id: int, principal: Principal = Depends(require_principal)):
+async def cancel_chat(conversation_id: int, user_id: int, principal: Principal = Depends(require_principal),
+                      run_id: UUID | None = None):
     match_user(principal, user_id)
     await conversation_service.require_owner(conversation_id, user_id)
-    result = await run_repository.cancel(conversation_id, user_id)
+    result = await run_repository.cancel(conversation_id, user_id, str(run_id)) if run_id else await run_repository.cancel(conversation_id, user_id)
     token = result.pop('_execution_token', None)
     if result.get('status') == 'cancelled' and result.get('runId'):
         from app.services.executor_heartbeat import cancel_local_run
+        from app.security.delegation import current_identity
+        from app.services.browser_control import browser
+        browser.finish_owned_run(current_identity.get(), result['runId'])
         cancel_local_run(result['runId'], token)
     return result
 
@@ -650,7 +690,7 @@ async def run_overview(principal: Principal = Depends(require_principal)):
         # Reconcile expired leases and interrupted saves just as the detail API
         # does. Do not expose result_json, execution tokens or draft contents.
         status = row
-        if row['status'] in ('running', 'awaiting_approval'):
+        if row['status'] in ('running', 'awaiting_approval', 'awaiting_browser_resume'):
             try:
                 status = await run_service.reconcile_saved(row)
                 await run_repository.expire_existing(row['conversation_id'], principal.user_id, row['run_id'])
@@ -670,9 +710,11 @@ async def run_overview(principal: Principal = Depends(require_principal)):
 async def reconciled_run_status(run, uid):
     from app.services.run_service import public_run_result
     run = await run_service.reconcile_saved(run)
-    if run["status"] in ("running", "awaiting_approval"):
+    if run["status"] in ("running", "awaiting_approval", "awaiting_browser_resume"):
         await run_repository.expire_existing(run["conversation_id"], uid, run["run_id"])
         run = await run_repository.get(run["run_id"])
+    if run['status'] == 'awaiting_browser_resume':
+        run = await run_service.reconcile_browser_pause(run)
     recoverable = False
     if RunService.recovery_candidate(run):
         try:

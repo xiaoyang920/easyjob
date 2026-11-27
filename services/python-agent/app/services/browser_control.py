@@ -5,17 +5,23 @@ import re
 import secrets
 import time
 from dataclasses import dataclass, field
+from uuid import UUID
 
 import httpx
 from fastapi import HTTPException, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
+from app.services.logging_config import get_logger
 
 ID = r'^[A-Za-z0-9_-]{43}$'
-BROWSER_TOOLS = frozenset({'browser_observe', 'browser_scroll', 'browser_click', 'browser_press', 'browser_keypress',
+BROWSER_TOOLS = frozenset({'browser_observe', 'browser_wait', 'browser_scroll', 'browser_click', 'browser_press', 'browser_keypress',
                            'browser_fill', 'browser_visual_click', 'browser_tabs', 'browser_open', 'browser_switch'})
 MULTI_TAB_TOOLS = frozenset({'browser_tabs', 'browser_open', 'browser_switch'})
+USER_TAKEOVER = '你已接手当前网页，Agent 已暂停。需要继续时，请重新连接浏览器。'
+BROWSER_RESUME_EXPIRED = '浏览器授权已失效，请重新连接浏览器。'
+SENSITIVE_VIEWPORT = '页面含受保护的输入框或可见嵌入内容，本轮无法截图。'
+log = get_logger(__name__)
 
 
 class Result(BaseModel):
@@ -24,10 +30,10 @@ class Result(BaseModel):
     actionId: str
     status: str = Field(max_length=40)
     snapshot: dict | None = None
-    tabs: list | None = None
-    tabs_read_at: float = 0
     image: str | None = Field(default=None, max_length=800_000)
     shotId: str | None = Field(default=None, max_length=64)
+    pauseId: UUID | None = None
+    effectUnknown: bool = False
 
 
 def extension_id():
@@ -43,28 +49,60 @@ class Link:
     socket: object = None
     revoked: asyncio.Event = field(default_factory=asyncio.Event)
     commands: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=1))
+    finished_runs: asyncio.Queue = field(default_factory=asyncio.Queue)
     run: str | None = None
+    dispatched_run: str | None = None
     vision: bool = False
     multi_tab: bool = False
     busy: bool = False
+    paused: bool = False
+    supports_resume: bool = False
+    supports_wait: bool = False
+    pause_id: str | None = None
+    pause_signal: asyncio.Event = field(default_factory=asyncio.Event)
+    last_action: dict | None = None
+    supports_run_finished: bool = False
     snapshot: dict | None = None
+    tabs: list | None = None
+    tabs_read_at: float = 0
     unchanged_observations: int = 0
     last_dropdown: tuple | None = None
     filled_fields: list = field(default_factory=list)
+    submitted_fields: list = field(default_factory=list)
     results: dict = field(default_factory=dict)
 
     def live(self):
         return time.monotonic() < self.expires and not self.revoked.is_set()
 
-    def close(self):
-        self.revoked.set()
+    def clear_observations(self):
         self.snapshot = None
         self.tabs = None
         self.tabs_read_at = 0
         self.unchanged_observations = 0
         self.last_dropdown = None
         self.filled_fields.clear()
+        self.submitted_fields.clear()
         self.results.clear()
+
+    def submitted_preview(self):
+        snapshot = self.snapshot or {}
+        doc_key = tuple(snapshot.get(k) for k in ('tabId', 'documentId', 'origin'))
+        items = []
+        for entry_doc, fields in self.submitted_fields:
+            if entry_doc == doc_key:
+                for label, text in fields:
+                    items.append({'label': label, 'text': text[:120]})
+        return items[-6:]
+
+    def pause(self, pause_id=None):
+        self.paused = True
+        if pause_id:
+            self.pause_id = str(pause_id)
+        self.pause_signal.set()
+
+    def close(self):
+        self.revoked.set()
+        self.clear_observations()
 
 
 class BrowserControl:
@@ -97,6 +135,8 @@ class BrowserControl:
 
     def require_link(self, identity, session_id, conversation):
         link = self.owned(identity) if identity else None
+        if link and link.paused:
+            raise HTTPException(409, USER_TAKEOVER)
         if (not link or not link.socket or link.busy or link.id != session_id
                 or link.conversation not in (None, conversation)):
             raise HTTPException(409, '浏览器授权已失效或属于其他对话，请重新连接')
@@ -106,30 +146,63 @@ class BrowserControl:
         link = self.require_link(identity, session_id, conversation)
         link.conversation = conversation
         link.run = str(run)
-        link.results.clear()
-        link.snapshot = None
-        link.tabs = None
-        link.tabs_read_at = 0
-        link.unchanged_observations = 0
-        link.last_dropdown = None
-        link.filled_fields.clear()
+        link.last_action = None
+        link.clear_observations()
 
-    def for_run(self, state):
+    def _owned_socket(self, state):
         from app.security.delegation import current_identity
         identity = current_identity.get()
         link = self.owned(identity) if identity else None
         if (link and link.socket and link.id == state.get('browser_session_id')
-                and link.run == str(state.get('run_id')) and link.conversation == state.get('conversation_id')
+                and link.conversation == state.get('conversation_id')
                 and identity['user_id'] == state.get('user_id')):
             return link
         return None
 
+    def for_run(self, state):
+        link = self._owned_socket(state)
+        return link if link and link.run == str(state.get('run_id')) else None
+
     def status(self, identity):
         link = self.owned(identity)
-        return {'enabled': bool(extension_id()), 'state': 'connected' if link and link.socket else
-                'pending' if link else 'disconnected', 'sessionId': link.id if link else None,
+        page = link.snapshot if link else None
+        state = 'disconnected' if not link else 'paused' if link.paused else 'connected' if link.socket else 'pending'
+        return {'enabled': bool(extension_id()), 'state': state, 'sessionId': link.id if link else None,
                 'conversationId': str(link.conversation) if link and link.conversation else None,
-                'multiTab': bool(link and link.multi_tab)}
+                'multiTab': bool(link and link.multi_tab), 'canResume': bool(link and link.supports_resume), 'vision': bool(link and link.vision and
+                    settings.BROWSER_VISION_URL and settings.BROWSER_VISION_MODEL),
+                'target': {key: page[key] for key in ('title', 'origin') if isinstance(page.get(key), str)} if page else None}
+
+    def notify_run_finished(self, state):
+        link = self._owned_socket(state)
+        run_id = str(state['run_id'])
+        if link and link.supports_run_finished and run_id in (link.run, link.dispatched_run):
+            link.finished_runs.put_nowait(run_id)
+
+    def finish_owned_run(self, identity, run_id):
+        link = self.owned(identity) if identity else None
+        if link and link.run == run_id and link.supports_run_finished:
+            link.finished_runs.put_nowait(run_id)
+
+    def pause_payload(self, state):
+        link = self.for_run(state)
+        if not link or not link.supports_resume or not link.paused or not link.pause_id:
+            return None
+        target = self.status(link.identity)['target']
+        return {'kind': 'browser_takeover', 'runId': link.run, 'pauseId': link.pause_id,
+                'browserSessionId': link.id, 'expiresAt': int((time.time() + link.expires - time.monotonic()) * 1000),
+                'target': target, 'lastAction': link.last_action}
+
+    async def focus(self, identity, session_id, conversation):
+        link = self.owned(identity) if identity else None
+        if not link or not link.socket or not link.supports_resume or link.id != session_id or link.conversation != conversation:
+            raise HTTPException(409, BROWSER_RESUME_EXPIRED)
+        try:
+            result = await send_action(link, {'kind': 'focus_tab'})
+        except ConnectionError:
+            raise HTTPException(409, BROWSER_RESUME_EXPIRED) from None
+        if result.status != 'ok':
+            raise HTTPException(409, '当前任务页已关闭或暂时无法打开。')
 
     async def socket(self, ws):
         if not extension_id() or ws.headers.get('origin') != f'chrome-extension://{extension_id()}':
@@ -138,6 +211,8 @@ class BrowserControl:
         await ws.accept()
         link = None
         future = None
+        reader = None
+        stopped = None
         try:
             hello = await read_frame(ws, 5, 1024)
             ticket = hello.get('ticket')
@@ -155,43 +230,81 @@ class BrowserControl:
                 link.expires = time.monotonic() + 600
                 link.vision = hello.get('vision') is True
                 link.multi_tab = hello.get('multiTab') is True
+                link.supports_run_finished = hello.get('runFinished') is True
+                link.supports_resume = hello.get('browserResume') is True
+                link.supports_wait = hello.get('browserWait') is True
                 link.revoked = revoked
                 link.socket = ws
-                await ws.send_json({'type': 'ready'})
+                await ws.send_json({'type': 'ready', 'pauseEvents': True, **({'browserResume': True} if link.supports_resume else {})})
+                frames = asyncio.Queue(maxsize=1)
+                reader = asyncio.create_task(receive_browser_frames(ws, link, frames))
+                stopped = asyncio.create_task(link.revoked.wait())
                 while link.live():
                     queued = asyncio.create_task(link.commands.get())
-                    stopped = asyncio.create_task(link.revoked.wait())
+                    finished = asyncio.create_task(link.finished_runs.get())
                     try:
-                        done, _ = await asyncio.wait((queued, stopped), timeout=10,
+                        done, _ = await asyncio.wait((queued, finished, stopped, reader), timeout=10,
                                                      return_when=asyncio.FIRST_COMPLETED)
-                        if queued in done:
-                            command, future = queued.result()
                     finally:
-                        for waiter in (queued, stopped):
+                        for waiter in (queued, finished):
                             if not waiter.done():
                                 waiter.cancel()
-                        await asyncio.gather(queued, stopped, return_exceptions=True)
-                    if not link.live():
+                        await asyncio.gather(queued, finished, return_exceptions=True)
+                        if not queued.cancelled():
+                            command, future = queued.result()
+                    if not link.live() or reader in done:
                         return
-                    if queued not in done:
+                    if not finished.cancelled():
+                        finished_run = finished.result()
+                        await ws.send_json({'type': 'run_finished', 'runId': finished_run})
+                        if link.run == finished_run and link.supports_resume:
+                            link.paused = False
+                            link.pause_id = None
+                            link.pause_signal.clear()
+                            link.dispatched_run = None
+                        if queued.cancelled():
+                            continue
+                    if queued.cancelled():
                         await ws.send_json({'type': 'heartbeat'})
-                        if (await read_frame(ws, 5, 1024)).get('type') != 'heartbeat_ack':
+                        if await read_browser_reply(frames, stopped, 5) != {'type': 'heartbeat_ack'}:
                             return
                         continue
                     if not link.live() or future.cancelled():
                         return
-                    await ws.send_json(command)
-                    result = Result.model_validate(await read_frame(ws, 12, 850_000))
-                    if result.type != 'result' or result.actionId != command['actionId']:
-                        return
+                    kind = command['action']['kind']
+                    if link.paused and kind not in ('resume', 'focus_tab'):
+                        result = Result(type='result', actionId=command['actionId'], status='user_takeover')
+                    else:
+                        if kind != 'focus_tab':
+                            link.dispatched_run = command['runId']
+                        await ws.send_json(command)
+                        reply_timeout = max(12.0, int(command['action'].get('durationMs', 0)) / 1000 + 6.0) if kind == 'wait' else 12.0
+                        frame = await read_browser_reply(frames, stopped, reply_timeout)
+                        result = Result.model_validate(frame)
+                        if result.type != 'result' or result.actionId != command['actionId']:
+                            return
+                        if result.status == 'user_takeover':
+                            link.pause(result.pauseId)
+                        if kind == 'resume' and result.status == 'ok' and link.pause_id == command['action']['pauseId']:
+                            link.paused = False
+                            link.pause_id = None
+                            link.pause_signal.clear()
+                        if result.effectUnknown:
+                            link.last_action = {'actionId': result.actionId, 'kind': kind, 'status': 'dispatched_unknown'}
+                        elif kind in ('press', 'keypress', 'click_at', 'fill', 'click') and result.status in ('ok', 'clicked', 'opened_tab', 'partial'):
+                            link.last_action = {'actionId': result.actionId, 'kind': kind, 'status': result.status}
                     if not link.live():
                         return
                     if not future.done():
                         future.set_result(result)
                     future = None
-        except (HTTPException, WebSocketDisconnect, TimeoutError, ValueError, RuntimeError):
+        except (HTTPException, WebSocketDisconnect, TimeoutError, ValueError, RuntimeError, OSError):
             pass
         finally:
+            tasks = [task for task in (reader, stopped) if task is not None]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             if link:
                 link.close()
                 if self.links.get(link.identity['sid']) is link:
@@ -217,14 +330,56 @@ async def read_frame(ws, timeout, limit):
     return frame
 
 
+async def receive_browser_frames(ws, link, frames):
+    try:
+        while link.live():
+            frame = await read_frame(ws, None, 850_000)
+            if frame == {'type': 'user_takeover'}:
+                if not link.supports_resume:
+                    link.pause()
+            elif frame.get('type') == 'user_takeover':
+                if (link.supports_resume and link.run and frame.get('runId') == link.run == link.dispatched_run
+                        and isinstance(frame.get('pauseId'), str)):
+                    link.pause(UUID(frame.get('pauseId', '')))
+            else:
+                await frames.put(frame)
+    except (WebSocketDisconnect, ValueError, RuntimeError, OSError):
+        if frames.empty():
+            frames.put_nowait(None)
+
+
+async def read_browser_reply(frames, stopped, timeout):
+    received = asyncio.create_task(frames.get())
+    try:
+        done, _ = await asyncio.wait((received, stopped), timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        if stopped in done:
+            raise WebSocketDisconnect()
+        if received not in done:
+            raise TimeoutError()
+        frame = received.result()
+        if frame is None:
+            raise WebSocketDisconnect()
+        return frame
+    finally:
+        if not received.done():
+            received.cancel()
+            await asyncio.gather(received, return_exceptions=True)
+
+
 async def send_action(link, action):
     if not link.live():
         raise ConnectionError()
+    wait_ms = int(action.get('durationMs', 0)) if action.get('kind') == 'wait' else 0
+    deadline_budget_ms = max(9000, wait_ms + 4000)
+    response_timeout = max(16.0, wait_ms / 1000 + 10.0)
     response = asyncio.get_running_loop().create_future()
-    link.commands.put_nowait(({'type': 'action', 'actionId': secrets.token_urlsafe(32),
-        'deadlineMs': int(time.time() * 1000) + 9000, 'action': action}, response))
     try:
-        return await asyncio.wait_for(asyncio.shield(response), 16)
+        link.commands.put_nowait(({'type': 'action', 'actionId': secrets.token_urlsafe(32),
+            'deadlineMs': int(time.time() * 1000) + deadline_budget_ms, 'runId': link.run, 'action': action}, response))
+    except asyncio.QueueFull:
+        raise ConnectionError() from None
+    try:
+        return await asyncio.wait_for(asyncio.shield(response), response_timeout)
     except (TimeoutError, asyncio.CancelledError):
         link.close()
         if not response.done():
@@ -234,6 +389,19 @@ async def send_action(link, action):
         raise ConnectionError() from None
 
 
+async def until_takeover(link, work):
+    if not link or not link.supports_resume:
+        return await work
+    task = asyncio.create_task(work)
+    pause = asyncio.create_task(link.pause_signal.wait())
+    try:
+        await asyncio.wait((task, pause), return_when=asyncio.FIRST_COMPLETED)
+        return None if link.paused else task.result()
+    finally:
+        for pending in (task, pause):
+            if not pending.done():
+                pending.cancel()
+        await asyncio.gather(task, pause, return_exceptions=True)
 async def locate(image, target):
     if not settings.BROWSER_VISION_URL or not settings.BROWSER_VISION_MODEL:
         return None
@@ -247,24 +415,66 @@ async def locate(image, target):
     if settings.BROWSER_VISION_MODEL.lower().startswith('deepseek'):
         # Match get_llm(): do not let reasoning consume the coordinate budget.
         request.update(thinking={'type': 'disabled'}, response_format={'type': 'json_object'})
+    start = time.monotonic()
+    outcome = 'invalid_response'
     try:
         async with httpx.AsyncClient(timeout=15, trust_env=False) as client:
             response = await client.post(settings.BROWSER_VISION_URL, headers=headers, json=request)
             response.raise_for_status()
         choice = response.json()['choices'][0]
         if choice.get('finish_reason') == 'length':
+            outcome = 'truncated'
             return None
-        point = json.loads(choice['message']['content'])
-        if all(type(point.get(key)) in (int, float) and 0 <= point[key] < 1 for key in ('x', 'y')):
+        content = choice['message']['content'].strip()
+        fenced = re.fullmatch(r'```(?:json)?\s*(.*?)\s*```', content, flags=re.IGNORECASE | re.DOTALL)
+        point = json.loads(fenced.group(1) if fenced else content)
+        outcome = 'invalid_coordinates'
+        if isinstance(point, dict) and all(type(point.get(key)) in (int, float) and 0 <= point[key] < 1 for key in ('x', 'y')):
+            outcome = 'located'
             return {key: point[key] for key in ('x', 'y')}
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, AttributeError, TypeError):
+    except httpx.HTTPStatusError as exc:
+        outcome = f'http_{exc.response.status_code}'
+    except httpx.HTTPError as exc:
+        outcome = type(exc).__name__
+    except (ValueError, KeyError, IndexError, AttributeError, TypeError):
         pass
+    finally:
+        report = log.info if outcome == 'located' else log.warning
+        report('browser_vision outcome=%s duration_ms=%d', outcome, (time.monotonic() - start) * 1000)
     return None
 
 
 def observation(link, task_id):
     value = link.results.get(task_id) if link else None
     return value or '浏览器观察已过期，请在已授权页面重新观察。'
+
+
+def comparable_page(snapshot):
+    return {key: value for key, value in (snapshot or {}).items() if key != 'id'}
+
+
+async def wait_browser_page(link, action, check_run):
+    if link.supports_wait:
+        return await send_action(link, action)
+
+    # Older extensions can still read the authorized tab. Keep the polling in
+    # one tool call and compare the page content without its rotating ID.
+    baseline = comparable_page(link.snapshot)
+    deadline = time.monotonic() + action['durationMs'] / 1000
+    while True:
+        await asyncio.sleep(min(.4, max(0, deadline - time.monotonic())))
+        await check_run()
+        if link.paused:
+            return Result(type='result', actionId='', status='user_takeover')
+        reply = await send_action(link, {'kind': 'observe'})
+        if reply.status != 'ok':
+            return reply
+        if not reply.snapshot:
+            return reply.model_copy(update={'status': 'wait_unavailable'})
+        if comparable_page(reply.snapshot) != baseline:
+            return reply.model_copy(update={'status': 'wait_changed'})
+        if time.monotonic() >= deadline:
+            return reply.model_copy(update={'status': 'wait_unchanged'})
 
 
 async def browser_tool(state):
@@ -279,6 +489,8 @@ async def browser_tool(state):
 
     if not link or link.busy:
         return outcome('浏览器授权不可用，请重新连接后再试。')
+    if link.paused:
+        return outcome(USER_TAKEOVER, 'user_takeover')
     link.busy = True
     try:
         await assert_run(state)
@@ -313,7 +525,14 @@ async def browser_tool(state):
                 return outcome('表单字段已变化，请重新观察。')
             if len({field['elementId'] for field in args['fields']}) != len(args['fields']):
                 return outcome('表单填写目标重复。')
-            fields_preview = [{'label': fields[f['elementId']]['label'], **f} for f in args['fields']]
+            fields_preview = [{'label': fields[f['elementId']]['label'], 'choice': 'checked' in fields[f['elementId']], **f}
+                              for f in args['fields']]
+            doc_key = tuple(snapshot.get(k) for k in ('tabId', 'documentId', 'origin'))
+            text_entries = tuple(sorted((f['label'], f['text'].strip()) for f in fields_preview
+                                        if not f['choice'] and f['text'].strip()))
+            if text_entries and (doc_key, text_entries) in link.submitted_fields:
+                return outcome('相同内容已在本轮提交过，请勿重复填写或再次发送；请等待页面回复或向下滚动查看已有结果。',
+                               'already_submitted')
             same_values = {f['elementId']: (f['label'], f['text']) for f in link.filled_fields} == {
                 f['elementId']: (f['label'], f['text']) for f in fields_preview}
             choices_unchanged = all('checked' not in fields[f['elementId']] or
@@ -342,27 +561,58 @@ async def browser_tool(state):
                 return outcome('当前连接未启用视觉操作，可继续使用网页元素。')
             await assert_run(state)
             shot = await send_action(link, {'kind': 'capture'})
+            if shot.status == 'user_takeover':
+                return outcome(USER_TAKEOVER, 'user_takeover')
             if (shot.status != 'ok' or not shot.image or not shot.shotId
                     or not re.fullmatch(r'data:image/jpeg;base64,[A-Za-z0-9+/=]+', shot.image)):
-                return outcome('截图不可用，请将已授权标签页置于前台。')
-            point = await locate(shot.image, args['target'])
+                reason = shot.status if shot.status in ('sensitive_viewport', 'stale_snapshot') else 'capture_unavailable'
+                message = {'sensitive_viewport': SENSITIVE_VIEWPORT, 'stale_snapshot': '截图期间页面发生变化，请重新观察。',
+                           'capture_unavailable': '后台截图不可用，请检查浏览器授权和扩展版本。'}[reason]
+                log.info('browser_capture outcome=%s', reason)
+                return outcome(message, reason)
+            point = await until_takeover(link, locate(shot.image, args['target']))
+            if link.paused:
+                return outcome(USER_TAKEOVER, 'user_takeover')
             if not point:
+                await send_action(link, {'kind': 'discard_capture'})
                 return outcome('视觉模型未定位到目标。')
             action = {'kind': 'click_at', 'shotId': shot.shotId, **point}
         await assert_run(state)
-        reply = await send_action(link, action)
+        if kind == 'wait':
+            reply = await wait_browser_page(link, action, lambda: assert_run(state))
+            if reply.status in ('denied', 'expired', 'wait_unavailable', 'invalid_wait_duration'):
+                log.info('browser_wait outcome=%s native_wait=%s duration_ms=%s',
+                         reply.status, link.supports_wait, args['durationMs'])
+                message = {
+                    'denied': '浏览器暂时未能等待页面更新。可尝试重新读取当前页面。',
+                    'expired': '等待网页更新的指令已过期，请重新读取当前页面。',
+                    'wait_unavailable': '浏览器等待页面更新失败。可尝试重新读取当前页面。',
+                    'invalid_wait_duration': '等待时长超出支持范围，请使用 200 到 10000 毫秒。',
+                }[reply.status]
+                return outcome(message, reply.status)
+        else:
+            reply = await send_action(link, action)
         if not link.live():
             return outcome('浏览器授权已结束，无法确认最后一步的页面结果。')
         if kind not in ('observe', 'tabs') and reply.status in ('ok', 'opened_tab', 'dropdown_already_open'):
             link.last_dropdown = dropdown_key
         if ((kind in ('visual_click', 'keypress') or kind == 'press' and control_type not in ('combobox', 'option', 'radio', 'checkbox', 'switch'))
                 and reply.status in ('ok', 'opened_tab', 'clicked', 'multiple_tabs')):
+            if link.filled_fields and (kind != 'keypress' or args.get('key') == 'Enter'):
+                pre_snapshot = link.snapshot or {}
+                doc_key = tuple(pre_snapshot.get(k) for k in ('tabId', 'documentId', 'origin'))
+                text_entries = tuple(sorted((f['label'], f['text'].strip()) for f in link.filled_fields
+                                            if not f.get('choice') and f['text'].strip()))
+                if text_entries and (doc_key, text_entries) not in link.submitted_fields:
+                    link.submitted_fields.append((doc_key, text_entries))
+                    if len(link.submitted_fields) > 12:
+                        link.submitted_fields.pop(0)
             link.filled_fields.clear()
-        if reply.snapshot and reply.status in ('ok', 'opened_tab', 'dropdown_already_open',
+        if reply.snapshot and reply.status in ('ok', 'opened_tab', 'dropdown_already_open', 'wait_settled', 'wait_changed', 'wait_unchanged',
                                                'option_already_selected', 'stale_snapshot'):
             if reply.status == 'stale_snapshot':
                 code = 'page_refreshed'
-            elif reply.status in ('dropdown_already_open', 'option_already_selected'):
+            elif reply.status in ('dropdown_already_open', 'option_already_selected', 'wait_settled', 'wait_changed', 'wait_unchanged'):
                 code = reply.status
             else:
                 code = 'opened_tab' if reply.status == 'opened_tab' else {'fill': 'filled', 'press': 'clicked', 'visual_click': 'clicked', 'keypress': 'key_pressed'}.get(kind, kind)
@@ -389,10 +639,11 @@ async def browser_tool(state):
             if len(encoded) > 13000 and kind not in ('fill', 'press'):
                 return outcome('页面快照超出读取范围，请缩小目标。')
             if kind != 'tabs':
-                previous = {k: v for k, v in (link.snapshot or {}).items() if k != 'id'}
-                current = {k: v for k, v in reply.snapshot.items() if k != 'id'}
-                unchanged = (kind == 'observe' or code == 'page_refreshed') and previous == current
-                link.unchanged_observations = link.unchanged_observations + 1 if unchanged else 0
+                previous = comparable_page(link.snapshot)
+                current = comparable_page(reply.snapshot)
+                if code != 'wait_unchanged':
+                    unchanged = (kind == 'observe' or code == 'page_refreshed') and previous == current
+                    link.unchanged_observations = link.unchanged_observations + 1 if unchanged else 0
                 link.snapshot = reply.snapshot
             if len(encoded) <= 13000:
                 link.results[task['task_id']] = encoded
@@ -410,6 +661,9 @@ async def browser_tool(state):
                        'page_refreshed': '这次未点击目标。已更新页面快照，请使用最新的控件编号。',
                        'option_clicked': '已点击下拉选项并读回页面，请根据页面状态判断是否已选中。',
                        'choice_clicked': '已点击选项控件并读回页面，请根据新快照核对选中状态。',
+                       'wait_settled': '页面内容已更新并趋于稳定。',
+                       'wait_changed': '页面内容仍在持续更新（已达本次等待上限）。',
+                       'wait_unchanged': '等待结束，页面在这段时间内没有可见变化。',
                        'clicked': '已点击按钮并读回页面，业务结果以页面反馈为准。',
                        'opened_tab': '已点击按钮并切到新标签页。'}.get(code, '已取得浏览器页面或标签页信息。')
             return outcome(message, code, succeeded=code != 'page_refreshed' or link.unchanged_observations < 2)
@@ -418,12 +672,16 @@ async def browser_tool(state):
         return outcome({'ok': '操作完成。', 'clicked': '已点击按钮，尚未读到页面反馈。',
                         'multiple_tabs': '已点击按钮并打开多个标签页，请列出标签页后切换到目标页。',
                         'tab_unavailable': '当前标签页不可读取，请列出标签页、切换或打开网页。',
+                        'user_takeover': USER_TAKEOVER, 'sensitive_viewport': SENSITIVE_VIEWPORT,
+                        'user_edited_field': '这个字段已由用户手动修改。保留该值，可以继续填写其他字段。',
+                        'submission_unconfirmed': '上一次提交可能已经发出。请读取或等待页面结果，当前文档中不会自动重发同一提交。',
                         'stale_snapshot': '页面已变化，请重新观察。',
                         'denied': '目标超出当前页面授权。', 'no_change': '当前页面位置没有变化。',
                         'partial': '页面在填写过程中变化，可能只填入了部分字段，请检查页面。'}.get(
                             reply.status, '页面操作未完成，请重新观察或检查已授权标签页。'),
                        reply.status if reply.status in ('clicked', 'multiple_tabs', 'stale_snapshot',
-                           'denied', 'no_change', 'partial', 'tab_unavailable') else 'unavailable',
+                           'denied', 'no_change', 'partial', 'tab_unavailable', 'user_takeover', 'sensitive_viewport',
+                           'user_edited_field', 'submission_unconfirmed') else 'unavailable',
                        succeeded=reply.status in ('ok', 'clicked', 'multiple_tabs', 'no_change'))
     except ConnectionError:
         return outcome('浏览器连接已断开，请重新授权。')

@@ -17,6 +17,7 @@ from app.security.capabilities import require_capability
 from app.rpc.blog_client import ServiceError
 
 RECOVERABLE = (TimeoutError, ConnectionError, httpx.RequestError, APIConnectionError, EsConnectionError)
+BROWSER_GUARD_OUTCOMES = frozenset({'user_takeover', 'user_edited_field', 'submission_unconfirmed'})
 
 
 def failed_result(task, status, message):
@@ -36,7 +37,8 @@ def observe(state, results):
                  "retrieval_reports": {tid: r["retrieval_report"] for tid, r in results.items() if r.get("retrieval_report")},
                  "tool_failures": {tid: r["tool_failure"] for tid, r in results.items() if r.get("tool_failure")},
                  "failures": failures}],
-            "correction_count": state.get("correction_count", 0) + bool(failures)}
+            "correction_count": state.get("correction_count", 0) + any(
+                results[tid].get('browser_outcome') not in BROWSER_GUARD_OUTCOMES for tid in failures)}
 
 
 def current_task(state):

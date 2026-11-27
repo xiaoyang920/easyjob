@@ -16,6 +16,7 @@
 !/docs/architecture/README.md
 !/docs/architecture/project-overview.md
 !/docs/architecture/current-runtime.md
+!/docs/architecture/excel-export-design.md
 !/docs/architecture/persistence-layer.md
 !/docs/architecture/service-boundaries.md
 !/docs/architecture/unified-auth-service-plan.md
@@ -23,6 +24,8 @@
 !/docs/operations/
 /docs/operations/*
 !/docs/operations/README.md
+!/docs/operations/computer-use.md
+!/docs/operations/deployment.md
 !/docs/operations/embedding-pool.md
 !/docs/operations/excel-service.md
 !/docs/operations/local-startup.md

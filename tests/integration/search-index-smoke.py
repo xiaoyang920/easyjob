@@ -108,7 +108,7 @@ def smoke():
             cursor.execute(
                 """INSERT INTO article_info(article_id,user_id,title,content,status,deleted,required_level,
                                             publish_time,create_time,update_time,data_source)
-                   VALUES (%s,7,'Index fixture','<p>Unique index integration paragraph</p>',1,0,0,
+                   VALUES (%s,7,'缓存穿透','<p>Unique index integration paragraph</p>',1,0,0,
                            NOW(),NOW(),NOW(),'evaluation')""",
                 (article_id,),
             )
@@ -117,7 +117,10 @@ def smoke():
             connection.autocommit(True)
             try:
                 wait_for("published job acknowledgement", lambda: completed(cursor, job_id))
-                assert get(document_url)["_source"]["title"] == "Index fixture"
+                indexed = get(document_url)["_source"]
+                assert indexed["title"] == "缓存穿透"
+                assert indexed["titlePinyin"] == ["huancunchuantou"]
+                assert indexed["titlePinyinInitials"] == ["hcct"]
                 wait_for("article vector", lambda: vector_count(article_id) > 0)
 
                 connection.autocommit(False)
@@ -126,7 +129,10 @@ def smoke():
                 connection.commit()
                 connection.autocommit(True)
                 wait_for("edit job acknowledgement", lambda: completed(cursor, update_job))
-                assert get(document_url)["_source"]["title"] == "Edited fixture"
+                indexed = get(document_url)["_source"]
+                assert indexed["title"] == "Edited fixture"
+                assert indexed["titlePinyin"] == []
+                assert indexed["titlePinyinInitials"] == []
 
                 connection.autocommit(False)
                 cursor.execute("UPDATE article_info SET status=2 WHERE article_id=%s", (article_id,))

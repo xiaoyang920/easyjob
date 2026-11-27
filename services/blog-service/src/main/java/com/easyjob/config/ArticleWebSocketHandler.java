@@ -246,20 +246,11 @@ public class ArticleWebSocketHandler extends TextWebSocketHandler {
         });
 
     }
-    /**
-     * 线程安全的消息发送（解决并发写入问题）
-     * @param session
-     * @param message
-     */
-    private void sendMessageSafe(WebSocketSession session, TextMessage message){
-        if(session!=null&& session.isOpen()){
-            synchronized (session){
-                try {
-                    session.sendMessage(message);
-                } catch (IOException e) {
-                    log.error("发送消息失败: " + e.getMessage(), e);
-                }
-            }
+    private void sendMessageSafe(WebSocketSession session, TextMessage message) {
+        try {
+            WebSocketWrites.send(session, message);
+        } catch (IOException e) {
+            log.error("发送文章 WebSocket 消息失败", e);
         }
     }
 

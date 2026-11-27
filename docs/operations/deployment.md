@@ -4,7 +4,7 @@
 
 ## 启动
 
-在根目录执行（Windows 可用 `python-agent/.venv/Scripts/python.exe` 代替 `python`）：
+在根目录执行（Windows 可用 `services/python-agent/.venv/Scripts/python.exe` 代替 `python`）：
 
 ```sh
 python scripts/deploy.py init-env
@@ -15,9 +15,15 @@ docker compose --env-file deploy/.env -f deploy/compose.yml up -d --build --wait
 
 首次启动在空数据库中导入 `deploy/mysql/schema.sql`，再执行现有幂等迁移。已有数据库只执行增量迁移，不重新导入基础结构。基础结构不包含用户数据、管理员密码或真实账号；注册后角色仍按原业务规则管理。迁移任务失败时业务服务不启动。ES 包含与服务器版本一致的 IK 插件、技术词典和查询同义词。
 
+Agent 容器默认使用 DeepSeek。若要在聊天页选用 Gemini，在 `deploy/.env` 填写 `GEMINI_API_KEY` 后重建 Agent 容器。`LLM_PROVIDER=gemini` 可把 Gemini 设为默认模型。`GEMINI_MODEL` 和 `GEMINI_THINKING_LEVEL` 分别用于配置模型和默认思考程度。
+
 启动顺序依据依赖健康状态和一次性任务成功状态，而不是固定等待秒数，参见 [Docker Compose 启动依赖文档](https://docs.docker.com/compose/how-tos/startup-order/)。镜像构建需要网络，模型、邮箱功能需要自己的有效配置；未配置精排/联网密钥时沿用现有降级行为。`--wait` 检查健康不等同于完成真实模型评测。
 
-前端地址为 `http://127.0.0.1:8088`。更改 `WEB_PORT` 可以并行启动演练环境。跨机器访问应显式配置绑定地址、域名与 HTTPS；当前默认入口仅供本机访问。Consul 的 dev 模式用于单机环境，生产集群需另行配置持久化、ACL 与 TLS。
+前端地址为 `http://127.0.0.1:8088`。同一宿主机并行启动另一套环境时，设置不同的 `WEB_PORT`、`EASYJOB_EDGE_SUBNET` 和属于该网段的 `EASYJOB_EDGE_WEB_IP`。跨机器访问应显式配置绑定地址、域名与 HTTPS。当前默认入口仅供本机访问。Consul 的 dev 模式用于单机环境，生产集群需另行配置持久化、ACL 与 TLS。
+
+启用聊天的 IP 城市估算时，先在仓库根目录执行 `python scripts/fetch-ip-location-db.py`，然后启动或重启网关。脚本将 IPv4 和 IPv6 的 [ip2region 离线库](https://github.com/lionsoul2014/ip2region/tree/v3.16.0/data) 下载到 `temp/ip-location` 并校验 SHA-256。Compose 把该目录只读挂载到网关，Windows 本地启动默认读取同一目录。没有库、地址是本机或内网、或者没有城市记录时，聊天照常工作并在需要时询问城市。
+
+Nginx 向网关传递其连接来源地址，网关只从配置的 Web 代理地址接收这个字段。若 Nginx 前面还有 TLS 或 CDN 代理，需要在 Nginx 配置 `set_real_ip_from` 和 `real_ip_header`，仅信任实际代理地址及其覆盖写入的头。否则网关拿到的是代理地址。在独立部署中可用 `GATEWAY_TRUSTED_CLIENT_IP_PROXIES` 配置直接连接网关且负责覆盖写入 `X-Easyjob-Client-IP` 的代理 IP 列表。网关在登录后的聊天提交中只传递签名的城市标签，原始 IP 不传给模型。
 
 ## 一致性备份
 

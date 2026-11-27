@@ -8,11 +8,11 @@
         LIMIT 100
     </select>
     <select id="lockForInteraction" resultType="com.easyjob.entity.Article" useCache="false" flushCache="true">
-        SELECT article_id,user_id,title,status,deleted,like_count,collect_count
+        SELECT article_id,user_id,title,status,deleted,like_count,collect_count,coin_count,is_original
         FROM article_info WHERE article_id=#{articleId} FOR UPDATE
     </select>
     <select id="selectInteractionCounts" resultType="com.easyjob.entity.Article">
-        SELECT article_id,status,deleted,like_count,collect_count
+        SELECT article_id,user_id,status,deleted,like_count,collect_count,coin_count
         FROM article_info WHERE article_id=#{articleId}
     </select>
     <update id="changeLikeCount">
@@ -23,6 +23,11 @@
     <update id="changeCollectCount">
         update article_info
         set collect_count = GREATEST(0, COALESCE(collect_count,0) + #{count})
+        where article_id = #{articleId}
+    </update>
+    <update id="changeCoinCount">
+        update article_info
+        set coin_count = GREATEST(0, COALESCE(coin_count,0) + #{count})
         where article_id = #{articleId}
     </update>
     <update id="changeViewCount">
@@ -55,7 +60,7 @@
     <select id="listRecommendedArticles" resultType="com.easyjob.vo.ArticleListVO">
         SELECT a.article_id AS articleId,a.user_id AS userId,CAST(a.category_id AS CHAR) AS categoryId,a.title,a.summary,a.cover_image AS coverImage,
             u.nick_name AS authorName,u.avatar AS authorAvatar,a.view_count AS viewCount,a.like_count AS likeCount,
-            a.collect_count AS collectCount,a.publish_time AS publishTime,a.required_level AS requiredLevel,
+            a.collect_count AS collectCount,COALESCE(a.coin_count,0) AS coinCount,a.publish_time AS publishTime,a.required_level AS requiredLevel,
             <include refid="readableArticle"/> AS readableNow,
             CASE WHEN <include refid="topicMatch"/> THEN '与你明确关注的领域相关'
                  WHEN <include refid="interestMatches"/> > 0 THEN '与你近期阅读和互动相关'
@@ -115,6 +120,7 @@
             a.view_count as viewCount,
             a.like_count as likeCount,
             a.collect_count as collectCount,
+            COALESCE(a.coin_count, 0) as coinCount,
             a.comment_count as commentCount,
             a.publish_time as publishTime,
             a.tags,
@@ -159,6 +165,7 @@
             a.view_count as viewCount,
             a.like_count as likeCount,
             a.collect_count as collectCount,
+            COALESCE(a.coin_count, 0) as coinCount,
             a.comment_count as commentCount,
             a.publish_time as publishTime,
             a.tags,

@@ -81,6 +81,14 @@ public class AdminStatisticsService {
         return new DateRange(to.minusDays(days - 1), to);
     }
 
+    public DateRange monthlyExportRange(YearMonth month, String source) {
+        validateSource(source);
+        if (month.getYear() < 1000 || !month.isBefore(YearMonth.now(clock))) {
+            throw new BusinessException(400, "运营月报仅支持已结束的月份");
+        }
+        return new DateRange(month.atDay(1), month.atEndOfMonth());
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<Daily> exportPage(Long actor, LocalDate from, LocalDate to, String source, int offset, int limit) {
         requireExportPermission(actor);
@@ -96,15 +104,19 @@ public class AdminStatisticsService {
     }
 
     private static void validateFilters(long days, String source) {
-        if (source == null || !List.of("business", "evaluation", "all").contains(source)) {
-            throw new BusinessException(400, "数据来源无效");
-        }
+        validateSource(source);
         if (days != 7 && days != 30 && days != 90) {
             throw new BusinessException(400, "统计范围仅支持7、30或90天");
         }
     }
 
-    private List<Daily> readDaily(LocalDate from, LocalDate to, String source) {
+    private static void validateSource(String source) {
+        if (source == null || !List.of("business", "evaluation", "all").contains(source)) {
+            throw new BusinessException(400, "数据来源无效");
+        }
+    }
+
+    List<Daily> readDaily(LocalDate from, LocalDate to, String source) {
         LocalDate endDay = to.plusDays(1);
         Timestamp start = Timestamp.valueOf(from.atStartOfDay());
         Timestamp end = Timestamp.valueOf(endDay.atStartOfDay());

@@ -78,7 +78,7 @@ async function load(append = false) {
     const overview: Overview = result.data
     if (append && data.value) overview.memories = [...data.value.memories, ...overview.memories]
     data.value = overview
-  } catch (e) { if (ticket.isCurrent()) loadError.value = errorMessage(e) }
+  } catch (e) { if (ticket.isCurrent()) loadError.value = errorMessage(e, '长期记忆暂时无法加载') }
   finally { if (ticket.isCurrent()) loading.value = false }
 }
 function startProfile() {
@@ -104,7 +104,7 @@ async function saveProfile() {
     const split = (v: string) => [...new Set(v.split(/[,，]/).map(s => s.trim()).filter(Boolean))]
     await request.put('/agent/memory/profile', { version: form.version, topics: split(form.topics), experience: form.experience.trim() || 'unknown', preferences })
     editingProfile.value = false; notify.success('画像已更新'); await load()
-  } catch (e) { notify.error(errorMessage(e)) }
+  } catch (e) { notify.error(errorMessage(e, '保存画像失败，请稍后重试')) }
   finally { busy.value = false }
 }
 async function clearProfile() {
@@ -115,14 +115,14 @@ async function changeRecord(memory: Memory, content: string, active: boolean, ve
   if (busy.value || loading.value) return
   busy.value = true
   try { await request.put(`/agent/memory/records/${memory.memory_id}`, { version, content, active }); editingId.value = ''; notify.success(active ? '记忆已更新' : '记忆已停用'); await load() }
-  catch (e) { notify.error(errorMessage(e)) }
+  catch (e) { notify.error(errorMessage(e, '更新记忆失败，请稍后重试')) }
   finally { busy.value = false }
 }
 async function deleteRecord(memory: Memory) {
   if (busy.value) return
   busy.value = true
   try { if (!await confirmAction('删除这条记忆？删除后助手不再使用它。', '删除记忆')) return; await request.delete(`/agent/memory/records/${memory.memory_id}`, { params: { version: memory.version } }); notify.success('记忆已删除'); await load() }
-  catch (e) { notify.error(errorMessage(e)) }
+  catch (e) { notify.error(errorMessage(e, '删除记忆失败，请稍后重试')) }
   finally { busy.value = false }
 }
 let writePoll: ReturnType<typeof setInterval> | undefined

@@ -12,7 +12,6 @@ WORKDIR /build/services/gateway
 COPY services/gateway/pom.xml ./pom.xml
 COPY services/gateway/src ./src
 COPY auth-common /build/auth-common
-COPY deploy/gateway.yml src/main/resources/application.yml
 RUN mvn -B -DskipTests package
 
 FROM maven:3.9.9-eclipse-temurin-21 AS auth-build

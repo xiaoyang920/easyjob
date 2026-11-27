@@ -10,6 +10,8 @@ async function setup(page: Page) {
     localStorage.setItem('userId', '7')
   })
   const state = { used: 65536, reads: 0 }
+  const sentProviders: string[] = []
+  const sentThinkingLevels: string[] = []
   const errors: string[] = []
   page.on('pageerror', e => errors.push(e.message))
   await page.route('**/api/**', async route => {
@@ -17,10 +19,17 @@ async function setup(page: Page) {
     let data: any = []
     if (path.endsWith('/chat/stream')) {
       state.used = 131072
+      const body = route.request().postDataJSON()
+      sentProviders.push(body.modelProvider)
+      if (body.thinkingLevel) sentThinkingLevels.push(body.thinkingLevel)
       return route.fulfill({ contentType: 'text/event-stream', body:
         `data:__CONV_ID__:101\n\ndata:__AGENT_EVENT__:${JSON.stringify({ version: 1, kind: 'context_usage', usage: usage(state.used) })}\n\ndata:__REPLY__:{"content":"已收到"}\n\ndata:[DONE]\n\n` })
     }
-    if (path.endsWith('/context-usage')) { state.reads++; data = usage(path.includes('/conversations/') ? state.used : null) }
+    if (path.endsWith('/agent/models')) data = { defaultProvider: 'deepseek', models: [
+      { provider: 'deepseek', label: 'DeepSeek', thinkingLevels: [], defaultThinkingLevel: null },
+      { provider: 'gemini', label: 'Gemini 4 Hydrogen', thinkingLevels: ['low', 'medium', 'high', 'xhigh'], defaultThinkingLevel: 'low' },
+    ] }
+    else if (path.endsWith('/context-usage')) { state.reads++; data = usage(path.includes('/conversations/') ? state.used : null) }
     else if (path.endsWith('/agent/conversations')) data = [{ conversationId: '101', title: '上下文验收', scope: 'general' }]
     else if (path.endsWith('/agent/conversations/101')) data = { conversationId: '101', title: '上下文验收', scope: 'general' }
     else if (path.endsWith('/messages')) data = [{ role: 'user', content: '测试历史' }, { role: 'assistant', content: '历史回答' }]
@@ -30,8 +39,38 @@ async function setup(page: Page) {
     else if (path.endsWith('/unread-count')) data = 0
     await route.fulfill({ json: { code: 200, data } })
   })
-  return { state, errors }
+  return { state, errors, sentProviders, sentThinkingLevels }
 }
+
+test('the model selector sends the chosen provider on each turn', async ({ page }) => {
+  const { errors, sentProviders, sentThinkingLevels } = await setup(page)
+  await page.goto('/ai-chat?conversationId=101')
+  const model = page.getByRole('button', { name: '模型' })
+  const message = page.getByRole('textbox', { name: '消息内容' })
+  const send = page.getByRole('button', { name: '发送消息', exact: true })
+  await expect(model).toContainText('DeepSeek')
+  await model.click()
+  const geminiRow = page.getByRole('menuitemradio', { name: /Gemini 4 Hydrogen/ })
+  await expect(geminiRow).toContainText('低')
+  await geminiRow.hover()
+  await page.getByRole('menu', { name: '思考程度' }).getByRole('menuitemradio', { name: '高', exact: true }).click()
+  await expect(model).toContainText('Gemini 4 Hydrogen')
+  await expect(model).toContainText('高')
+  await message.fill('用 Gemini 回答')
+  await send.click()
+  await expect.poll(() => sentProviders).toEqual(['gemini'])
+  await expect.poll(() => sentThinkingLevels).toEqual(['high'])
+  await expect(model).toBeEnabled()
+  await model.click()
+  await page.getByRole('menuitemradio', { name: 'DeepSeek' }).click()
+  await expect(model).toContainText('DeepSeek')
+  await expect(model).not.toContainText('高')
+  await message.fill('这次用 DeepSeek')
+  await send.click()
+  await expect.poll(() => sentProviders).toEqual(['gemini', 'deepseek'])
+  await expect.poll(() => sentThinkingLevels).toEqual(['high'])
+  expect(errors).toEqual([])
+})
 
 for (const width of [1440, 390]) {
   test(`context meter restores measured usage and fits ${width}px`, async ({ page }) => {

@@ -18,9 +18,9 @@
               <RouterLink to="/user-space"><strong>{{ accountStats?.articleCount ?? '—' }}</strong><span>文章</span></RouterLink>
             </div>
             <nav class="app-account-items" aria-label="账户设置">
-              <RouterLink to="/edit-profile"><EditPen />编辑资料</RouterLink>
+              <RouterLink to="/edit-profile"><SpaceIcon site name="compose"><EditPen /></SpaceIcon>编辑资料</RouterLink>
               <RouterLink to="/account-security"><Lock />账号安全</RouterLink>
-              <RouterLink to="/growth-shop"><Coin />硬币商城</RouterLink>
+              <RouterLink to="/growth-shop"><SpaceIcon site name="coin"><Coin /></SpaceIcon>硬币商城</RouterLink>
               <RouterLink v-if="administrator" to="/admin" class="app-account-admin"><Monitor />管理后台</RouterLink>
             </nav>
             <button class="app-account-logout" @click="signOut"><SwitchButton />退出登录</button>
@@ -34,8 +34,7 @@
       <nav id="app-navigation-links" class="app-nav-links" :class="{ 'is-open': mobileOpen }" aria-label="平台导航">
         <RouterLink v-for="item in links" :key="item.path" :to="item.path" :title="item.path==='/chat' ? `私信未读 ${unread}，新消息请求 ${requestUnread}` : item.label" class="app-nav-link" :class="{ 'is-current': currentPath === item.path }" :aria-current="currentPath === item.path ? 'page' : undefined">
           <span class="app-nav-icon">
-            <SpaceIcon v-if="item.decoration" site :name="item.decoration"><component :is="item.icon" /></SpaceIcon>
-            <component v-else :is="item.icon" />
+            <SpaceIcon site :name="item.decoration" :fallback-name="item.fallback" :active="currentPath === item.path"><component :is="item.icon" /></SpaceIcon>
             <span v-if="badge(item.path)" class="app-nav-badge">{{ badge(item.path) > 99 ? '99+' : badge(item.path) }}</span>
           </span>
           <span>{{ item.label }}</span>
@@ -56,7 +55,7 @@ import { aiRunCount } from '@/utils/aiRuns'
 import { ElMessage } from 'element-plus'
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { EditPen, Document, ChatDotRound, Bell, User, Menu, Close, SwitchButton, Lock, Monitor, Coin } from '@element-plus/icons-vue'
+import { EditPen, Document, ChatDotRound, Bell, User, Menu, Close, SwitchButton, Lock, Monitor, Coin, Cpu } from '@element-plus/icons-vue'
 import request from '@/utils/request'
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
 import SpaceIcon from '@/components/SpaceIcon.vue'
@@ -138,12 +137,12 @@ function leaveAccountFocus(event: FocusEvent) {
   if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null) && !pointerInAccount) { cancelAccountClose(); accountOpen.value = false }
 }
 const links = [
-  { path: '/create-article', label: '写文章', icon: EditPen, decoration: 'article' },
-  { path: '/draft-box', label: '草稿', icon: Document, decoration: 'article' },
-  { path: '/chat', label: '消息', icon: ChatDotRound },
-  { path: '/notifications', label: '通知', icon: Bell, decoration: 'notice' },
-  { path: '/user-space', label: '空间', icon: User },
-  { path: '/ai-chat', label: 'AI', icon: EditPen },
+  { path: '/create-article', label: '写文章', icon: EditPen, decoration: 'compose', fallback: 'article' },
+  { path: '/draft-box', label: '草稿', icon: Document, decoration: 'draft' },
+  { path: '/chat', label: '消息', icon: ChatDotRound, decoration: 'message' },
+  { path: '/notifications', label: '通知', icon: Bell, decoration: 'bell', fallback: 'notice' },
+  { path: '/user-space', label: '空间', icon: User, decoration: 'space' },
+  { path: '/ai-chat', label: 'AI', icon: Cpu, decoration: 'assistant' },
 ]
 const currentPath = computed(() => route.path.startsWith('/user-space') ? '/user-space' : route.path === '/edit-article' ? '/create-article' : route.path)
 const currentLabel = computed(() => links.find(item => item.path === currentPath.value)?.label || '导航')
@@ -197,12 +196,20 @@ onUnmounted(() => { cancelAccountClose(); document.removeEventListener('pointerd
 #app .app-navigation { position: relative; display: flex; align-items: center; gap: 18px; flex-shrink: 0; }
 #app .app-navigation > .nav-btn { min-height: 40px; padding: 9px 18px; font: inherit; font-size: 14px; cursor: pointer; }
 #app .app-nav-links { display: flex; align-items: center; gap: 6px; }
-#app .app-nav-link { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 48px; padding: 7px 8px; color: var(--ej-ink); text-decoration: none; border: 1px solid transparent; border-radius: 12px; font-size: 11px; line-height: 1.3; transition: background 180ms, transform 250ms var(--studio-spring); }
+#app .app-nav-link { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 48px; padding: 4px 8px; color: var(--ej-ink); text-decoration: none; border: 1px solid transparent; border-radius: 12px; font-size: 11px; line-height: 1.3; transition: background 180ms, transform 250ms var(--studio-spring); }
 #app .app-nav-link:hover { background: var(--ej-surface); transform: translateY(-2px); }
 #app .app-nav-link.is-current { background: var(--studio-lime); border-color: var(--ej-ink); color: var(--ej-on-color); }
-#app .app-nav-icon { position: relative; display: flex; --space-icon-size: 20px; }
+#app .app-account-items { --space-icon-size: 20px; }
+#app .app-nav-icon {
+  --space-icon-size: 28px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--space-icon-size);
+  height: var(--space-icon-size);
+}
 #app .app-navigation svg { width: 20px; height: 20px; }
-#app .app-nav-badge { position: absolute; top: -5px; left: 12px; min-width: 15px; padding: 1px 3px; border: 1px solid var(--ej-ink); border-radius: 99px; background: var(--studio-coral); font-size: 9px; line-height: 12px; text-align: center; color: var(--ej-on-color); }
+#app .app-nav-badge { position: absolute; top: -5px; left: calc(100% - 8px); min-width: 15px; padding: 1px 3px; border: 1px solid var(--ej-ink); border-radius: 99px; background: var(--studio-coral); font-size: 9px; line-height: 12px; text-align: center; color: var(--ej-on-color); }
 #app .app-nav-account { position: relative; }
 #app .app-nav-avatar { position: relative; z-index: 2; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ej-ink); cursor: pointer; }
 /* 按钮及外层命中区域不动，只缩放没有指针事件的头像视觉层。 */
@@ -239,7 +246,7 @@ onUnmounted(() => { cancelAccountClose(); document.removeEventListener('pointerd
   #app .app-nav-toggle { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--ej-ink); border-radius: 99px; background: var(--ej-surface); color: var(--ej-ink); font: inherit; font-size: 12px; cursor: pointer; }
   #app .app-nav-links { display: none; }
   #app .app-nav-links.is-open { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; position: absolute; right: 0; top: calc(100% + 12px); width: min(330px,calc(100vw - 32px)); padding: 12px; border: 1px solid var(--ej-ink); border-radius: 18px; background: var(--ej-surface); box-shadow: var(--ej-shadow-lift); }
-  #app .app-nav-link { padding: 12px; font-size: 12px; }
+  #app .app-nav-link { padding: 10px 12px; font-size: 12px; }
 }
 @media(prefers-reduced-motion: reduce) {
   #app .app-nav-avatar-visual, #app .app-account-enter-active .app-account-card, #app .app-account-leave-active .app-account-card { transition: none; }

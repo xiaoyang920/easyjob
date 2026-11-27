@@ -24,9 +24,10 @@ public class SearchIndexApplication {
     }
 
     @Bean
-    InitializingBean initializeVectorIndex(EsVectorStore vectors, BlogIndexClient blog) {
+    InitializingBean initializeVectorIndex(EsVectorStore vectors, BlogIndexClient blog, ArticleTitlePinyinBackfill pinyin) {
         return () -> {
             blog.checkReady();
+            pinyin.ensureMapping();
             vectors.initIndex();
         };
     }

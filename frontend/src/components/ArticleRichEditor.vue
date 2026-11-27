@@ -206,7 +206,7 @@ function applyProposal(proposal: EditorProposal, snapshotId: string): EditOutcom
 function undoProposal(proposalId: string): EditOutcome {
   const editor = editorRef.value
   const undo = undoRecords.get(proposalId)
-  if (!editor || disposed || editor.isDisabled() || !undo || contentVersion !== undo.version) return { ok: false, message: '正文已继续修改，请使用编辑器的撤销按钮逐步恢复' }
+  if (!editor?.undo || disposed || editor.isDisabled() || !undo || contentVersion !== undo.version) return { ok: false, message: '正文已继续修改，请使用编辑器的撤销按钮逐步恢复' }
   const history = (editor as IDomEditor & { history: { undos: Operation[][] } }).history
   if (history.undos.at(-1) !== undo.batch) return { ok: false, message: '撤销记录已变化，请使用编辑器的撤销按钮逐步恢复' }
   editor.undo()
@@ -295,7 +295,8 @@ function executeSlash(type: string) {
         SlateTransforms.insertNodes(editor, node, {at:path})
         if (type === 'divider') {
           const after = [path[0]! + 1]
-          SlateTransforms.insertNodes(editor, {type:'paragraph',children:[{text:''}]}, {at:after})
+          const paragraph = { type: 'paragraph', children: [{ text: '' }] }
+          SlateTransforms.insertNodes(editor, paragraph, {at:after})
           SlateTransforms.select(editor, SlateEditor.start(editor, after))
         } else SlateTransforms.select(editor, SlateEditor.start(editor, path))
       } else {

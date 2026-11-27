@@ -13,20 +13,24 @@
         <label>摘要 <small>{{ Array.from(working.summary).length }}/500</small>
           <textarea ref="summaryInput" v-model="working.summary" aria-label="草稿摘要" rows="2" placeholder="简要介绍文章内容" /></label>
       </div>
-      <ArticleRichEditor v-if="editing" v-model="editorHtml" height="var(--draft-editor-height, max(240px, calc(100dvh - 405px)))" @ready="editorReady" />
+      <component v-if="editing && richEditor" :is="richEditor" v-model="editorHtml"
+        height="var(--draft-editor-height, max(240px, calc(100dvh - 405px)))" @ready="editorReady" />
+      <div v-else-if="editorLoadState === 'failed'" class="editor-load-note" role="alert">
+        编辑器加载失败。<button type="button" class="modal-cancel" @click="loadEditor">重试</button>
+      </div>
+      <p v-else class="editor-load-note" role="status">正在加载编辑器…</p>
       <template #footer>
         <span class="editor-note">手动编辑不会调用 AI</span>
         <button class="modal-cancel" @click="editing=false">取消修改</button>
-        <button class="modal-apply" :disabled="disabled" @click="applyChanges">应用修改</button>
+        <button class="modal-apply" :disabled="disabled || !bodyReady" @click="applyChanges">应用修改</button>
       </template>
     </ElDialog>
   </section>
 </template>
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { ElDialog, ElMessage } from 'element-plus'
 import { marked } from 'marked'
-import ArticleRichEditor from './ArticleRichEditor.vue'
 import { useAutosizeTextarea } from '@/composables/useAutosizeTextarea'
 import { safeHtml } from '@/utils/safeHtml'
 import { draftBodyHtml, type SourceLink } from '@/utils/citationLinks'
@@ -39,18 +43,35 @@ const working = ref<DraftEdit>({ title: '', summary: '', content: '' })
 const summaryInput = ref<HTMLTextAreaElement>()
 useAutosizeTextarea(summaryInput, () => working.value.summary, () => editing.value)
 const editorHtml = ref('')
+const richEditor = shallowRef<typeof import('./ArticleRichEditor.vue')['default']>()
+const editorLoadState = ref<'idle' | 'loading' | 'failed'>('idle')
+const bodyReady = ref(false)
 let initialEditorHtml = ''
+async function loadEditor() {
+  if (richEditor.value || editorLoadState.value === 'loading') return
+  editorLoadState.value = 'loading'
+  try {
+    richEditor.value = (await import('./ArticleRichEditor.vue')).default
+    editorLoadState.value = 'idle'
+  } catch {
+    editorLoadState.value = 'failed'
+  }
+}
 function startEditing() {
   working.value = { ...draft.value }
   editorHtml.value = draftBodyHtml(safeHtml(draft.value.content_format === 'html' ? draft.value.content : marked.parse(draft.value.content, { breaks: true, gfm: true }) as string), props.citations)
   initialEditorHtml = editorHtml.value
+  bodyReady.value = false
   editing.value = true
+  void loadEditor()
 }
 function editorReady(html: string) {
   // Normalizing imported HTML must not rewrite unchanged Markdown.
   initialEditorHtml = html
+  bodyReady.value = true
 }
 function applyChanges() {
+  if (props.disabled || !bodyReady.value) return
   const bodyChanged = editorHtml.value !== initialEditorHtml
   const updated: DraftEdit = { ...working.value, ...(bodyChanged ? { content: safeHtml(editorHtml.value), content_format: 'html' as const } : {}) }
   if (bodyChanged && !new DOMParser().parseFromString(updated.content, 'text/html').body.textContent?.trim()
@@ -62,6 +83,7 @@ function applyChanges() {
 }
 </script>
 <style scoped>
+.editor-load-note{display:flex;align-items:center;gap:12px;min-height:80px;margin:0;color:var(--ej-muted);font-size:13px}
 .editor-fields textarea{overflow:hidden;resize:none;max-height:none}
 .editor-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 20px;border-bottom:1px solid var(--ej-line,var(--ej-line))}.editor-toolbar>span{font-size:12px;color:var(--ej-muted,var(--ej-body))}
 .edit-trigger,.modal-apply,.modal-cancel{padding:9px 18px;border:1px solid var(--ej-ink);border-radius:999px;background:transparent;color:var(--ej-ink);font:inherit;font-size:13px;cursor:pointer}.edit-trigger,.modal-apply{background:var(--studio-lime,#cbff46); color: var(--ej-on-color);}button:disabled{opacity:.5;cursor:default}button:focus-visible{outline:2px solid currentColor;outline-offset:3px}

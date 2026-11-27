@@ -7,6 +7,7 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.*;
 import com.easyjob.security.IdentityTokens.Principal;
 import java.util.HashSet;
@@ -17,6 +18,7 @@ import org.springframework.web.socket.WebSocketSession;
 @Component @Slf4j
 public class ChatWebSocketHandler extends TextWebSocketHandler {
     private static final Map<Long,Set<WebSocketSession>> SESSIONS=new ConcurrentHashMap<>();
+    private static final ReentrantLock SESSIONS_LOCK = new ReentrantLock();
     static volatile BiConsumer<Long,String> relay,revokeRelay;
     static volatile Predicate<Long> presence;
     static volatile Supplier<Set<Long>> onlineUsers;
@@ -27,7 +29,14 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         Principal identity=(com.easyjob.security.IdentityTokens.Principal)session.getAttributes().get("authPrincipal");
         session.getAttributes().put("authRegistration",com.easyjob.security.ConnectionSessions.register(identity,()->{try{session.close(CloseStatus.POLICY_VIOLATION);}catch(IOException ignored){}}));
         Long uid=user(session);if(uid==null)return;boolean first;
-        synchronized(SESSIONS){Set<WebSocketSession> sessions=SESSIONS.computeIfAbsent(uid,k->ConcurrentHashMap.newKeySet());first=sessions.isEmpty();sessions.add(session);}
+        SESSIONS_LOCK.lock();
+        try {
+            Set<WebSocketSession> sessions = SESSIONS.computeIfAbsent(uid, key -> ConcurrentHashMap.newKeySet());
+            first = sessions.isEmpty();
+            sessions.add(session);
+        } finally {
+            SESSIONS_LOCK.unlock();
+        }
         if(first)changePresence(uid,true);
         sendSafe(session,JSON.toJSONString(Map.of("type","online_users","userIds",visibleOnline(uid))));
     }
@@ -35,11 +44,29 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     @Override public void afterConnectionClosed(WebSocketSession session,CloseStatus status){
         try{Object r=session.getAttributes().get("authRegistration");if(r instanceof AutoCloseable registration)registration.close();}catch(Exception ignored){}
         Long uid=user(session);if(uid==null)return;boolean last=false;
-        synchronized(SESSIONS){Set<WebSocketSession> sessions=SESSIONS.get(uid);if(sessions!=null){sessions.remove(session);if(sessions.isEmpty()){SESSIONS.remove(uid);last=true;}}}
+        SESSIONS_LOCK.lock();
+        try {
+            Set<WebSocketSession> sessions = SESSIONS.get(uid);
+            if (sessions != null) {
+                sessions.remove(session);
+                if (sessions.isEmpty()) {
+                    SESSIONS.remove(uid);
+                    last = true;
+                }
+            }
+        } finally {
+            SESSIONS_LOCK.unlock();
+        }
         if(last)changePresence(uid,false);
     }
     @Override public void handleTransportError(WebSocketSession session,Throwable error)throws IOException{session.close();}
-    private static void sendSafe(WebSocketSession session,String message){if(session==null || !session.isOpen())return;synchronized(session){try{session.sendMessage(new TextMessage(message));}catch(IOException e){log.warn("Chat delivery failed; reload persisted messages");}}}
+    private static void sendSafe(WebSocketSession session, String message) {
+        try {
+            WebSocketWrites.send(session, new TextMessage(message));
+        } catch (IOException e) {
+            log.warn("Chat delivery failed; reload persisted messages");
+        }
+    }
     static void deliverLocal(Long uid,String data){Set<WebSocketSession> sessions=SESSIONS.get(uid);if(sessions!=null)sessions.forEach(s->sendSafe(s,data));}
     public static void sendToUser(Long uid,String data){if(uid==null)return;deliverLocal(uid,data);BiConsumer<Long, String> publisher=relay;if(publisher!=null)publisher.accept(uid,data);}
     public static void sendToUser(Long uid,Map<String,Object> data){sendToUser(uid,JSON.toJSONString(data));}

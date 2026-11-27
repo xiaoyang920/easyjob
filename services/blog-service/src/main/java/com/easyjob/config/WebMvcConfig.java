@@ -58,7 +58,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 // Dedicated service-key authentication inside this exact endpoint.
                 .excludePathPatterns("/internal/agent/drafts", "/internal/agent/drafts/**")
                 .excludePathPatterns("/internal/agent/ready")
-                .excludePathPatterns("/internal/excel/community-daily", "/internal/excel/job-finished", "/internal/excel/ready")
+                .excludePathPatterns("/internal/excel/community-daily", "/internal/excel/job-finished", "/internal/excel/ready",
+                        "/internal/excel/datasets/query", "/internal/excel/datasets/purge")
                 .excludePathPatterns("/internal/search-index/**")
                 .excludePathPatterns("/api/user/space/**")
                 .excludePathPatterns("/test/**")

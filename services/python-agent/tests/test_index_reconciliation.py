@@ -105,18 +105,22 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await service.batch({'kind':'chunk_orphan','last_id':0},es),(0,1,1,False))
         service.article_repair.assert_awaited_once_with(None,'orphan',7)
 
-    async def test_cleanup_bulk_delete_rechecks_status_and_current_reading_pointer(self):
+    async def test_cleanup_bulk_delete_rechecks_status_and_retention_cutoff(self):
         from app.services.operations import Operations
         def rows(sql,*args):
             if 'SELECT f.event_id' in sql:return [record({'event_id':9})]
             if 'SELECT job_id' in sql:return [record({'job_id':'job'})]
-            if 'SELECT s.session_id' in sql:return [record({'session_id':'old'})]
             return []
         database=self.database();database.fetch_all.side_effect=rows
         await Operations(database).cleanup()
         queries=[call.args[0] for call in database.execute.await_args_list]
-        self.assertTrue(any("NOT IN ('running','awaiting_approval')" in q for q in queries))
-        self.assertTrue(all('updated_at<' in q for q in queries if 'DELETE FROM agent_background_job' in q or 'DELETE FROM article_index_outbox' in q))
+        frame_delete, = [q for q in queries if 'DELETE f FROM agent_stream_frame' in q]
+        for status in ('running', 'awaiting_approval', 'awaiting_browser_resume'):
+            self.assertRegex(frame_delete, rf"r\.status\s+NOT\s+IN\s*\([^)]*'{status}'")
+        self.assertRegex(frame_delete, r'f\.created_at\s*<\s*TIMESTAMPADD')
+        job_delete, = [q for q in queries if 'DELETE FROM agent_background_job' in q]
+        for status in ('completed', 'dead'):
+            self.assertRegex(job_delete, rf"status\s*=\s*'{status}'\s+AND\s+updated_at\s*<")
         self.assertFalse(any('reading_session' in q or 'article_index_outbox' in q for q in queries))
         self.blog.assert_awaited_once_with('cleanup')
 

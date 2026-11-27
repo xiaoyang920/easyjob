@@ -5,6 +5,7 @@ import re
 import time
 
 from langchain_core.utils.json import parse_partial_json
+from app.services.traced_chat_model import model_message_text
 
 
 live_answer_controls = ContextVar('live_answer_controls', default=None)
@@ -56,8 +57,22 @@ class DirectAnswerStream:
             return []
         chunk = event.get('data', {}).get('chunk')
         events = []
-        # Plain model content/reasoning and every other function are private.
-        for part in getattr(chunk, 'tool_call_chunks', None) or []:
+        parts = getattr(chunk, 'tool_call_chunks', None) or []
+        if name := metadata.get('public_answer_json_schema'):
+            # Only the server-selected structured JSON call may use visible text.
+            # A tool call or a missing control validator disables this path.
+            key = (run_id, 0)
+            if parts:
+                self.calls.setdefault(key, {})['blocked'] = True
+                return []
+            if not (text := model_message_text(chunk)):
+                return []
+            if key not in self.calls:
+                validator = self.controls.pop(metadata.get('context_round'), None)
+                self.calls[key] = {'name': '', 'args': '', 'blocked': not validator, 'validator': validator}
+            parts = [{'name': name if not self.calls[key]['blocked'] and not self.calls[key]['name'] else '',
+                      'args': text, 'index': 0}]
+        for part in parts:
             key = (run_id, part.get('index', 0))
             if key[1] != 0:
                 continue
@@ -65,9 +80,9 @@ class DirectAnswerStream:
                 self.calls[key] = {'name': '', 'args': '', 'blocked': False,
                                    'validator': self.controls.pop(metadata.get('context_round'), None)}
             call = self.calls[key]
-            call['name'] += part.get('name') or ''
             if call['blocked']:
                 continue
+            call['name'] += part.get('name') or ''
             call['args'] += part.get('args') or ''
             if len(call['args']) > 200_000:
                 call['blocked'] = True

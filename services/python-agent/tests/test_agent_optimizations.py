@@ -302,10 +302,12 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         repo = SimpleNamespace(get=AsyncMock(return_value=run), claim_recovery=AsyncMock(return_value={**run, 'execution_token': 'new'}),
                 bind_admission=AsyncMock(), fail=AsyncMock())
         service = RunService(SimpleNamespace(require_owner=AsyncMock()), SimpleNamespace(), repository=repo)
-        with patch.object(service, 'recovery_snapshot', AsyncMock(return_value=True)):
+        snapshot = SimpleNamespace(values={'llm_provider': 'gemini'})
+        with patch.object(service, 'recovery_snapshot', AsyncMock(return_value=snapshot)):
             cid, config = await service.prepare_recovery('run', 7, None, 'admission')
         self.assertEqual(cid, 11)
         self.assertEqual(config['configurable']['admission_ticket'], 'new')
+        self.assertEqual(config['configurable']['llm_provider'], 'gemini')
         self.assertEqual(config['callbacks'][0].charged, 1234)
         repo.bind_admission.assert_awaited_once_with('run', 'new', 'admission')
 

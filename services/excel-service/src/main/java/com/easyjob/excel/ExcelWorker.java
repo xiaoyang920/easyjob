@@ -1,9 +1,11 @@
 package com.easyjob.excel;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -17,30 +19,39 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
-import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Component
 public class ExcelWorker {
     private static final Logger log = LoggerFactory.getLogger(ExcelWorker.class);
     private static final int MAX_ATTEMPTS = 3;
     private static final int LEASE_SECONDS = 60;
-    private static final ParameterizedTypeReference<List<DailyWorkbook.Daily>> DAILY_ROWS =
-            new ParameterizedTypeReference<>() {};
     private final ExcelJobMapper jobs;
     private final RestClient blog;
     private final RestClient notifications;
     private final Path output;
     private final int pageSize;
+    private final ObjectMapper json;
+    private final ReportRegistry reports;
+    private ExcelJobMapper.ExpiredResult cleanupAfter;
+    private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().daemon().name("excel-lease-heartbeat").factory());
 
     public ExcelWorker(ExcelJobMapper jobs, @Value("${easyjob.excel.blog-url}") String blogUrl,
                        @Value("${easyjob.excel.service-key}") String key,
                        @Value("${easyjob.excel.output-dir}") Path output,
-                       @Value("${easyjob.excel.page-size}") int pageSize) throws IOException {
+                       @Value("${easyjob.excel.page-size}") int pageSize, ObjectMapper json,
+                       ReportRegistry reports) throws IOException {
         if (pageSize < 1 || pageSize > 50) throw new IllegalArgumentException("Excel page size must be 1 to 50");
         this.jobs = jobs;
         this.output = Files.createDirectories(output);
         this.pageSize = pageSize;
+        this.json = json;
+        this.reports = reports;
         JdkClientHttpRequestFactory http = new JdkClientHttpRequestFactory(
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build());
         http.setReadTimeout(Duration.ofSeconds(12));
@@ -70,15 +81,29 @@ public class ExcelWorker {
         String fileName = job.jobNo() + "-" + token + ".xlsx";
         Path partial = output.resolve(fileName + ".part");
         Path published = output.resolve(fileName);
-        try {
-            int rows = DailyWorkbook.write(partial, job.fromDay(), job.days(), pageSize, offset -> {
+        AtomicBoolean leaseLost = new AtomicBoolean();
+        var renewal = heartbeat.scheduleWithFixedDelay(() -> {
+            try {
                 renew(job, token);
-                return blog.get().uri(builder -> builder.path("/internal/excel/community-daily")
-                                .queryParam("ownerId", job.ownerId()).queryParam("from", job.fromDay())
-                                .queryParam("to", job.toDay()).queryParam("source", job.source())
-                                .queryParam("offset", offset).queryParam("limit", pageSize).build())
-                        .retrieve().body(DAILY_ROWS);
+            } catch (LeaseLostException error) {
+                leaseLost.set(true);
+                throw error;
+            } catch (RuntimeException error) {
+                log.warn("Could not renew Excel job {} lease", job.jobNo());
+            }
+        }, LEASE_SECONDS / 3, LEASE_SECONDS / 3, TimeUnit.SECONDS);
+        try {
+            JsonNode parameters = json.readTree(job.paramsJson());
+            ReportRenderer report = reports.forJob(job);
+            ReportContext context = new ReportContext(parameters, pageSize, (code, offset, limit) -> {
+                if (leaseLost.get()) throw new LeaseLostException();
+                renew(job, token);
+                return blog.post().uri("/internal/excel/datasets/query")
+                        .body(new DatasetQuery(job.jobNo(), job.ownerId(), job.reportCode(), job.reportVersion(), report.datasetVersion(),
+                                parameters, code, offset, limit)).retrieve().body(ReportContext.Page.class);
             });
+            int rows = report.render(context, partial);
+            if (leaseLost.get()) throw new LeaseLostException();
             renew(job, token);
             Files.move(partial, published, StandardCopyOption.ATOMIC_MOVE);
             // If the database response is lost after commit, retain this file.
@@ -98,8 +123,42 @@ public class ExcelWorker {
             if (updated == 1 && terminal) notifyFinished(job, "failed");
             log.warn("Excel job {} attempt {} failed ({})", job.jobNo(), job.attempts(), error.getClass().getSimpleName());
         } finally {
+            renewal.cancel(false);
             delete(partial);
         }
+    }
+
+    private record DatasetQuery(String jobNo, long ownerId, String reportCode, int reportVersion, int datasetVersion,
+                                JsonNode parameters, String datasetCode, int offset, int limit) {}
+
+    @Scheduled(fixedDelayString = "${easyjob.excel.cleanup-delay-ms:60000}")
+    void cleanExpired() {
+        var batch = jobs.expiredResults(cleanupAfter);
+        if (batch.isEmpty()) {
+            cleanupAfter = null;
+            return;
+        }
+        for (var job : batch) {
+            try {
+                if (ExcelJobController.validFileName(job.jobNo(), job.fileName())) {
+                    Files.deleteIfExists(output.resolve(job.fileName()));
+                }
+                notifications.post().uri("/internal/excel/datasets/purge")
+                        .body(new Purge(job.jobNo(), job.ownerId())).retrieve().toBodilessEntity();
+                jobs.markPurged(job.jobNo());
+            } catch (IOException | RuntimeException error) {
+                log.warn("Could not clean expired Excel job {} ({})", job.jobNo(), error.getClass().getSimpleName());
+            }
+        }
+        // Failed items are retried on the next pass, after this pass has advanced past them.
+        cleanupAfter = batch.getLast();
+    }
+
+    private record Purge(String jobNo, long ownerId) {}
+
+    @PreDestroy
+    void close() {
+        heartbeat.shutdownNow();
     }
 
     private void notifyFinished(ExcelJob job, String status) {

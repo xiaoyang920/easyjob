@@ -8,7 +8,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -43,21 +42,22 @@ class ExcelWorkerNotificationTest {
         });
         server.start();
         try {
-            ExcelWorker worker = new ExcelWorker(jobs, "http://127.0.0.1:" + server.getAddress().getPort(), KEY, output, 10);
+            ExcelWorker worker = new ExcelWorker(jobs, "http://127.0.0.1:" + server.getAddress().getPort(), KEY, output,
+                    10, json, new ReportRegistry(List.of(), mock(WorkbookTemplateService.class)));
             worker.scan();
             assertEquals(KEY, key.get());
             assertEquals(winner, body.get().path("jobNo").asText());
             assertEquals(42, body.get().path("ownerId").asLong());
             assertEquals("failed", body.get().path("status").asText());
             verify(jobs).candidates(3);
+            worker.close();
         } finally {
             server.stop(0);
         }
     }
 
     private static ExcelJob expired(String jobNo) {
-        LocalDate from = LocalDate.of(2026, 1, 1);
-        return new ExcelJob(jobNo, 42, 7, "business", from, from.plusDays(6),
-                "running", 3, null, null, null);
+        return new ExcelJob(jobNo, 42, "community-daily", 1, null, "{}",
+                "running", 3, null, null, null, false);
     }
 }

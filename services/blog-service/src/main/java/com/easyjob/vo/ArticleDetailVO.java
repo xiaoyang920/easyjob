@@ -102,6 +102,7 @@ public class ArticleDetailVO {
      * 收藏数
      */
     private Integer collectCount;
+    private Integer coinCount;
     
     /**
      * 评论数
@@ -152,4 +153,5 @@ public class ArticleDetailVO {
      * 当前用户是否已收藏
      */
     private Boolean hasCollected;
+    private Integer userCoinedCount;
 }

@@ -1,7 +1,9 @@
 <template>
   <details ref="menu" class="theme-mode" @focusout="onFocusOut" @keydown.esc.stop="close(true)">
     <summary ref="toggle" :aria-label="'显示模式 · ' + labels[mode]" :title="'显示模式 · ' + labels[mode]">
-      <Moon v-if="dark" /><Sunny v-else />
+      <SpaceIcon site :name="dark ? 'moon' : 'sun'">
+        <Moon v-if="dark" /><Sunny v-else />
+      </SpaceIcon>
     </summary>
     <div class="theme-mode-options" role="group" aria-label="显示模式">
       <button v-for="choice in choices" :key="choice" type="button" :aria-pressed="mode === choice" @click="select(choice)">
@@ -14,6 +16,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { Moon, Sunny } from '@element-plus/icons-vue'
+import SpaceIcon from '@/components/SpaceIcon.vue'
 
 const KEY = 'easyjob-display-mode'
 const choices = ['light', 'dark', 'system'] as const
@@ -75,6 +78,7 @@ onUnmounted(() => {
 .theme-mode { position: relative; flex: 0 0 auto; color: var(--ej-ink); }
 .theme-mode[open] { z-index: 3; }
 .theme-mode summary {
+  --space-icon-size: 25px;
   list-style: none; width: 36px; height: 36px; display: grid; place-items: center; cursor: pointer;
   border: 1px solid var(--ej-line); border-radius: 50%; background: var(--ej-surface);
 }
@@ -91,5 +95,5 @@ onUnmounted(() => {
 }
 .theme-mode-options button:hover { background: var(--ej-soft); }
 .theme-mode-options button[aria-pressed=true] { background: var(--studio-lime); color: var(--ej-on-color); }
-@media (max-width: 600px) { .theme-mode summary { width: 32px; height: 32px; } }
+@media (max-width: 600px) { .theme-mode summary { --space-icon-size: 23px; width: 32px; height: 32px; } }
 </style>

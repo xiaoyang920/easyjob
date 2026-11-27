@@ -148,8 +148,9 @@
         VALUES (#{userId}, #{productId}, #{requestId}, #{purchaseId}, #{price})
     </insert>
     <insert id="recordPurchase">
-        INSERT INTO coin_ledger (user_id, order_id, business_type, delta)
-        VALUES (#{userId}, #{purchaseId}, 'SKIN', #{delta})
+        INSERT INTO coin_ledger (user_id, order_id, business_type, ref_type, ref_id, remark, delta, balance_after)
+        SELECT #{userId}, #{purchaseId}, 'SKIN', 'PRODUCT', #{purchaseId}, '购买空间装扮', #{delta}, current_coin_count
+        FROM user_info WHERE user_id = #{userId}
     </insert>
     <select id="purchaseOrders" resultMap="purchaseOrderRow">
         SELECT u.purchase_id, COALESCE(s.name, u.skin_id) AS title, u.paid_coins, u.acquired_at

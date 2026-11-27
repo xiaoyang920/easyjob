@@ -105,6 +105,7 @@ services:
     build: {context: .., dockerfile: deploy/Dockerfile.java, target: blog}
     environment:
       <<: *app-env
+      EASYJOB_BLOG_HTTP_VIRTUAL_ENABLED: ${EASYJOB_BLOG_HTTP_VIRTUAL_ENABLED:-true}
       MYSQL_USER: ej_blog_runtime
       MYSQL_PASSWORD: ${BLOG_DB_PASSWORD}
       MYSQL_URL: jdbc:mysql://mysql:3306/easyjob?serverTimezone=GMT%2B8&useUnicode=true&characterEncoding=utf8&useSSL=false
@@ -172,6 +173,7 @@ services:
       EXCEL_DB_PASSWORD: ${EXCEL_DB_PASSWORD}
       EASYJOB_EXCEL_SERVICE_KEY: ${EASYJOB_EXCEL_SERVICE_KEY:?Set EASYJOB_EXCEL_SERVICE_KEY}
       EASYJOB_EXCEL_BLOG_URL: http://blog:8080
+      EASYJOB_EXCEL_MONTHLY_RETENTION_DAYS: ${EASYJOB_EXCEL_MONTHLY_RETENTION_DAYS:-7}
       EASYJOB_EXCEL_OUTPUT_DIR: /app/exports
     volumes: [excel-exports:/app/exports]
     depends_on:
@@ -180,7 +182,10 @@ services:
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8083/actuator/health'], interval: 10s, timeout: 5s, retries: 15, start_period: 30s}
     restart: unless-stopped
   agent:
-    build: {context: .., dockerfile: deploy/Dockerfile.agent}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.agent
+      args: {AGENT_REQUIREMENTS: requirements-gemini.txt}
     environment:
       <<: *app-env
       MYSQL_USER: ej_agent_runtime
@@ -194,6 +199,10 @@ services:
       AGENT_RPC_BIND: 0.0.0.0:50051
       BLOG_RPC_TARGET: blog:20881
       SERVICE_ADVERTISE_HOST: agent
+      LLM_PROVIDER: ${LLM_PROVIDER:-deepseek}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-hydrogen}
+      GEMINI_THINKING_LEVEL: ${GEMINI_THINKING_LEVEL:-LOW}
       AGENT_CHECKPOINT_SUCCESS_RETENTION_DAYS: ${AGENT_CHECKPOINT_SUCCESS_RETENTION_DAYS:-1}
       BROWSER_EXTENSION_ID: ${BROWSER_EXTENSION_ID:-}
       AGENT_BROWSER_MAX_STEPS: ${AGENT_BROWSER_MAX_STEPS:-24}

@@ -14,57 +14,27 @@
 
     <!-- 主容器 -->
     <div class="chat-container">
-      <!-- 左侧会话列表 -->
-      <div v-if="!embedded" :class="['conversation-sidebar', { hidden: !showSidebar }]">
-        <div class="sidebar-header">
-          <div class="sidebar-heading"><h3>我的对话</h3><p>随时回到之前的话题</p></div>
-          <button class="new-chat-btn" @click="createNewConversation" :disabled="uploadingImage">
-            <svg viewBox="0 0 24 24" width="18" height="18">
-              <path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
-            </svg>
-            开启新对话
-          </button>
-        </div>
-        
-        <div class="conversation-search-wrap">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
-          <input v-model="libraryKeyword" class="conversation-search" aria-label="搜索对话" maxlength="80" placeholder="搜索对话…" />
-          <button v-if="libraryKeyword" class="conversation-search-clear" aria-label="清空对话搜索" @click="libraryKeyword = ''">×</button>
-        </div>
-        <div class="conversation-list" ref="conversationListRef" @scroll="handleConversationScroll">
-          <section v-for="group in conversationGroups" :key="group.scope" class="conversation-group">
-          <button class="conversation-group-toggle" @click="toggleConversationGroup(group.scope)" :aria-expanded="group.open">
-            <span class="conversation-group-title">{{ group.title }}<span v-if="group.updates" class="conversation-group-updates" :aria-label="`${group.updates} 条未读更新`">{{ group.updates }} 条更新</span></span><svg :class="{ expanded: group.open }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
-          </button>
-          <template v-if="group.open">
-          <AiConversationItem
-            v-for="conv in group.items"
-            :key="conv.conversationId"
-            :conversation="conv"
-            :active="String(currentConversationId) === String(conv.conversationId)"
-            :time="formatTime(conv.updateTime)"
-            :status="conversationStatus(conv.conversationId)"
-            :busy="conversationBusy(conv.conversationId)"
-            :updating="updatingConversationIds.has(String(conv.conversationId))"
-            @select="switchConversation(conv)"
-            @pin="editConversation(conv, { pinned: !Number(conv.isPinned) })"
-            @rename="renameConversation(conv)"
-            @delete="confirmDeleteConversation(conv)"
-          />
-          <div v-if="group.items.length === 0 && !loadingConversations" class="no-conversations">{{ libraryKeyword.trim() ? '没有找到匹配的对话' : group.scope === 'article' ? '在文章页提问后，对话会出现在这里' : group.scope === 'writing' ? '写作时与 AI 的讨论会出现在这里' : '开启新对话，聊聊你的想法' }}</div>
-          <button v-if="hasMoreByScope[group.scope] && group.items.length" class="conversation-load-more" :disabled="loadingMoreConversations" @click="loadMoreConversations(group.scope)">加载更多</button>
-          </template>
-          </section>
-          
-          <div v-if="loadingConversations" class="loading-conversations">
-            加载中...
-          </div>
-          <div v-if="loadingMoreConversations" class="loading-conversations">
-            加载更多...
-          </div>
-        </div>
-        <RouterLink to="/ai-memory" class="sidebar-memory-link"><span class="sidebar-memory-icon" aria-hidden="true">✦</span><span><strong>长期记忆</strong><small>管理记住的偏好与信息</small></span><span aria-hidden="true">↗</span></RouterLink>
-      </div>
+      <AiConversationSidebar
+        v-if="!embedded"
+        v-model:keyword="libraryKeyword"
+        :visible="showSidebar"
+        :new-chat-disabled="uploadingImage"
+        :groups="conversationGroups"
+        :current-conversation-id="currentConversationId"
+        :has-more-by-scope="hasMoreByScope"
+        :loading="loadingConversations"
+        :loading-more="loadingMoreConversations"
+        :conversation-status="conversationStatus"
+        :conversation-busy="conversationBusy"
+        :updating-conversation-ids="updatingConversationIds"
+        @new-chat="createNewConversation"
+        @toggle-group="toggleConversationGroup"
+        @load-more="loadMoreConversations"
+        @select="switchConversation"
+        @pin="conv => editConversation(conv, { pinned: !Number(conv.isPinned) })"
+        @rename="renameConversation"
+        @delete="confirmDeleteConversation"
+      />
 
       <!-- 右侧聊天区域 -->
       <div class="chat-main">
@@ -185,7 +155,13 @@
                 复制回答
               </AppButton>
               <AnswerFeedback v-if="msg.role==='assistant' && msg.runId && msg.content && !msg.provisional && !msg.interrupted && !msg.isDraft && !msg.recoverable && (!msg.agent || msg.agent.status==='complete') && !loading && !resuming" :run-id="msg.runId" /><div v-if="msg.agent?.answerReceiving" class="generating-indicator"><div class="generating-dot-pulse"></div><span>{{ msg.provisional ? '正在生成，完成后确认正文…' : '正在接收回答…' }}</span></div>
-              <div v-if="msg.interrupted && !msg.isDraft" class="interrupt-actions">
+              <BrowserPauseCard v-if="msg.interrupted && msg.interruptPayload?.kind === 'browser_takeover'"
+                :target="msg.interruptPayload.target?.title || msg.interruptPayload.target?.origin"
+                :expires-at="msg.interruptPayload.expiresAt"
+                :connected="browserLink.state !== 'disconnected' && browserLink.id === msg.interruptPayload.browserSessionId"
+                :busy="loading || resuming || browserCardBusy"
+                @focus="focusPausedBrowser(msg)" @resume="resumePausedBrowser(msg)" @end="endPausedBrowser(msg)" />
+              <div v-else-if="msg.interrupted && !msg.isDraft" class="interrupt-actions">
                 <div class="interrupt-hint">{{ msg.interruptPayload?.message || '需要您确认后继续' }}</div>
                 <div class="interrupt-buttons">
                   <button class="interrupt-btn approve" @click="handleResume('approve', msg)" :disabled="resuming">确认</button>
@@ -293,8 +269,20 @@
             </div>
           </div>
           <slot name="composer-tools" :disabled="loading || uploadingImage || loadingMessages || historyLoadFailed" />
-          <BrowserControl v-if="!embedded" :conversation-id="currentConversationId" :disabled="composerBusy"
-            @change="browserSessionId = $event" />
+          <div class="composer-options">
+            <ModelPicker
+              :models="chatModels"
+              :model-value="selectedModelProvider"
+              :thinking-level="selectedThinkingLevel"
+              :remembered-thinking-level="rememberedThinkingLevel"
+              :loading="chatModelsLoading"
+              :disabled="composerBusy || (chatModels.length < 2 && !thinkingLevelOptions.length)"
+              @select="selectChatModel"
+            />
+            <button v-if="chatModelsFailed" class="reload-chat-models" type="button" @click="loadChatModels">重试加载模型</button>
+            <BrowserControl v-if="!embedded" :conversation-id="currentConversationId" :disabled="composerBusy"
+              @change="browserSessionId = $event" @status="updateBrowserLink" />
+          </div>
           <div v-if="referencesEnabled" class="writing-reference-picker" @focusout="leaveReferencePicker" @keydown="referenceMenuOpen && handleComposerKeydown($event)">
             <div v-if="referenceMenuOpen" :id="referenceMenuId" class="writing-reference-menu" role="listbox" aria-label="选择引用内容">
               <span class="reference-menu-heading">引用到本次提问</span>
@@ -396,7 +384,7 @@
 <script setup lang="ts">
 import { createDeliveryTiming } from '@/utils/deliveryTiming'
 import { useVirtualMessages } from '@/composables/useVirtualMessages'
-import AiConversationItem from '@/components/AiConversationItem.vue'
+import AiConversationSidebar from '@/components/AiConversationSidebar.vue'
 import ContextUsageIndicator from '@/components/ContextUsageIndicator.vue'
 import { parseContextUsage } from '@/utils/contextUsage'
 import { historyPage, mergeHistory, questionPreviews } from '@/utils/historyPaging'
@@ -411,6 +399,7 @@ import { ref, shallowRef, shallowReactive, reactive, computed, nextTick, onMount
 import { parseEditorProposals, type EditorSnapshot, type EditorProposal } from '@/utils/editorTools'
 import WritingReferenceCard from '@/components/WritingReferenceCard.vue'
 import AppButton from '@/components/AppButton.vue'
+import ModelPicker from '@/components/ModelPicker.vue'
 import { readWritingConversation, saveWritingConversation, migrateWritingConversation, knownWritingConversations, writingBindingKey, rememberNewWritingTopic, hasNewWritingTopic } from '@/utils/writingConversations'
 import { conversationScope, conversationCategory, writingSourceTitle, type ConversationScope } from '@/utils/conversationScope'
 import { mentionAt, readWritingMessage, validWritingReference, writingMessage, writingReferencesError, writingQuestionPreview, type WritingReference, type WritingReferenceKind, type AttachedWritingReference } from '@/utils/writingReferences'
@@ -429,6 +418,7 @@ import RegisterForm from '@/components/RegisterForm.vue'
 import AgentActivity from '@/components/AgentActivity.vue'
 import QuestionRail from '@/components/QuestionRail.vue'
 import BrowserControl from '@/components/BrowserControl.vue'
+import BrowserPauseCard from '@/components/BrowserPauseCard.vue'
 import { createAgentState, applyAgentEvent, applyAnswerChunk, readSse, setRunStatus, restoreAgentState } from '@/utils/agentStream'
 import { traceErrorMessage, traceIdFrom } from '@/utils/traceId'
 import type { AgentStreamState } from '@/utils/agentStream'
@@ -539,6 +529,76 @@ function sessionField<K extends keyof Session>(key: K) {
 }
 const currentConversationId = sessionField('conversationId')
 const browserSessionId = ref<string | null>(null)
+type ModelProvider = 'deepseek' | 'gemini'
+type ThinkingLevel = 'low' | 'medium' | 'high' | 'xhigh'
+type ChatModel = {
+  provider: ModelProvider
+  label: string
+  thinkingLevels?: ThinkingLevel[]
+  defaultThinkingLevel?: ThinkingLevel | null
+}
+const thinkingLevelLabels: Record<ThinkingLevel, string> = {
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '极高',
+}
+const chatModels = ref<ChatModel[]>([])
+const selectedModelProvider = ref<ModelProvider | ''>('')
+const selectedThinkingLevel = ref<ThinkingLevel | ''>('')
+const rememberedThinkingLevel = ref<ThinkingLevel | ''>((localStorage.getItem('easyjob:chat-thinking-level') as ThinkingLevel | null) || '')
+const chatModelsLoading = ref(false)
+const chatModelsFailed = ref(false)
+const preferredModelKey = 'easyjob:chat-model'
+const preferredThinkingKey = 'easyjob:chat-thinking-level'
+const currentChatModel = computed(() => chatModels.value.find(model => model.provider === selectedModelProvider.value))
+const thinkingLevelOptions = computed(() =>
+  (currentChatModel.value?.thinkingLevels || []).map(level => ({ value: level, label: thinkingLevelLabels[level] || level }))
+)
+
+function syncThinkingLevel(model?: ChatModel) {
+  const levels = model?.thinkingLevels || []
+  if (!levels.length) {
+    selectedThinkingLevel.value = ''
+    return
+  }
+  const saved = (rememberedThinkingLevel.value || localStorage.getItem(preferredThinkingKey)) as ThinkingLevel | null
+  selectedThinkingLevel.value = (saved && levels.includes(saved))
+    ? saved
+    : (model?.defaultThinkingLevel && levels.includes(model.defaultThinkingLevel) ? model.defaultThinkingLevel : levels[0])
+}
+
+async function loadChatModels() {
+  chatModelsLoading.value = true
+  chatModelsFailed.value = false
+  try {
+    const { data }: { data: { models: ChatModel[]; defaultProvider: ModelProvider | null } } = await request.get('/agent/models')
+    if (!Array.isArray(data?.models)) throw new Error('模型列表格式无效')
+    chatModels.value = data.models
+    const preferred = data.models.find(model => model.provider === localStorage.getItem(preferredModelKey))
+    selectedModelProvider.value = preferred?.provider ?? data.defaultProvider ?? ''
+    syncThinkingLevel(data.models.find(model => model.provider === selectedModelProvider.value))
+  } catch {
+    chatModelsFailed.value = true
+  } finally {
+    chatModelsLoading.value = false
+  }
+}
+
+function selectChatModel(provider: string, thinkingLevel: string) {
+  selectedModelProvider.value = provider as ModelProvider
+  localStorage.setItem(preferredModelKey, selectedModelProvider.value)
+  if (thinkingLevel) {
+    selectedThinkingLevel.value = thinkingLevel as ThinkingLevel
+    rememberedThinkingLevel.value = thinkingLevel as ThinkingLevel
+    localStorage.setItem(preferredThinkingKey, thinkingLevel)
+  } else {
+    syncThinkingLevel(currentChatModel.value)
+  }
+}
+const browserLink = ref<{ state: string; id: string | null }>({ state: 'disconnected', id: null })
+const browserCardBusy = ref(false)
+function updateBrowserLink(state: string, id: string | null) { browserLink.value = { state, id } }
 const selectedConversation = ref<any | null>(null)
 const currentOriginArticleId = sessionField('originArticleId')
 currentOriginArticleId.value = props.originArticleId || null
@@ -581,7 +641,6 @@ function groupUpdates(scope: ConversationScope) {
   }
   return ids.size
 }
-const conversationListRef = ref<HTMLElement>()  // 会话列表容器
 const showSidebar = ref(true)
 const historyLoadFailed = sessionField('historyLoadFailed')
 let historyLoadVersion = 0
@@ -957,19 +1016,6 @@ async function renameConversation(conv:any){
   try{const {value}=await ElMessageBox.prompt('输入对话标题（1至80字）','重命名对话',{inputValue:conv.title||'',inputValidator:v=>!!v?.trim() && v.trim().length<=80 || '请输入1至80个字',confirmButtonText:'保存',cancelButtonText:'取消'});await editConversation(conv,{title:value.trim()})}catch{}
 }
 
-// 会话列表滚动事件
-function handleConversationScroll() {
-  const el = conversationListRef.value
-  if (!el) return
-  
-  // 距离底部小于50px时触发加载
-  const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 50
-  if (isNearBottom) {
-    const group = conversationGroups.value.find(group => group.open && hasMoreByScope.value[group.scope])
-    if (group) loadMoreConversations(group.scope)
-  }
-}
-
 // 创建新会话
 function createNewConversation() {
   if (uploadingImage.value) return
@@ -1037,7 +1083,8 @@ async function switchConversation(conv: any) {
 function conversationStatus(id: string): string {
   const session = sessions.get(String(id))
   if (session?.loading) return '正在生成'
-  if (session?.messages.at(-1)?.interrupted) return '等待确认'
+  if (session?.messages.at(-1)?.interrupted) return session.messages.at(-1)?.interruptPayload?.kind === 'browser_takeover'
+    ? '等待交还浏览器' : '等待确认'
   if (session?.unread && !isAiRunRead(String(id), session.messages.at(-1)?.runId)) return session.messages.at(-1)?.interrupted ? '等待确认' : '有新回复'
   return aiConversationStatus(String(id))
 }
@@ -1203,6 +1250,8 @@ function removeImage(index: number) {
 // 发送消息
 async function sendMessage() {
   const session = activeSession.value
+  const modelProvider = selectedModelProvider.value
+  const thinkingLevel = thinkingLevelOptions.value.length ? selectedThinkingLevel.value : ''
   const input = session.userInput
   const content = input.trim() ? input : ''
   if (!content && session.selectedImages.length === 0) return
@@ -1264,7 +1313,7 @@ async function sendMessage() {
   const stopTimingSelection = watch(activeSession, selected => { if (selected !== session) timing.invalidate() }, { flush:'sync' })
   try {
     session.streaming = true
-    await streamChat(submittedMessage, imagePaths, msg, session, timing, editorContext)
+    await streamChat(submittedMessage, imagePaths, msg, session, timing, modelProvider, thinkingLevel, editorContext)
   } catch (error: any) {
     // 用户主动取消不算错误
     if (error.name === 'AbortError' || !mounted) return
@@ -1298,7 +1347,7 @@ async function sendMessage() {
 }
 
 // SSE流式接收，标准SSE解析
-async function streamChat(message: string, imagePaths: string[], msg: ChatMessage, session: Session, timing: ReturnType<typeof createDeliveryTiming>, editorContext?: EditorSnapshot | null) {
+async function streamChat(message: string, imagePaths: string[], msg: ChatMessage, session: Session, timing: ReturnType<typeof createDeliveryTiming>, modelProvider: ModelProvider | '', thinkingLevel: ThinkingLevel | '', editorContext?: EditorSnapshot | null) {
   const token = localStorage.getItem('token')
   session.abortController = new AbortController()
   
@@ -1307,6 +1356,8 @@ async function streamChat(message: string, imagePaths: string[], msg: ChatMessag
     message: message || '',
     conversationId: session.conversationId
   }
+  if (modelProvider) body.modelProvider = modelProvider
+  if (thinkingLevel) body.thinkingLevel = thinkingLevel
   if (editorContext) body.editorContext = editorContext
   if (browserSessionId.value) body.browserSessionId = browserSessionId.value
   const submittedWritingId = writingArticleId()
@@ -1384,7 +1435,7 @@ async function consumeAgentStream(response: Response, msg: ChatMessage, session:
         } else if (handleResultEvent(data, msg, session)) {
           // Both live and replay streams use the same state transitions.
         } else if (data.startsWith('__PROGRESS__:')) {
-          handleProgress(msg, data.substring('__PROGRESS__:'.length).trim(), session)
+          handleProgress(msg, data.substring('__PROGRESS__:'.length).trim())
         } else if (!data.startsWith('__') && !(data.startsWith('{') && data.includes('conversationId'))) {
           msg.content += data.replace(/\\n/g, '\n')
         }
@@ -1449,7 +1500,19 @@ async function reconnectActiveRun(session: Session = activeSession.value) {
   const failedMessage = [...session.messages].reverse().find(msg => msg.role === 'assistant' && msg.runId === rid)
   if (failedMessage) failedMessage.recoverable = !!run.recoverable
   const preview = session.messages.find(msg => msg.interrupted && msg.interruptPayload?.runId === rid)
-  if (preview && run.status !== 'running') {
+  if (run.status === 'awaiting_browser_resume' && run.result?.interrupted?.kind === 'browser_takeover') {
+    const paused = preview || failedMessage
+    const payload = run.result.interrupted
+    if (paused) {
+      Object.assign(paused, { content: '', interrupted: true, isDraft: false, interruptPayload: payload, provisional: false })
+      setRunStatus(ensureAgent(paused), 'awaiting')
+    } else {
+      session.messages.push({ role: 'assistant', content: '', runId: rid, interrupted: true,
+        interruptPayload: payload, agent: restoreAgentState({ runStatus: run.status }) })
+    }
+    return
+  }
+  if (preview && run.status !== 'running' && preview.interruptPayload?.kind !== 'browser_takeover') {
     const recovered = approvalRecovery(run)
     preview.interrupted = recovered.interrupted
     preview.approvalNotice = recovered.notice
@@ -1471,6 +1534,12 @@ async function reconnectActiveRun(session: Session = activeSession.value) {
     return
   }
   if (run.status !== 'running') {
+    if (preview?.interruptPayload?.kind === 'browser_takeover') {
+      preview.interrupted = false
+      preview.interruptPayload = undefined
+      preview.content = run.result?.reply || (run.status === 'cancelled' ? '浏览器任务已结束。' : '浏览器任务已结束，请重新连接后再试。')
+      preview.agent = restoreAgentState({ runStatus: run.status })
+    }
     if (['succeeded', 'failed', 'expired', 'cancelled'].includes(run.status) && session.messages.at(-1)?.role === 'user') {
       // Settlement can race the first history read. Restore the durable reply
       // and its activities before falling back to the run's reply text.
@@ -1490,7 +1559,7 @@ async function reconnectActiveRun(session: Session = activeSession.value) {
       if (!mounted || session.conversationId !== cid || session.abortController || session.cancelling) return
     }
     if (run.status === 'succeeded' && run.result?.reply && (preview || failedMessage || session.messages.at(-1)?.role === 'user')) {
-      const reply = preview || failedMessage || { role: 'assistant' as const, content: '', runId: rid }
+      const reply: ChatMessage = preview || failedMessage || { role: 'assistant', content: '', runId: rid }
       Object.assign(reply, { content: run.result.reply, interrupted: false, isDraft: false,
         articles: run.result.articles || [], citations: run.result.citations || [],
         editorEdits: parseEditorProposals(run.result.editor_edits), draftArticleId: run.draftArticleId || undefined })
@@ -1562,7 +1631,7 @@ async function recoverCheckpointRun(msg: ChatMessage) {
   } finally { finishSession(session, operation) }
 }
 
-function handleProgress(msg: ChatMessage, progress: string, session: Session) {
+function handleProgress(msg: ChatMessage, progress: string) {
   const state = ensureAgent(msg)
   if (progress === 'done') {
     if (!['error', 'cancelled', 'awaiting'].includes(state.status)) setRunStatus(state, 'complete')
@@ -1774,6 +1843,66 @@ async function streamResume(action: string, msg: ChatMessage, session: Session) 
   await consumeAgentStream(response, msg, session)
 }
 
+async function focusPausedBrowser(msg: ChatMessage) {
+  const conversationId = activeSession.value.conversationId
+  if (!conversationId || !msg.interruptPayload?.browserSessionId || browserCardBusy.value) return
+  browserCardBusy.value = true
+  try {
+    await request.post('/agent/browser/focus', { conversationId, sessionId: msg.interruptPayload.browserSessionId })
+  } catch (error: any) {
+    ElMessage.warning(error.message || '无法打开任务页')
+  } finally { browserCardBusy.value = false }
+}
+
+async function resumePausedBrowser(msg: ChatMessage) {
+  const session = activeSession.value
+  const payload = msg.interruptPayload
+  if (!session.conversationId || !payload?.pauseId || session.loading || session.resuming || browserCardBusy.value) return
+  session.resuming = true
+  const operation = beginChatOperation(session)
+  session.abortController = new AbortController()
+  session.liveMessages = [msg]
+  try {
+    const response = await authenticatedFetch('/api/agent/browser/resume/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({ conversationId: session.conversationId, runId: payload.runId, pauseId: payload.pauseId }),
+      signal: session.abortController.signal,
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => null)
+      throw new Error(error?.msg || error?.message || '无法继续浏览器任务')
+    }
+    msg.interrupted = false
+    msg.interruptPayload = undefined
+    msg.content = ''
+    setRunStatus(ensureAgent(msg), 'working')
+    await consumeAgentStream(response, msg, session)
+  } catch (error: any) {
+    if (error.name === 'AbortError' || !mounted) return
+    ElMessage.warning(error.message || '无法继续浏览器任务')
+    session.abortController = null
+    await reconnectActiveRun(session).catch(() => {})
+  } finally { finishSession(session, operation) }
+}
+
+async function endPausedBrowser(msg: ChatMessage) {
+  const cid = activeSession.value.conversationId
+  if (!cid || !msg.interruptPayload?.runId || browserCardBusy.value) return
+  browserCardBusy.value = true
+  try {
+    const response = await request.post(`/agent/chat/${cid}/cancel`, null, { params: { runId: msg.interruptPayload.runId } })
+    if (['cancelled', 'failed', 'expired'].includes(response.data?.status)) {
+      msg.interrupted = false
+      msg.interruptPayload = undefined
+      msg.content = '浏览器任务已结束。'
+      setRunStatus(ensureAgent(msg), 'cancelled')
+    }
+  } catch (error: any) {
+    ElMessage.warning(error.message || '暂时无法结束任务')
+  } finally { browserCardBusy.value = false }
+}
+
 function handleResultEvent(data: string, msg: ChatMessage, session: Session): boolean {
   const json = (prefix: string) => JSON.parse(data.substring(prefix.length))
   if (data.startsWith('__RECOVERED_RUN__:')) {
@@ -1799,7 +1928,7 @@ function handleResultEvent(data: string, msg: ChatMessage, session: Session): bo
   } else if (data.startsWith('__PREVIEW__:')) {
     // Old persisted runs may replay provisional tokens. Wait for the settled
     // answer or the verified approval draft rather than displaying a candidate.
-    return
+    return true
   } else if (data.startsWith('__ANSWER__:')) {
     const chunk = json('__ANSWER__:')
     if (chunk.type === 'start' && chunk.mode === 'direct') msg.provisional = true
@@ -1826,6 +1955,7 @@ function handleResultEvent(data: string, msg: ChatMessage, session: Session): bo
   } else if (data.startsWith('__INTERRUPTED__:')) {
     const payload = json('__INTERRUPTED__:')
     msg.editedDraft = undefined
+    if (payload.kind === 'browser_takeover') { msg.content = ''; msg.isDraft = false }
     if (payload.draft) { msg.content = payload.draft; msg.isDraft = true }
     msg.interrupted = true
     msg.provisional = false
@@ -2008,21 +2138,6 @@ function openArticle(articleId: string) {
   window.open(`/article/${articleId}`, '_blank')
 }
 
-// 格式化时间
-function formatTime(timeStr: string): string {
-  if (!timeStr) return ''
-  const date = new Date(timeStr)
-  const now = new Date()
-  const diff = now.getTime() - date.getTime()
-  
-  if (diff < 60000) return '刚刚'
-  if (diff < 3600000) return Math.floor(diff / 60000) + '分钟前'
-  if (diff < 86400000) return Math.floor(diff / 3600000) + '小时前'
-  if (diff < 604800000) return Math.floor(diff / 86400000) + '天前'
-  
-  return `${date.getMonth() + 1}/${date.getDate()}`
-}
-
 // 文章卡片封面加载失败：缩略图回退原图，原图回退默认封面
 function handleArticleCoverError(e: Event, originalCover?: string) {
   const target = e.target as HTMLImageElement
@@ -2180,6 +2295,7 @@ onMounted(async () => {
     return
   }
   
+  void loadChatModels()
   if (!props.embedded) await migrateKnownWritingConversations()
   if (mounted) await Promise.all([loadConversations(), initializeConversation()])
 })
@@ -2249,21 +2365,6 @@ onUnmounted(() => {
 .article-context-strip > a { color:var(--ej-ink); font-size:12px; text-underline-offset:3px; overflow-wrap:anywhere; }
 .load-earlier-btn { margin: 10px 0; }
 .history-window-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.sidebar-heading p { margin: 6px 0 0; color: var(--ej-muted); font-size: 12px; }
-.conversation-search-wrap { display: flex; align-items: center; gap: 8px; margin: 4px 16px 12px; padding: 0 10px; min-height: 40px; border: 1px solid var(--ej-line); border-radius: 10px; background: var(--ej-surface); }
-.conversation-search-wrap:focus-within { outline: 2px solid var(--ej-accent); outline-offset: 2px; }
-.conversation-search-wrap > svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--ej-muted); }
-.conversation-search { flex: 1; min-width: 0; width: 0; padding: 10px 0; border: 0; background: transparent; font-size: 12px; color: var(--ej-ink); outline: 0; }
-.conversation-search-clear { width: 24px; height: 24px; flex-shrink: 0; border: 0; border-radius: 5px; background: transparent; color: var(--ej-muted); font-size: 19px; cursor: pointer; }
-.conversation-search-clear:hover { color: var(--ej-ink); background: var(--ej-soft); }
-.sidebar-memory-link { display: flex; align-items: center; gap: 10px; flex-shrink: 0; margin: 8px 16px 16px; padding: 14px 2px 0; border-top: 1px solid var(--ej-line); text-decoration: none; color: var(--ej-ink); }
-.sidebar-memory-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--ej-surface); font-size: 20px; }
-.sidebar-memory-link > span:nth-child(2) { display: flex; flex: 1; flex-direction: column; gap: 4px; }
-.sidebar-memory-link strong { font-size: 12px; font-weight: 600; }
-.sidebar-memory-link small { color: var(--ej-muted); font-size: 10px; }
-.sidebar-memory-link:hover strong { text-decoration: underline; text-underline-offset: 3px; }
-.conv-run-status { color: var(--ej-ink); display: inline-flex; align-items: center; gap: 6px; }
-.conv-run-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--studio-lime); border: 1px solid var(--ej-ink); }
 .citation-list {
   display: flex;
   flex-wrap: wrap;
@@ -2355,145 +2456,6 @@ onUnmounted(() => {
   padding-top: 70px;
   height: 100vh;
   display: flex;
-}
-
-/* 左侧会话列表 */
-.conversation-sidebar {
-  width: 280px;
-  background: var(--ej-surface);
-  border-right: 1px solid var(--ej-hairline);
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  height: 100%;
-  overflow: hidden;
-}
-
-.sidebar-header {
-  padding: 20px;
-  border-bottom: 1px solid var(--ej-hairline);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.sidebar-header h3 {
-  margin: 0;
-  font-size: 16px;
-  color: var(--ej-ink);
-  font-weight: 600;
-}
-
-.new-chat-btn {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  background: var(--ej-accent);
-  color: var(--ej-surface);
-  border: none;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
-  transition: background 0.2s ease, transform 0.15s ease;
-}
-
-.new-chat-btn:hover {
-  background: var(--ej-ink);
-  transform: translateY(-1px);
-}
-
-.conversation-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 12px;
-}
-
-.conversation-item {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  padding: 0;
-  border-radius: 10px;
-  cursor: pointer;
-  position: relative;
-  margin-bottom: 6px;
-  transition: all 0.2s;
-}
-
-.conversation-item:hover {
-  background: var(--ej-canvas);
-}
-
-.conversation-item.active {
-  background: var(--ej-canvas);
-  border: 1px solid var(--ej-hairline);
-}
-
-.conv-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: var(--ej-accent-soft);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.conv-icon svg {
-  color: var(--ej-accent);
-}
-
-.conv-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.conv-title {
-  font-size: 14px;
-  color: var(--ej-ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 500;
-}
-
-.conv-time {
-  font-size: 12px;
-  color: var(--ej-muted);
-  margin-top: 4px;
-}
-
-.delete-btn {
-  position: static;
-  flex-shrink: 0;
-  background: none;
-  border: none;
-  cursor: pointer;
-  opacity: 1;
-  transition: opacity 0.2s;
-  padding: 4px;
-  color: var(--ej-muted);
-  border-radius: 6px;
-}
-
-.conversation-item:hover .delete-btn {
-  opacity: 1;
-}
-
-.delete-btn:hover {
-  color: #f56c6c;
-  background: var(--ej-canvas);
-}
-
-.no-conversations,
-.loading-conversations {
-  text-align: center;
-  color: var(--ej-muted);
-  padding: 40px 0;
-  font-size: 14px;
 }
 
 /* 右侧聊天区域 */
@@ -3183,6 +3145,28 @@ onUnmounted(() => {
   background: var(--ej-surface);
 }
 
+.composer-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.composer-options :deep(.browser-control) { padding: 0; }
+.reload-chat-models {
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  color: var(--ej-muted);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.reload-chat-models:hover { color: var(--ej-ink); }
+
 /* 图片预览（多图） */
 .image-preview-list {
   display: flex;
@@ -3418,53 +3402,8 @@ onUnmounted(() => {
     padding-top: 56px;
   }
   
-  .conversation-sidebar {
-    position: fixed;
-    left: 0;
-    top: 56px;
-    bottom: 0;
-    width: 280px;
-    z-index: 100;
-    transform: translateX(0);
-    transition: transform 0.3s ease;
-  }
-  
-  .conversation-sidebar.hidden {
-    transform: translateX(-100%);
-  }
-  
   .mobile-back-btn {
     display: flex;
-  }
-  
-  .sidebar-header {
-    padding: 12px 15px;
-  }
-  
-  .sidebar-header h3 {
-    font-size: 15px;
-  }
-  
-  .new-chat-btn {
-    padding: 6px 12px;
-    font-size: 12px;
-  }
-  
-  .conversation-item {
-    padding: 0;
-  }
-  
-  /* 移动端删除按钮始终显示 */
-  .delete-btn {
-    opacity: 1;
-  }
-  
-  .conv-title {
-    font-size: 13px;
-  }
-  
-  .conv-time {
-    font-size: 11px;
   }
   
   .welcome-area {
@@ -3652,19 +3591,6 @@ onUnmounted(() => {
   
   .chat-container {
     padding-top: 52px;
-  }
-  
-  .conversation-sidebar {
-    top: 52px;
-    width: 100%;
-  }
-  
-  .sidebar-header {
-    padding: 10px 12px;
-  }
-  
-  .conversation-item {
-    padding: 0;
   }
   
   .welcome-area {
@@ -3955,14 +3881,6 @@ onUnmounted(() => {
 .draft-link-action svg {
   color: var(--ej-accent);
 }
-.conversation-group + .conversation-group { margin-top: 20px; }
-.conversation-group-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 12px; border: 0; background: transparent; color: var(--ej-muted); font-size: 12px; font-weight: 650; cursor: pointer; }
-.conversation-group-toggle svg { width: 12px; height: 12px; transition: transform 160ms; }
-.conversation-group-toggle svg.expanded { transform: rotate(90deg); }
-.conversation-group-title { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.conversation-group-updates { padding: 2px 7px; border: 1px solid var(--ej-line); border-radius: 999px; background: var(--studio-lime-soft); color: var(--ej-on-color); font-size: 10px; font-weight: 600; line-height: 1.5; }
-.conv-article-title { color: var(--ej-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 4px; }
-.conversation-load-more { width: 100%; padding: 10px; background: transparent; border: 0; color: var(--ej-muted); cursor: pointer; font-size: 12px; }
 .article-context-strip { display: flex; align-items: center; gap: 10px; padding: 12px 24px; border-bottom: 1px solid color-mix(in srgb, var(--ej-ink) 9%, transparent); flex-shrink: 0; font-size: 12px; min-width: 0; }
 .article-context-strip > span { color: var(--ej-muted); flex-shrink: 0; }
 .article-context-strip button { background: transparent; border: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; cursor: pointer; color: var(--ej-ink); }

@@ -7,7 +7,6 @@ import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.json.JsonData;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.easyjob.constants.EsConstants;
-import com.easyjob.constants.ChineseSearchSchema;
 import com.easyjob.dto.ArticleEsDTO;
 import com.alibaba.fastjson2.JSON;
 import com.easyjob.entity.Article;
@@ -15,7 +14,6 @@ import com.easyjob.entity.User;
 import com.easyjob.enums.SearchOrderTypeEnum;
 import com.easyjob.exception.BusinessException;
 import com.easyjob.mapper.UserMapper;
-import com.easyjob.utils.StringTools;
 import com.easyjob.vo.ArticleSearchVO;
 import com.easyjob.vo.PageVO;
 import lombok.extern.slf4j.Slf4j;
@@ -104,16 +102,7 @@ public class EsComponent {
                         s.index(INDEX_NAME)
                                 .from((pageNo - 1) * pageSize) // 分页：跳过多少条
                                 .size(pageSize)                // 分页：取多少条
-                                // --- 查询条件 (Query) ---
-                                .query(q -> {
-                                    if (StringTools.isEmpty(keyword)) {
-                                        return q.matchAll(m -> m); // 关键词为空，查全部
-                                    } else {
-                                        return q.multiMatch(m -> m.query(keyword).fields(ChineseSearchSchema.ARTICLE_FIELDS));
-                                    }
-                                })
-                                // --- 高亮设置 (Highlight) ---
-                                ;
+                                .query(ArticleSearchQuery.create(keyword));
                         if (highlight) {
                             s.highlight(h -> h.fields("title.zh", f -> f
                                     .preTags("<span class='highlight'>")

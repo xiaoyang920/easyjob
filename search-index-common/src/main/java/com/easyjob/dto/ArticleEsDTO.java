@@ -2,10 +2,12 @@ package com.easyjob.dto;
 
 import com.alibaba.fastjson2.annotation.JSONField;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * ES文档 - 文章
@@ -19,6 +21,15 @@ public class ArticleEsDTO {
     private Long userId;
     
     private String title;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<String> titlePinyin;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<String> titlePinyinInitials;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Integer titlePinyinVersion;
     
     private String coverImage;
     

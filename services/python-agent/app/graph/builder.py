@@ -57,8 +57,34 @@ def _build_legacy_graph() -> StateGraph:
 
 def _build_graph(*, review_chat=False) -> StateGraph:
     from app.graph.delivery_recovery import after_retrieve, after_final_gate
+    from app.graph.browser_resume import browser_pause, browser_paused, browser_reobserve
+    from app.services import browser_control
     graph = StateGraph(AgentState)
-    graph.add_node("main_agent", guard_node("main_agent", main_agent_node))
+
+    async def run_main(state):
+        link = browser_control.browser.for_run(state) if state.get('browser_session_id') else None
+        result = await browser_control.until_takeover(link, main_agent_node(state))
+        return result if result is not None else {'main_action': 'answer'}
+    def after_tool(state):
+        return 'browser_pause' if browser_paused(state) else after_retrieve(state)
+
+    def after_main(state):
+        return 'browser_pause' if browser_paused(state) else main_dispatcher(state)
+
+    def after_delivery(state):
+        return 'browser_pause' if browser_paused(state) else after_final_gate(state)
+
+    def after_browser_pause(state):
+        if (state.get('browser_resume_context') or {}).get('outcome') == 'authorization_expired':
+            return 'final_gate'
+        return 'browser_reobserve'
+
+    def after_browser_observation(state):
+        if (state.get('browser_resume_context') or {}).get('outcome') == 'authorization_expired':
+            return 'final_gate'
+        return after_tool(state)
+
+    graph.add_node("main_agent", guard_node("main_agent", run_main))
     graph.add_node("execute_tool", guard_node("execute_tool", execute_tool_node))
     # Resume compatibility only: new Main decisions route to execute_tool.
     graph.add_node("main_retrieve", guard_node("execute_tool", execute_tool_node))
@@ -70,15 +96,19 @@ def _build_graph(*, review_chat=False) -> StateGraph:
         return await final_gate(state, review_chat=review_chat)
 
     graph.add_node("final_gate", guard_node("final_gate", finish_delivery))
+    graph.add_node("browser_pause", guard_node("browser_pause", browser_pause))
+    graph.add_node("browser_reobserve", guard_node("browser_reobserve", browser_reobserve))
     graph.add_edge(START, "main_agent")
-    graph.add_conditional_edges("main_agent", main_dispatcher)
-    graph.add_conditional_edges("execute_tool", after_retrieve, ['main_agent', 'final_gate'])
-    graph.add_conditional_edges("main_retrieve", after_retrieve, ['main_agent', 'final_gate'])
+    graph.add_conditional_edges("main_agent", after_main)
+    graph.add_conditional_edges("execute_tool", after_tool, ['main_agent', 'final_gate', 'browser_pause'])
+    graph.add_conditional_edges("main_retrieve", after_tool, ['main_agent', 'final_gate', 'browser_pause'])
+    graph.add_conditional_edges("browser_pause", after_browser_pause, ['browser_reobserve', 'final_gate'])
+    graph.add_conditional_edges("browser_reobserve", after_browser_observation, ['main_agent', 'final_gate', 'browser_pause'])
     graph.add_edge("main_delegate", "main_agent")
     graph.add_conditional_edges("prepare_draft", draft_dispatcher)
     graph.add_edge("writing_worker", "collect_draft")
     graph.add_edge("collect_draft", "main_agent")
-    graph.add_conditional_edges("final_gate", after_final_gate, ['main_agent', END])
+    graph.add_conditional_edges("final_gate", after_delivery, ['main_agent', 'browser_pause', END])
     return graph
 
 # -------- 全局单例 --------

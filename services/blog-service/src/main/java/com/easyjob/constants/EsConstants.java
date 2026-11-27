@@ -104,6 +104,7 @@ public class EsConstants {
             "    }\n" +
             "  }\n" +
             "}";
-    public static final String MAPPING_TEMPLATE=ChineseSearchSchema.mapping(LEGACY_MAPPING_TEMPLATE,"title","summary","content");
+    public static final String MAPPING_TEMPLATE = ArticleTitlePinyinSchema.addMapping(
+            ChineseSearchSchema.mapping(LEGACY_MAPPING_TEMPLATE, "title", "summary", "content"));
     public static final String INDEX_SETTING=ChineseSearchSchema.settings(LEGACY_INDEX_SETTING);
 }

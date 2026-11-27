@@ -1,10 +1,11 @@
-export type RunStatus = 'running' | 'awaiting_approval' | 'succeeded' | 'failed' | 'expired' | 'cancelled'
+export type RunStatus = 'running' | 'awaiting_approval' | 'awaiting_browser_resume' | 'succeeded' | 'failed' | 'expired' | 'cancelled'
 export type RunScope = 'general' | 'article' | 'writing'
 export interface RunSummary { runId: string; conversationId: string; title: string; status: RunStatus; updatedAt: string; scope?: RunScope; generation?: number }
 export interface RunNotice extends RunSummary { unread: boolean }
 export interface RunSnapshot { items: RunNotice[]; syncedAt: string }
 export interface RunReadReceipt { runId: string; status?: RunStatus; updatedAt?: string; generation?: number; seenAt: number }
-const statuses: RunStatus[] = ['running', 'awaiting_approval', 'succeeded', 'failed', 'expired', 'cancelled']
+const activeStatuses = ['running', 'awaiting_approval', 'awaiting_browser_resume']
+const statuses: RunStatus[] = ['running', 'awaiting_approval', 'awaiting_browser_resume', 'succeeded', 'failed', 'expired', 'cancelled']
 export function validRun(value: any): value is RunSummary {
   return value && typeof value.runId === 'string' && typeof value.conversationId === 'string'
     && typeof value.title === 'string' && typeof value.updatedAt === 'string' && statuses.includes(value.status)
@@ -15,7 +16,7 @@ export function mergeRunOverview(previous: RunSnapshot, incoming: RunSummary[], 
   const known = new Map(previous.items.map(item => [item.conversationId, item]))
   return { syncedAt: serverTime, items: incoming.filter(validRun).map(item => {
     const old = known.get(item.conversationId)
-    const terminal = !['running', 'awaiting_approval'].includes(item.status)
+    const terminal = !activeStatuses.includes(item.status)
     const changed = old?.runId !== item.runId || old?.status !== item.status || old?.updatedAt !== item.updatedAt
       || (old?.generation || 0) !== (item.generation || 0)
     // First-time visits do not flag every old answer as unread. Tracked active
@@ -25,7 +26,7 @@ export function mergeRunOverview(previous: RunSnapshot, incoming: RunSummary[], 
   }) }
 }
 export function readReceiptMatches(receipt: RunReadReceipt | undefined, item: RunSummary): boolean {
-  return !!receipt && receipt.runId === item.runId && !['running', 'awaiting_approval'].includes(item.status)
+  return !!receipt && receipt.runId === item.runId && !activeStatuses.includes(item.status)
     && (receipt.generation || 0) === (item.generation || 0)
     && (!receipt.status || receipt.status === item.status) && (!receipt.updatedAt || receipt.updatedAt === item.updatedAt)
 }
@@ -36,6 +37,7 @@ export function runLabel(item?: RunNotice): string {
   if (!item) return ''
   if (item.status === 'running') return '正在生成'
   if (item.status === 'awaiting_approval') return '等待确认'
+  if (item.status === 'awaiting_browser_resume') return '等待交还浏览器'
   if (!item.unread) return ''
   return item.status === 'succeeded' ? '有新回复' : item.status === 'cancelled' ? '已停止' : '生成中断'
 }

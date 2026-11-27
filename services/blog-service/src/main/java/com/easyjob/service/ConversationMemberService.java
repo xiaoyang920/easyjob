@@ -22,13 +22,5 @@ public interface ConversationMemberService extends IService<ConversationMember> 
      * @param excludeUserId 排除的用户ID（发送者）
      */
     void incrementUnreadCount(Long conversationId, Long excludeUserId);
-    
-    /**
-     * 清空未读数
-     * @param conversationId 会话ID
-     * @param userId 用户ID
-     */
-    void clearUnreadCount(Long conversationId, Long userId);
-
     Long getOneReceiveId(Long conversationId, Long excludeUserId);
 }

@@ -58,10 +58,16 @@ async function replaceBody(page: Page, text: string) {
 }
 
 test('rich edits are previewed and sent with approval on the actual chat page', async ({ page }, info) => {
+  const editorRequests: string[] = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/ArticleRichEditor.vue')) editorRequests.push(request.url())
+  })
   const submitted = await setup(page)
+  expect(editorRequests).toHaveLength(0)
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   const dialog = await openEditor(page)
+  expect(editorRequests.length).toBeGreaterThan(0)
   await dialog.getByRole('textbox', { name: '草稿标题' }).fill('手动修改标题')
   await replaceBody(page, '我的修改：先更新数据库，再删除缓存。')
   expect((await dialog.locator('.editor').boundingBox())!.height).toBeGreaterThan(200)

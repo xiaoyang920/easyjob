@@ -6,15 +6,17 @@ import argparse,json,os,secrets,sys
 from pathlib import Path
 import pymysql,yaml
 from dotenv import set_key
-from auth_database_grants import grant_space_customization,provision,verify,verify_space_customization
+from auth_database_grants import (grant_blog_excel_snapshots, grant_excel_templates, grant_space_customization, provision, verify,
+                                  verify_blog_excel_snapshots, verify_space_customization)
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'services/python-agent'))
 from app.config import settings
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--refresh-space-grants', action='store_true', help='Update only space customization grants on the owned local Blog account')
+parser.add_argument('--refresh-excel-grants', action='store_true', help='Update snapshot and template grants on owned local runtime accounts')
 args = parser.parse_args()
 manifest=ROOT/'temp/auth-database-users.json'
-if args.refresh_space_grants and not manifest.exists():
+if (args.refresh_space_grants or args.refresh_excel_grants) and not manifest.exists():
     raise SystemExit('Local runtime account manifest is missing.')
 if manifest.exists():data=json.loads(manifest.read_text(encoding='utf-8'))
 else:
@@ -26,15 +28,27 @@ options=dict(host=settings.MYSQL_HOST,port=settings.MYSQL_PORT,database=settings
 public_key = os.environ.get('MYSQL_SERVER_RSA_PUBLIC_KEY')
 if public_key:
     options['server_public_key'] = Path(public_key).read_bytes()
-if args.refresh_space_grants:
+if args.refresh_space_grants or args.refresh_excel_grants:
     if settings.MYSQL_HOST not in ('localhost', '127.0.0.1', '::1'):
         raise SystemExit('The local Blog grant refresh requires a loopback MySQL connection.')
     blog = data['users']['blog']
+    excel = data['users'].get('excel') if args.refresh_excel_grants else None
     with pymysql.connect(**options, user=settings.MYSQL_USER, password=settings.MYSQL_PASSWORD) as connection:
-        grant_space_customization(connection, settings.MYSQL_DB, blog['name'])
+        if args.refresh_space_grants:
+            grant_space_customization(connection, settings.MYSQL_DB, blog['name'])
+        if args.refresh_excel_grants:
+            grant_blog_excel_snapshots(connection, settings.MYSQL_DB, blog['name'])
+        if excel:
+            grant_excel_templates(connection, settings.MYSQL_DB, excel['name'])
     with pymysql.connect(**options, user=blog['name'], password=blog['password']) as connection:
-        verify_space_customization(connection)
-    print('Blog space customization permissions verified.')
+        if args.refresh_space_grants:
+            verify_space_customization(connection)
+        if args.refresh_excel_grants:
+            verify_blog_excel_snapshots(connection)
+    if excel:
+        with pymysql.connect(**options, user=excel['name'], password=excel['password']) as connection:
+            verify(connection, 'excel')
+    print('Requested local runtime permissions verified.')
     sys.exit(0)
 connection=pymysql.connect(**options,user=settings.MYSQL_USER,password=settings.MYSQL_PASSWORD)
 try:

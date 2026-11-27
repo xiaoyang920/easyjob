@@ -45,7 +45,9 @@ async def maintain_executor(repository, config):
                 if isinstance(error, HTTPException) and error.status_code == 409 and hasattr(repository, 'get'):
                     try:
                         run = await asyncio.wait_for(repository.get(cfg['run_id']), 5)
-                        if run and run['execution_token'] == cfg['execution_token'] and run['status'] in ('succeeded', 'awaiting_approval'):
+                        if run and run['execution_token'] == cfg['execution_token'] and run['status'] in (
+                            'succeeded', 'awaiting_approval', 'awaiting_browser_resume',
+                        ):
                             return
                     except Exception:
                         pass

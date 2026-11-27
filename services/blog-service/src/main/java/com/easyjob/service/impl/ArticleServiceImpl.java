@@ -186,7 +186,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper,Article> imple
         // 4. 每次都从数据库查询最新的动态计数（点赞、收藏、分享、浏览、评论）
         Article article = articleMapper.selectOne(
                 new LambdaQueryWrapper<Article>()
-                        .select(Article::getLikeCount, Article::getCollectCount, 
+                        .select(Article::getLikeCount, Article::getCollectCount, Article::getCoinCount,
                                 Article::getShareCount, Article::getViewCount, Article::getCommentCount,
                                 Article::getUserId, Article::getStatus, Article::getDeleted, Article::getRequiredLevel)
                         .eq(Article::getArticleId, articleId)
@@ -198,6 +198,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper,Article> imple
         if (article != null) {
             articleDetailVO.setLikeCount(article.getLikeCount());
             articleDetailVO.setCollectCount(article.getCollectCount());
+            articleDetailVO.setCoinCount(article.getCoinCount() == null ? 0 : article.getCoinCount());
             articleDetailVO.setShareCount(article.getShareCount());
             articleDetailVO.setViewCount(article.getViewCount());
             articleDetailVO.setCommentCount(article.getCommentCount());
@@ -209,19 +210,25 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper,Article> imple
     
         // 6. 设置当前用户的个性化状态（这部分不进缓存）
         Long currentUserId = UserContext.getUserId();
+        articleDetailVO.setUserCoinedCount(0);
         if (currentUserId != null) {
             List<UserAction> actions = userActionMapper.selectList(
                     new LambdaQueryWrapper<UserAction>()
                             .eq(UserAction::getArticleId, String.valueOf(articleId))
                             .eq(UserAction::getUserId, String.valueOf(currentUserId))
                             .eq(UserAction::getCommentId, 0)
-                            .in(UserAction::getActionType, 2, 3)
+                            .in(UserAction::getActionType, 2, 3, 4)
             );
             if (actions != null && !actions.isEmpty()) {
                 boolean hasLiked = actions.stream().anyMatch(a -> Integer.valueOf(2).equals(a.getActionType()));
                 boolean hasCollected = actions.stream().anyMatch(a -> Integer.valueOf(3).equals(a.getActionType()));
                 articleDetailVO.setHasLiked(hasLiked);
                 articleDetailVO.setHasCollected(hasCollected);
+                int coined = actions.stream()
+                        .filter(a -> Integer.valueOf(4).equals(a.getActionType()))
+                        .mapToInt(a -> a.getActionCount() == null ? 0 : Math.max(0, a.getActionCount()))
+                        .sum();
+                articleDetailVO.setUserCoinedCount(coined);
             }
         }
         return articleDetailVO;
@@ -313,18 +320,25 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper,Article> imple
     @Override
     @Transactional
     public Integer recordArticleShare(ShareDTO shareDTO) {
-        Article article = articleMapper.selectOne(new LambdaQueryWrapper<Article>().eq(Article::getArticleId, shareDTO.getArticleId()));
+        Long articleId = shareDTO.getArticleId();
+        if (articleId == null || articleId <= 0) {
+            throw new BusinessException(400, "文章ID无效");
+        }
+        Long userId = UserContext.getUserId();
+        if (userId == null) {
+            throw new BusinessException(401, "请先登录");
+        }
+        boolean sharingArticle = shareDTO.getCommentId() == null;
+        // Serialize shares for the article before checking whether this account already counted.
+        Article article = sharingArticle
+                ? articleMapper.lockForInteraction(articleId)
+                : articleMapper.selectById(articleId);
         if(article == null){
             throw new BusinessException("文章不存在");
         }
-        if(shareDTO.getArticleId() == null){
-           throw new BusinessException("参数错误");
-        }
-        
-        Long userId = UserContext.getUserId();
         
         //判断是分享文章还是评论
-        if(shareDTO.getCommentId() != null){
+        if (!sharingArticle) {
             //分享评论
             ArticleComment articleComment = articleCommentMapper.selectOne(new LambdaQueryWrapper<ArticleComment>().eq(ArticleComment::getCommentId, shareDTO.getCommentId()));
             if(articleComment == null){
@@ -361,9 +375,10 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper,Article> imple
             // 查询是否已存在分享记录（comment_id 可能是 null 或 0）
             UserAction existing = userActionMapper.selectOne(new LambdaQueryWrapper<UserAction>()
                     .eq(UserAction::getUserId, userId)
-                    .eq(UserAction::getArticleId, shareDTO.getArticleId())
+                    .eq(UserAction::getArticleId, articleId)
                     .and(w -> w.isNull(UserAction::getCommentId).or().eq(UserAction::getCommentId, 0L))
-                    .eq(UserAction::getActionType, ActionTypeEnum.ARTICLE_SHARE.getCode()));
+                    .eq(UserAction::getActionType, ActionTypeEnum.ARTICLE_SHARE.getCode())
+                    .orderByDesc(UserAction::getActionTime), false);
             
             if(existing != null){
                 // 已存在，更新actionTime
@@ -377,15 +392,15 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper,Article> imple
                 userAction.setActionCount(shareDTO.getShareType());
                 userAction.setUserId(userId);
                 userAction.setActionTime(LocalDateTime.now());
-                userAction.setArticleId(shareDTO.getArticleId());
+                userAction.setArticleId(articleId);
                 userAction.setCommentId(0L);  // 统一用 0 表示文章分享
                 userAction.setArticleUserId(article.getUserId());
-                userActionMapper.insert(userAction);
+                if (userActionMapper.insert(userAction) != 1) {
+                    throw new BusinessException(409, "分享记录未保存，请重试");
+                }
+                articleMapper.changeShareCount(articleId, 1);
             }
-            //增加文章分享数（每次都+1，后续再做风控）
-            //todo分享数风控
-            articleMapper.changeShareCount(shareDTO.getArticleId(), 1);
-            return articleMapper.getShareCount(shareDTO.getArticleId());
+            return articleMapper.getShareCount(articleId);
         }
     }
 

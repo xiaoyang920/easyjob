@@ -5,17 +5,19 @@ import httpx
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
+from uuid import uuid4
 
 from fastapi import HTTPException
 from starlette.websockets import WebSocketDisconnect
 
 from app.config import settings
+from app.graph.action_runtime import observe
 from app.graph.main_agent import (ActionContractError, BrowserDecision, MainDecision, decide_main_action,
-                                  preflight_action, validate_action)
+                                  preflight_action, valid_backend_boundary, validate_action)
 from app.graph.state_factory import create_initial_state
 from app.security.delegation import current_identity
 from app.security.stream_sessions import sessions
-from app.services.browser_control import BrowserControl, browser_tool, locate
+from app.services.browser_control import BrowserControl, USER_TAKEOVER, browser_tool, locate, send_action
 
 
 IDENTITY = {'user_id': 7, 'sid': 'a' * 64, 'version': 1}
@@ -38,6 +40,17 @@ class VisionModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured[0]['thinking'], {'type': 'disabled'})
         self.assertEqual(captured[0]['response_format'], {'type': 'json_object'})
         self.assertEqual(captured[0]['messages'][1]['content'][1]['type'], 'image_url')
+
+    async def test_compatibility_model_can_wrap_coordinates_in_a_json_fence(self):
+        def respond(request):
+            return httpx.Response(200, json={'choices': [{'finish_reason': 'stop',
+                'message': {'content': '```json\n{"x": 0.25, "y": 0.75}\n```'}}]})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        with (patch.object(settings, 'BROWSER_VISION_URL', 'https://vision.test/chat/completions'),
+              patch.object(settings, 'BROWSER_VISION_MODEL', 'compatibility-model'),
+              patch('app.services.browser_control.httpx.AsyncClient', return_value=client)):
+            self.assertEqual(await locate('data:image/jpeg;base64,AAAA', '选项'), {'x': .25, 'y': .75})
 
     async def test_invalid_or_truncated_coordinates_never_reach_the_browser(self):
         for content, finish in [('{"x": true, "y": 0.5}', 'stop'),
@@ -76,6 +89,8 @@ class Socket:
         value = await self.incoming.get()
         if value is None:
             raise WebSocketDisconnect()
+        if isinstance(value, OSError):
+            raise value
         return json.dumps(value)
 
 
@@ -84,6 +99,129 @@ class BrowserControlTests(unittest.IsolatedAsyncioTestCase):
         self.broker = BrowserControl()
         self.identity = current_identity.set(IDENTITY)
         self.addCleanup(current_identity.reset, self.identity)
+
+    async def test_same_graph_run_pauses_and_only_one_request_can_resume_before_reobserving(self):
+        from langgraph.checkpoint.memory import InMemorySaver
+        from langgraph.types import Command
+        from app.graph.builder import _build_graph
+        from app.graph.main_agent import browser_text_answer, decision_context, execution_task_count
+        from app.services.run_service import RunService, interrupt_payload
+
+        rid, pause_id = str(uuid4()), str(uuid4())
+        observation_id = 'resume_' + pause_id.replace('-', '')
+        fresh_page = {'id': 'fresh', 'tabId': 1, 'title': '表单回执', 'path': '/receipt',
+                      'text': '提交成功', 'links': [{'id': 'l0', 'label': '查看回执', 'path': '/receipt/details'}]}
+        grant = self.broker.prepare(IDENTITY, 10)
+        link = self.broker.owned(IDENTITY)
+        link.socket = object()
+        link.supports_resume = True
+        self.broker.bind(IDENTITY, grant['sessionId'], 10, rid)
+        row = {'run_id': rid, 'conversation_id': 10, 'user_id': 7, 'status': 'running',
+               'execution_token': 'first', 'result_json': '{}'}
+        repo = SimpleNamespace(get=AsyncMock(side_effect=lambda _: dict(row)), expire_existing=AsyncMock(),
+                               expire_browser_pause=AsyncMock(), assert_executor=AsyncMock(),
+                               bind_admission=AsyncMock(), fail=AsyncMock())
+        calls = []
+
+        async def claim(_cid, _uid, requested_run, requested_pause):
+            await asyncio.sleep(0)
+            if row['status'] != 'awaiting_browser_resume':
+                raise HTTPException(409, 'already claimed')
+            self.assertEqual((requested_run, requested_pause), (rid, pause_id))
+            row.update(status='running', execution_token='second')
+            return dict(row)
+
+        repo.claim_browser_resume = AsyncMock(side_effect=claim)
+        service = RunService(SimpleNamespace(require_owner=AsyncMock()), None, repository=repo)
+
+        async def main(state):
+            calls.append('main')
+            if state.get('browser_resume_context'):
+                self.assertEqual(state['run_id'], rid)
+                self.assertEqual(link.snapshot['id'], 'fresh')
+                self.assertEqual(state['browser_resume_context']['lastAction']['status'], 'dispatched_unknown')
+                self.assertEqual(state['action_task_ids'], [observation_id])
+                context = json.loads(decision_context(state))
+                self.assertEqual(json.loads(context['successful_tasks'][observation_id]['result'])['data'], fresh_page)
+                self.assertNotIn('提交成功', state['task_results'][observation_id]['result'])
+                self.assertEqual(execution_task_count(state['task_results']), 0)
+                answer = browser_text_answer(state, {'raw': SimpleNamespace(content='网页显示提交成功。')})
+                self.assertEqual(answer.answer_dependencies, [observation_id])
+                return {'main_action': 'answer', 'final_reply': '暂停后已继续'}
+            return {'main_action': 'call_tool'}
+
+        async def tool(_state):
+            calls.append('press')
+            link.last_action = {'actionId': 'a' * 43, 'kind': 'press', 'status': 'dispatched_unknown'}
+            link.pause(pause_id)
+            return {}
+
+        async def browser_command(target, action):
+            self.assertIs(target, link)
+            if action == {'kind': 'observe'}:
+                calls.append('browser_observe')
+                return SimpleNamespace(status='ok', snapshot=fresh_page)
+            self.assertEqual(action, {'kind': 'resume', 'pauseId': pause_id})
+            link.paused = False
+            link.pause_signal.clear()
+            return SimpleNamespace(status='ok')
+
+        with (patch('app.graph.builder.guard_node', side_effect=lambda _name, function: function),
+              patch('app.graph.builder.main_agent_node', side_effect=main),
+              patch('app.graph.builder.execute_tool_node', side_effect=tool),
+              patch('app.graph.builder.final_gate', new_callable=AsyncMock, return_value={}),
+              patch('app.services.browser_control.browser', self.broker),
+              patch('app.graph.staged_runtime.assert_run', new_callable=AsyncMock),
+              patch('app.services.browser_control.send_action', side_effect=browser_command) as send):
+            graph = _build_graph().compile(checkpointer=InMemorySaver())
+            config = service.config(row)
+            await graph.ainvoke({**create_initial_state(7, '提交表单', []), 'run_id': rid, 'conversation_id': 10,
+                                 'browser_session_id': link.id}, config)
+            paused = await graph.aget_state(config)
+            payload = interrupt_payload(paused)
+            self.assertEqual(payload['pauseId'], pause_id)
+            self.assertEqual(paused.next, ('browser_pause',))
+            row.update(status='awaiting_browser_resume', result_json=json.dumps({'interrupted': payload}))
+            request = SimpleNamespace(conversation_id=10, run_id=rid, pause_id=pause_id)
+            outcomes = await asyncio.gather(*(service.prepare_browser_resume(request, IDENTITY, graph, ticket)
+                for ticket in ('one', 'two')), return_exceptions=True)
+            configs = [item for item in outcomes if isinstance(item, dict)]
+            self.assertEqual(len(configs), 1)
+            self.assertEqual([item.status_code for item in outcomes if isinstance(item, HTTPException)], [409])
+            self.assertEqual(configs[0]['configurable']['execution_token'], 'second')
+            send.assert_awaited_once()
+            finished = await graph.ainvoke(Command(resume={'pauseId': pause_id}), configs[0])
+            self.assertEqual(finished['final_reply'], '暂停后已继续')
+            self.assertEqual(calls, ['main', 'press', 'browser_observe', 'main'])
+
+    async def test_failed_extension_confirmation_terminates_the_claimed_run(self):
+        from app.services.run_service import RunService
+
+        rid, pause_id = str(uuid4()), str(uuid4())
+        grant = self.broker.prepare(IDENTITY, 10)
+        link = self.broker.owned(IDENTITY)
+        link.socket = object()
+        link.supports_resume = True
+        self.broker.bind(IDENTITY, grant['sessionId'], 10, rid)
+        link.pause(pause_id)
+        payload = self.broker.pause_payload({'browser_session_id': link.id, 'conversation_id': 10,
+                                             'user_id': 7, 'run_id': rid})
+        row = {'run_id': rid, 'conversation_id': 10, 'user_id': 7, 'status': 'awaiting_browser_resume',
+               'execution_token': 'old', 'result_json': json.dumps({'interrupted': payload})}
+        repo = SimpleNamespace(get=AsyncMock(return_value=row), expire_existing=AsyncMock(),
+            claim_browser_resume=AsyncMock(return_value={**row, 'execution_token': 'claimed', 'status': 'running'}),
+            bind_admission=AsyncMock(), assert_executor=AsyncMock(), fail=AsyncMock())
+        service = RunService(SimpleNamespace(require_owner=AsyncMock()), None, repository=repo)
+        graph = SimpleNamespace(aget_state=AsyncMock(return_value=SimpleNamespace(next=('browser_pause',),
+            tasks=[SimpleNamespace(interrupts=[SimpleNamespace(value=payload)])])))
+        request = SimpleNamespace(conversation_id=10, run_id=rid, pause_id=pause_id)
+        with (patch('app.services.browser_control.browser', self.broker),
+              patch('app.services.browser_control.send_action', side_effect=ConnectionError)):
+            with self.assertRaises(HTTPException) as error:
+                await service.prepare_browser_resume(request, IDENTITY, graph, 'ticket')
+        self.assertEqual(error.exception.status_code, 409)
+        repo.fail.assert_awaited_once_with(rid, 'claimed')
+        self.assertFalse(link.live())
 
     async def test_ticket_is_single_use_and_observation_stays_in_memory(self):
         @asynccontextmanager
@@ -131,6 +269,120 @@ class BrowserControlTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(link.results, {})
             connected.cancel()
             await asyncio.gather(connected, return_exceptions=True)
+
+    async def test_takeover_is_reported_without_waiting_for_the_next_action(self):
+        @asynccontextmanager
+        async def subscribe(identity):
+            yield asyncio.Event()
+
+        with (patch.object(settings, 'BROWSER_EXTENSION_ID', 'a' * 32),
+                patch.object(sessions, 'subscribe', subscribe),
+                patch('app.services.browser_control.browser', self.broker)):
+            grant = self.broker.prepare(IDENTITY, 10)
+            socket = Socket()
+            socket.incoming.put_nowait({'type': 'hello', 'version': 1, 'ticket': grant['ticket'], 'runFinished': True})
+            connected = asyncio.create_task(self.broker.socket(socket))
+            try:
+                self.assertTrue((await asyncio.wait_for(socket.sent.get(), 1))['pauseEvents'])
+                self.broker.bind(IDENTITY, grant['sessionId'], 10, 'r1')
+                state = {'browser_session_id': grant['sessionId'], 'conversation_id': 10, 'user_id': 7,
+                         'run_id': 'r1', 'current_task': {'tool_name': 'browser_observe', 'tool_args': {}, 'task_id': 'read'}}
+                socket.incoming.put_nowait({'type': 'user_takeover'})
+                for _ in range(25):
+                    if self.broker.status(IDENTITY)['state'] == 'paused':
+                        break
+                    await asyncio.sleep(0)
+                self.assertEqual(self.broker.status(IDENTITY)['state'], 'paused')
+                self.assertEqual((await browser_tool(state))['browser_outcome'], 'user_takeover')
+                with self.assertRaisesRegex(HTTPException, '接手'):
+                    self.broker.bind(IDENTITY, grant['sessionId'], 10, 'r2')
+                self.broker.notify_run_finished(state)
+                self.assertEqual(await asyncio.wait_for(socket.sent.get(), 1), {'type': 'run_finished', 'runId': 'r1'})
+            finally:
+                connected.cancel()
+                await asyncio.gather(connected, return_exceptions=True)
+
+    async def test_finished_notification_uses_the_socket_writer(self):
+        @asynccontextmanager
+        async def subscribe(identity):
+            yield asyncio.Event()
+
+        command_started = asyncio.Event()
+        release_command = asyncio.Event()
+
+        class SlowSocket(Socket):
+            async def send_json(self, value):
+                if value['type'] == 'action':
+                    command_started.set()
+                    await release_command.wait()
+                await super().send_json(value)
+
+        with (patch.object(settings, 'BROWSER_EXTENSION_ID', 'a' * 32), patch.object(sessions, 'subscribe', subscribe)):
+            grant = self.broker.prepare(IDENTITY, 10)
+            socket = SlowSocket()
+            socket.incoming.put_nowait({'type': 'hello', 'version': 1, 'ticket': grant['ticket'], 'runFinished': True})
+            connected = asyncio.create_task(self.broker.socket(socket))
+            async def close_socket():
+                connected.cancel()
+                await asyncio.gather(connected, return_exceptions=True)
+            self.addAsyncCleanup(close_socket)
+            await asyncio.wait_for(socket.sent.get(), 1)
+            self.broker.bind(IDENTITY, grant['sessionId'], 10, 'r1')
+            state = {'browser_session_id': grant['sessionId'], 'conversation_id': 10, 'user_id': 7, 'run_id': 'r1'}
+            pending = asyncio.create_task(send_action(self.broker.for_run(state), {'kind': 'observe'}))
+            await asyncio.wait_for(command_started.wait(), 1)
+            self.broker.notify_run_finished(state)
+            await asyncio.sleep(0)
+            self.assertTrue(socket.sent.empty())
+            release_command.set()
+            command = await asyncio.wait_for(socket.sent.get(), 1)
+            socket.incoming.put_nowait({'type': 'result', 'actionId': command['actionId'], 'status': 'ok'})
+            await asyncio.wait_for(pending, 1)
+            self.assertEqual(await asyncio.wait_for(socket.sent.get(), 1), {'type': 'run_finished', 'runId': 'r1'})
+
+    async def test_transport_oserror_unblocks_an_in_flight_browser_action(self):
+        @asynccontextmanager
+        async def subscribe(identity):
+            yield asyncio.Event()
+
+        with (patch.object(settings, 'BROWSER_EXTENSION_ID', 'a' * 32), patch.object(sessions, 'subscribe', subscribe)):
+            grant = self.broker.prepare(IDENTITY, 10)
+            socket = Socket()
+            socket.incoming.put_nowait({'type': 'hello', 'version': 1, 'ticket': grant['ticket']})
+            connected = asyncio.create_task(self.broker.socket(socket))
+            try:
+                await asyncio.wait_for(socket.sent.get(), 1)
+                pending = asyncio.create_task(send_action(self.broker.owned(IDENTITY), {'kind': 'observe'}))
+                await asyncio.wait_for(socket.sent.get(), 1)
+                socket.incoming.put_nowait(ConnectionResetError('test transport reset'))
+                with self.assertRaises(ConnectionError):
+                    await asyncio.wait_for(pending, 1)
+                await asyncio.wait_for(connected, 1)
+                self.assertEqual(self.broker.status(IDENTITY)['state'], 'disconnected')
+            finally:
+                connected.cancel()
+                await asyncio.gather(connected, return_exceptions=True)
+
+    async def test_takeover_after_a_tool_failure_does_not_consume_recovery_or_call_the_model(self):
+        state = {**create_initial_state(7, '填写网页', []), 'browser_session_id': 'browser',
+                 'correction_count': 1, 'main_round': 2, 'main_action': 'call_tool', 'action_task_ids': ['browser_2']}
+        result = {'status': 'tool_error', 'browser_outcome': 'user_takeover', 'result': USER_TAKEOVER}
+        state.update(observe(state, {'browser_2': result}))
+        self.assertEqual(state['correction_count'], 1)
+        with patch('app.graph.main_agent.get_llm') as model:
+            reply = await decide_main_action({**state, 'correction_count': 2})
+        model.assert_not_called()
+        self.assertIn(USER_TAKEOVER, reply['final_reply'])
+        self.assertTrue(valid_backend_boundary(state | reply, reply['final_reply'], []))
+
+    def test_browser_protection_reports_the_block_without_consuming_recovery(self):
+        state = {'correction_count': 1, 'main_round': 2, 'main_action': 'call_tool'}
+        for code in ('user_edited_field', 'submission_unconfirmed', 'stale_snapshot'):
+            with self.subTest(code=code):
+                result = {'status': 'tool_error', 'browser_outcome': code}
+                update = observe(state, {'browser_2': result})
+                self.assertEqual(update['task_results']['browser_2'], result)
+                self.assertEqual(update['correction_count'], 2 if code == 'stale_snapshot' else 1)
 
     async def test_press_uses_session_authorization_and_reports_click(self):
         grant = self.broker.prepare(IDENTITY, 10)
@@ -433,6 +685,57 @@ class BrowserControlTests(unittest.IsolatedAsyncioTestCase):
                                   'task_results': {'tool_1': {'status': 'succeeded'}}}, decision, 2)
         self.assertEqual(second['action_task_ids'], ['tool_2'])
 
+    async def test_wait_negotiates_extension_support_and_reads_streaming_page_updates(self):
+        @asynccontextmanager
+        async def subscribe(identity):
+            yield asyncio.Event()
+
+        for native in (False, True):
+            with (self.subTest(native=native),
+                  patch.object(settings, 'BROWSER_EXTENSION_ID', 'a' * 32),
+                  patch.object(sessions, 'subscribe', subscribe),
+                  patch('app.services.browser_control.browser', self.broker),
+                  patch('app.graph.staged_runtime.assert_run', new_callable=AsyncMock)):
+                grant = self.broker.prepare(IDENTITY, 10)
+                socket = Socket()
+                hello = {'type': 'hello', 'version': 1, 'ticket': grant['ticket']}
+                if native:
+                    hello['browserWait'] = True
+                socket.incoming.put_nowait(hello)
+                connection = asyncio.create_task(self.broker.socket(socket))
+                try:
+                    await asyncio.wait_for(socket.sent.get(), 2)
+                    self.broker.bind(IDENTITY, grant['sessionId'], 10, 'r1')
+                    state = {'browser_session_id': grant['sessionId'], 'conversation_id': 10,
+                             'user_id': 7, 'run_id': 'r1', 'current_task': {
+                                 'tool_name': 'browser_wait', 'task_id': 'wait', 'tool_args': {'durationMs': 2500},
+                             }}
+                    link = self.broker.for_run(state)
+                    snapshot = {'id': 'old', 'tabId': 1, 'text': '正在生成'}
+                    link.snapshot = snapshot
+                    tool = asyncio.create_task(browser_tool(state))
+                    try:
+                        command = await asyncio.wait_for(socket.sent.get(), 2)
+                        if native:
+                            self.assertEqual(command['action'], {'kind': 'wait', 'durationMs': 2500})
+                        else:
+                            self.assertEqual(command['action'], {'kind': 'observe'})
+                            socket.incoming.put_nowait({'type': 'result', 'actionId': command['actionId'],
+                                                        'status': 'ok', 'snapshot': {**snapshot, 'id': 'same-content'}})
+                            command = await asyncio.wait_for(socket.sent.get(), 2)
+                            self.assertEqual(command['action'], {'kind': 'observe'})
+                        socket.incoming.put_nowait({'type': 'result', 'actionId': command['actionId'],
+                                                    'status': 'wait_changed' if native else 'ok',
+                                                    'snapshot': {**snapshot, 'id': 'fresh', 'text': '回复已更新'}})
+                        self.assertEqual((await asyncio.wait_for(tool, 2))['browser_outcome'], 'wait_changed')
+                        self.assertIn('回复已更新', link.results['wait'])
+                    finally:
+                        tool.cancel()
+                        await asyncio.gather(tool, return_exceptions=True)
+                finally:
+                    connection.cancel()
+                    await asyncio.gather(connection, return_exceptions=True)
+
     async def test_unchanged_page_does_not_loop_on_new_snapshot_ids(self):
         grant = self.broker.prepare(IDENTITY, 10)
         link = self.broker.owned(IDENTITY)
@@ -460,14 +763,111 @@ class BrowserControlTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(validate_action(state, observe, 4)['backend_boundary']['reason_code'],
                              'browser_observe_limit')
             self.assertEqual(validate_action(state, scroll, 4)['action_task_ids'], ['tool_4'])
-            send.side_effect = [SimpleNamespace(status='ok', snapshot={**page, 'id': 'new3', 'text': '编辑简历'}),
+            wait = MainDecision(action='call_tool', tool_call={'name': 'browser_wait', 'args': {'durationMs': 2000}})
+            self.assertEqual(validate_action(state, wait, 4)['action_task_ids'], ['tool_4'])
+            link.supports_wait = True
+            send.side_effect = [SimpleNamespace(status='wait_changed', snapshot={**page, 'id': 'new3', 'text': '编辑简历'}),
                                 SimpleNamespace(status='ok', snapshot={**page, 'id': 'new4', 'text': '姓名'})]
-            state['current_task']['tool_name'] = 'browser_scroll'
-            state['current_task']['tool_args'] = {'dy': 400}
-            self.assertEqual((await browser_tool(state))['browser_outcome'], 'scroll')
+            state['current_task']['tool_name'] = 'browser_wait'
+            state['current_task']['tool_args'] = {'durationMs': 2000}
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'wait_changed')
+            send.assert_awaited_with(link, {'kind': 'wait', 'durationMs': 2000})
+            self.assertEqual(link.snapshot['id'], 'new3')
             state['current_task']['tool_name'] = 'browser_observe'
             state['current_task']['tool_args'] = {}
             self.assertEqual((await browser_tool(state))['browser_outcome'], 'observe')
+
+    async def test_long_wait_extends_deadline_and_propagates_wait_settled(self):
+        import time
+        from pydantic import ValidationError
+
+        decision = MainDecision(action='call_tool', tool_call={'name': 'browser_wait', 'args': {'durationMs': 10000}})
+        self.assertEqual(decision.tool_call.args.durationMs, 10000)
+        with self.assertRaises(ValidationError):
+            MainDecision(action='call_tool', tool_call={'name': 'browser_wait', 'args': {'durationMs': 10001}})
+
+        @asynccontextmanager
+        async def subscribe(identity):
+            yield asyncio.Event()
+
+        with (patch.object(settings, 'BROWSER_EXTENSION_ID', 'a' * 32),
+              patch.object(sessions, 'subscribe', subscribe),
+              patch('app.services.browser_control.browser', self.broker),
+              patch('app.graph.staged_runtime.assert_run', new_callable=AsyncMock)):
+            grant = self.broker.prepare(IDENTITY, 10)
+            socket = Socket()
+            socket.incoming.put_nowait({'type': 'hello', 'version': 1, 'ticket': grant['ticket'], 'browserWait': True})
+            connection = asyncio.create_task(self.broker.socket(socket))
+            try:
+                await asyncio.wait_for(socket.sent.get(), 2)
+                self.broker.bind(IDENTITY, grant['sessionId'], 10, 'r1')
+                state = {'browser_session_id': grant['sessionId'], 'conversation_id': 10,
+                         'user_id': 7, 'run_id': 'r1', 'current_task': {
+                             'tool_name': 'browser_wait', 'task_id': 'wait', 'tool_args': {'durationMs': 10000},
+                         }}
+                before_ms = int(time.time() * 1000)
+                tool = asyncio.create_task(browser_tool(state))
+                try:
+                    command = await asyncio.wait_for(socket.sent.get(), 2)
+                    self.assertEqual(command['action'], {'kind': 'wait', 'durationMs': 10000})
+                    self.assertGreaterEqual(command['deadlineMs'] - before_ms, 13000)
+                    socket.incoming.put_nowait({'type': 'result', 'actionId': command['actionId'],
+                                                'status': 'wait_settled',
+                                                'snapshot': {'id': 'settled1', 'tabId': 1, 'text': '完整回复'}})
+                    result = await asyncio.wait_for(tool, 2)
+                    self.assertEqual(result['browser_outcome'], 'wait_settled')
+                    self.assertIn('稳定', result['result'])
+                finally:
+                    tool.cancel()
+                    await asyncio.gather(tool, return_exceptions=True)
+            finally:
+                connection.cancel()
+                await asyncio.gather(connection, return_exceptions=True)
+
+    async def test_duplicate_fill_after_submit_on_same_document_is_blocked(self):
+        from app.graph.main_agent import decision_context
+
+        grant = self.broker.prepare(IDENTITY, 10)
+        link = self.broker.owned(IDENTITY)
+        link.socket = SimpleNamespace()
+        self.broker.bind(IDENTITY, grant['sessionId'], 10, 'r1')
+        base_page = {
+            'id': 's1', 'tabId': 1, 'documentId': 'doc-1', 'origin': 'https://chat.deepseek.com', 'path': '/a/chat/s/1',
+            'title': 'DeepSeek', 'text': '对话页', 'scroll': {'top': 0, 'max': 2400, 'remaining': 2400},
+            'fields': [{'id': 'f0', 'label': '给 DeepSeek 发送消息', 'type': 'textarea'}], 'buttons': [],
+        }
+        link.snapshot = base_page
+        state = {**create_initial_state(7, '去 DeepSeek 问山东科技大学怎么样', []), 'browser_session_id': link.id,
+                 'conversation_id': 10, 'run_id': 'r1', 'action_task_ids': ['t1'],
+                 'current_task': {'tool_name': 'browser_fill', 'task_id': 't1',
+                                  'tool_args': {'snapshotId': 's1', 'fields': [{'elementId': 'f0', 'text': '山东科技大学怎么样'}]}}}
+        with (patch('app.services.browser_control.browser', self.broker),
+              patch('app.graph.staged_runtime.assert_run', new_callable=AsyncMock),
+              patch('app.services.browser_control.send_action', new_callable=AsyncMock) as send):
+            send.side_effect = [
+                SimpleNamespace(status='ok', snapshot={**base_page, 'id': 's2'}),
+                SimpleNamespace(status='ok', snapshot={**base_page, 'id': 's3'}),
+                SimpleNamespace(status='ok', snapshot={**base_page, 'id': 's4'}),
+            ]
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'filled')
+            state['current_task'] = {'tool_name': 'browser_keypress', 'task_id': 't2',
+                                     'tool_args': {'snapshotId': 's2', 'elementId': 'f0', 'key': 'Enter'}}
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'key_pressed')
+            ctx = json.loads(decision_context(state))
+            self.assertEqual(ctx['browser_context']['submitted_inputs'],
+                             [{'label': '给 DeepSeek 发送消息', 'text': '山东科技大学怎么样'}])
+            self.assertEqual(ctx['browser_context']['latest_page']['scroll']['remaining'], 2400)
+
+            state['current_task'] = {'tool_name': 'browser_fill', 'task_id': 't3',
+                                     'tool_args': {'snapshotId': 's3', 'fields': [{'elementId': 'f0', 'text': '山东科技大学怎么样'}]}}
+            blocked = await browser_tool(state)
+            self.assertEqual(blocked['browser_outcome'], 'already_submitted')
+            self.assertEqual(send.await_count, 2)
+
+            state['current_task'] = {'tool_name': 'browser_fill', 'task_id': 't4',
+                                     'tool_args': {'snapshotId': 's3', 'fields': [{'elementId': 'f0', 'text': '中国海洋大学怎么样'}]}}
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'filled')
+            self.assertEqual(send.await_count, 3)
 
     async def test_browser_step_budget_includes_a_final_main_decision(self):
         from app.graph.main_agent import decision_context, remaining_main_rounds

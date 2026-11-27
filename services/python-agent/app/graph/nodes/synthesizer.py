@@ -3,6 +3,7 @@ import json
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from app.config import get_llm
+from app.services.traced_chat_model import model_message_text
 from app.services.observability import trace_node
 
 SYNTHESIZE_SYSTEM_PROMPT = """基于提供的终端任务结果，回答用户原始问题。
@@ -27,4 +28,4 @@ async def synthesizer_node(state):
         HumanMessage(content=state["user_message"]),
         HumanMessage(content=json.dumps({"results": results, "citations": state.get("citations", [])}, ensure_ascii=False)),
     ])
-    return {"final_reply": response.content or ""}
+    return {"final_reply": model_message_text(response)}

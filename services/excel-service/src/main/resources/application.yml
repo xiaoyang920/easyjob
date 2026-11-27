@@ -4,6 +4,10 @@ server:
 spring:
   application:
     name: easyjob-excel
+  servlet:
+    multipart:
+      max-file-size: 1MB
+      max-request-size: 2MB
   datasource:
     url: ${EXCEL_DB_URL}
     username: ${EXCEL_DB_USER}
@@ -24,3 +28,4 @@ easyjob:
     output-dir: ${EASYJOB_EXCEL_OUTPUT_DIR:./temp/excel-exports}
     page-size: ${EASYJOB_EXCEL_PAGE_SIZE:10}
     scan-delay-ms: ${EASYJOB_EXCEL_SCAN_DELAY_MS:1000}
+    monthly-retention-days: ${EASYJOB_EXCEL_MONTHLY_RETENTION_DAYS:7}

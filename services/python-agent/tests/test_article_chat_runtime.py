@@ -98,6 +98,21 @@ class ArticleRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["article_context"], {})
         articles.load.assert_not_awaited()
 
+    async def test_model_choice_is_stored_in_the_run_input_and_checks_availability(self):
+        conv, repo = conversations(), repository()
+        service = RunService(conv, memory(), repo)
+        request = main.ChatRequest(user_id=7, message='你好', model_provider='gemini')
+        with patch('app.services.run_service.available_chat_models', return_value={}):
+            with self.assertRaises(HTTPException) as caught:
+                await service.prepare_chat(request, None)
+            self.assertEqual(caught.exception.status_code, 422)
+            repo.create.assert_not_awaited()
+        with patch('app.services.run_service.available_chat_models', return_value={'gemini': 'Gemini'}):
+            _, config, state = await service.prepare_chat(request, None)
+        self.assertEqual(config['configurable']['llm_provider'], 'gemini')
+        self.assertEqual(state['llm_provider'], 'gemini')
+        self.assertEqual(repo.create.await_args.args[3], digest({'message': '你好', 'images': [], 'model_provider': 'gemini'}))
+
     async def test_existing_conversation_derives_origin_and_refreshes_current_version(self):
         conv, articles = conversations(42), source()
         service = RunService(conv, memory(), repository(), articles=articles)

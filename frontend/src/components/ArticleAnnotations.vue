@@ -4,9 +4,9 @@
       <button v-if="selectionQuote" type="button" @click="startComment"><span aria-hidden="true">＋</span> 评论所选内容</button>
       <button v-if="selectionReference" type="button" @click="referenceSelection"><span aria-hidden="true">@</span> 引用给 AI</button>
     </div>
-    <div v-if="openPanel && narrow" class="annotation-backdrop" @click="close" @wheel.prevent @touchmove.prevent></div>
+    <div v-if="openPanel && narrow" class="annotation-backdrop" @click="close()" @wheel.prevent @touchmove.prevent></div>
     <section v-if="openPanel" ref="panel" class="annotation-panel" role="dialog" aria-label="划词评论" :aria-modal="narrow ? true : undefined" :style="panelStyle" @keydown="panelKeydown">
-      <header class="annotation-header"><div><h2>划词评论 <span>{{ focusedIds ? focusedIds.length : total }}</span></h2><p>围绕原文交流，点击引用可查看位置</p></div><button ref="closeButton" type="button" aria-label="关闭划词评论" @click="close">×</button></header>
+      <header class="annotation-header"><div><h2>划词评论 <span>{{ focusedIds ? focusedIds.length : total }}</span></h2><p>围绕原文交流，点击引用可查看位置</p></div><button ref="closeButton" type="button" aria-label="关闭划词评论" @click="close()">×</button></header>
       <div v-if="focusedIds" class="annotation-scope"><span>这一处的评论 · {{ focusedIds.length }}</span><button type="button" @click="showAll">查看全部评论</button></div>
       <div class="annotation-content" :aria-busy="loading">
         <p v-if="markerError" class="annotation-notice" role="status">{{ markerError }} <AppButton size="small" variant="quiet" @click="loadMarkers">重试标记</AppButton></p>

@@ -89,7 +89,7 @@ async def query(q, uid, database=db):
     if kind == 'reconcile_summary':
         return [dict(r._mapping) for r in await database.fetch_all('SELECT kind,last_id AS lastId,scanned,repaired,last_error AS error,next_at AS nextAt,last_finished_at AS finishedAt,(lease_until>UTC_TIMESTAMP(6)) AS running FROM maintenance_cursor ORDER BY kind')]
     if kind in ('runs','memory_jobs'):
-        if q.state not in ('all','pending','running','dispatched','completed','dead','awaiting_approval','succeeded','failed','cancelled','expired') or not 1<=q.page<=10000 or not 1<=q.limit<=100:
+        if q.state not in ('all','pending','running','dispatched','completed','dead','awaiting_approval','awaiting_browser_resume','succeeded','failed','cancelled','expired') or not 1<=q.page<=10000 or not 1<=q.limit<=100:
             raise HTTPException(422,'分页范围无效')
         table = 'agent_run' if kind=='runs' else 'agent_background_job'
         where = '' if q.state=='all' else ' WHERE status=:state'

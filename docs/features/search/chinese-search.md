@@ -8,6 +8,12 @@
 
 文章索引的 `title/summary/content`、分块索引的 `title/chunk_content/section_path` 增加 `.zh` 子字段。检索优先查这些字段，保留低权重旧字段以兼容迁移前的索引。标题高亮优先使用 `title.zh`，兼容旧标题字段。索引名仍为 `article` 和 `article_vectors`，文档来源、分块 ID、版本校验和 RRF 去重方式保持一致。
 
+## 文章标题拼音搜索
+
+索引服务写入或更新文章时，从标题生成 `titlePinyin` 和 `titlePinyinInitials`。例如「Redis 缓存穿透」可用 `huancunchuantou`、`huancun` 或 `hcct` 搜到。拼音匹配支持全拼、至少四位的全拼前缀，以及至少三位的完整首字母。相关性排序下，原有中文和英文匹配排在仅靠拼音命中的结果前面。
+
+已有环境先启动 Blog 再启动索引服务。索引服务会为 `article` 追加字段映射，再批量补齐旧文档中的拼音，处理进度写在索引服务日志里。回填使用现有 ES 标题，只更新拼音字段，重启可以继续补齐尚未处理的文档。标题拼音使用 Java 转换库和 ES 内置字段类型，回填无需调用 Embedding 服务。
+
 ## 首次安装或升级已有索引
 
 安装匹配 ES 版本的 IK 插件，然后在项目根目录执行（Windows 可使用虚拟环境的 Python）：

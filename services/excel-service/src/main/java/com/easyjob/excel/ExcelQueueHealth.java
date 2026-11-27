@@ -16,9 +16,10 @@ class ExcelQueueHealth implements HealthIndicator {
     public Health health() {
         try {
             jobs.probeQueue();
+            jobs.probeTemplates();
             return Health.up().build();
         } catch (RuntimeException failure) {
-            return Health.down().withDetail("reason", "Excel task table unavailable").build();
+            return Health.down().withDetail("reason", "Excel task or template tables unavailable").build();
         }
     }
 }

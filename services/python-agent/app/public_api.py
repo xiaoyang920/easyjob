@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, StreamingResponse
 
+from app.config import THINKING_LEVELS, ThinkingLevel, available_chat_models, settings, ModelProvider
 from app.models.draft import EditedDraft
 from app.security.principal import Principal
 from app.security.stream_sessions import sessions, guarded_frames
@@ -37,6 +38,8 @@ class ChatInput(Input):
     editor_context: EditorSnapshot | None = None
     writing_context: WritingContext | None = None
     browser_session_id: str | None = Field(default=None, pattern=BROWSER_ID)
+    model_provider: ModelProvider | None = None
+    thinking_level: ThinkingLevel | None = None
     mode: str | None = None  # Kept for existing clients; execution is selected by the Agent.
 
 
@@ -46,6 +49,17 @@ class ResumeInput(Input):
     run_id: UUID
     draft_hash: str = Field(pattern=r'^[a-f0-9]{64}$')
     edited_draft: EditedDraft | None = None
+
+
+class BrowserFocus(Input):
+    conversation_id: int = Field(gt=0, lt=2**63)
+    session_id: str = Field(pattern=BROWSER_ID)
+
+
+class BrowserResume(Input):
+    conversation_id: int = Field(gt=0, lt=2**63)
+    run_id: UUID
+    pause_id: UUID
 
 
 class ConversationEdit(Input):
@@ -129,6 +143,20 @@ async def feature(kind, uid, name='', edit=None, state='', page=1, limit=20):
 def router(application):
     api = APIRouter(prefix='/api/agent')
 
+    @api.get('/models')
+    async def chat_models(user: User):
+        models = available_chat_models()
+        default = settings.LLM_PROVIDER if settings.LLM_PROVIDER in models else next(iter(models), None)
+        return success({'defaultProvider': default, 'models': [
+            {
+                'provider': provider,
+                'label': label,
+                'thinkingLevels': list(THINKING_LEVELS) if provider == 'gemini' else [],
+                'defaultThinkingLevel': settings.GEMINI_THINKING_LEVEL if provider == 'gemini' else None,
+            }
+            for provider, label in models.items()
+        ]})
+
     @api.post('/browser')
     async def connect_browser(body: BrowserConnect, request: Request, user: User):
         if not extension_id():
@@ -156,6 +184,16 @@ def router(application):
     async def browser_socket(socket: WebSocket):
         await browser.socket(socket)
 
+    @api.post('/browser/focus')
+    async def browser_focus(body: BrowserFocus, request: Request, user: User):
+        await browser.focus(request.state.gateway_identity, body.session_id, body.conversation_id)
+        return success(None)
+
+    @api.post('/browser/resume/stream')
+    async def browser_resume(body: BrowserResume, request: Request, user: User):
+        response = await application.browser_resume_stream(body, request.state.gateway_identity)
+        return stream(response, request)
+
     @api.post('/chat')
     async def chat(body: ChatInput, request: Request, user: User):
         data = application.ChatRequest(user_id=user.user_id,
@@ -179,7 +217,9 @@ def router(application):
         return stream(await application.chat_resume_stream(data, user), request)
 
     @api.post('/chat/{cid}/cancel')
-    async def cancel(cid: PositiveId, user: User):
+    async def cancel(cid: PositiveId, user: User, run_id: UUID | None = Query(default=None, alias='runId')):
+        if run_id:
+            return success(await application.cancel_chat(cid, user.user_id, user, run_id=str(run_id)))
         return success(await application.cancel_chat(cid, user.user_id, user))
 
     @api.get('/conversations')

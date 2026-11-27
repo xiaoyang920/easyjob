@@ -51,6 +51,7 @@ public class ArticleListVO {
      * 收藏数
      */
     private Integer collectCount;
+    private Integer coinCount;
     
     /**
      * 发布时间（格式化为字符串，格式：yyyy-MM-dd）

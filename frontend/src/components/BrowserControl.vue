@@ -1,11 +1,15 @@
 <template>
   <div v-if="enabled" class="browser-control">
     <div class="browser-control-row">
-      <button type="button" :disabled="busy || (disabled && state === 'disconnected')" @click="toggle">
-        {{ state === 'disconnected' ? '连接浏览器' : '断开浏览器' }}
+      <button type="button" :disabled="busy || (disabled && state !== 'connected' && state !== 'pending')" @click="toggle">
+        {{ state === 'paused' && !canResume ? '重新连接浏览器' : state === 'disconnected' ? '连接浏览器' : '断开浏览器' }}
       </button>
       <span v-if="state === 'pending'" role="status">正在连接浏览器…</span>
+      <span v-if="state === 'paused'" role="status">你已接手网页，AI 操作已暂停。</span>
       <label v-if="state === 'connected'"><input v-model="attached" type="checkbox" :disabled="disabled" /> 本轮使用浏览器</label>
+      <span v-if="(state === 'connected' || state === 'paused') && target" class="browser-target" :title="[target.title, target.origin].filter(Boolean).join(' · ')">{{ target.title || target.origin }}</span>
+      <button v-if="state === 'connected' && target && canResume" type="button" :disabled="busy" @click="focusTarget">查看任务页</button>
+      <span v-if="state === 'connected' && vision">视觉已启用</span>
       <span v-if="state === 'connected' && !multiTab">重新加载扩展并连接，即可操作多个标签页。</span>
       <span v-if="error" role="alert">{{ error }}</span>
     </div>
@@ -27,15 +31,18 @@ import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import request from '@/utils/request'
 import { eventBus, EVENT_AUTH_CHANGED, EVENT_AUTH_EXPIRED } from '@/utils/eventBus'
 
-type Status = 'disconnected' | 'pending' | 'connected'
+type Status = 'disconnected' | 'pending' | 'connected' | 'paused'
 type Extension = { sendMessage: (id: string, message: object, callback: (reply?: { accepted?: boolean; reason?: string }) => void) => void; lastError?: unknown }
 type Grant = { extension: Extension; extensionId: string; ticket: string; expires: number }
 
 const props = defineProps<{ conversationId: string | null; disabled: boolean }>()
-const emit = defineEmits<{ change: [sessionId: string | null] }>()
+const emit = defineEmits<{ change: [sessionId: string | null]; status: [state: Status, sessionId: string | null] }>()
 const enabled = ref(false), busy = ref(false), error = ref('')
 const attached = ref(false)
 const multiTab = ref(false)
+const vision = ref(false)
+const canResume = ref(false)
+const target = ref<{ title?: string; origin?: string } | null>(null)
 const grant = shallowRef<Grant | null>(null), grantError = ref('')
 const state = ref<Status>('disconnected')
 let sessionId: string | null = null, timer: ReturnType<typeof setTimeout> | undefined
@@ -44,11 +51,13 @@ let disposed = false, epoch = 0
 function update(value: Status) {
   if (value !== state.value) attached.value = value === 'connected'
   state.value = value
+  emit('status', value, sessionId)
   emit('change', value === 'connected' && attached.value ? sessionId : null)
 }
 watch(attached, value => emit('change', state.value === 'connected' && value ? sessionId : null))
 
 async function poll() {
+  clearTimeout(timer)
   const attempt = epoch
   if (disposed || !localStorage.getItem('userId')) return
   try {
@@ -56,7 +65,14 @@ async function poll() {
     if (disposed || attempt !== epoch) return
     enabled.value = Boolean(data?.enabled)
     multiTab.value = Boolean(data?.multiTab)
-    if (sessionId && data?.sessionId === sessionId) update(data.state)
+    canResume.value = Boolean(data?.canResume)
+    if (data?.sessionId && data.conversationId && data.conversationId === props.conversationId &&
+        (data.state === 'paused' || (!sessionId && data.state === 'connected'))) sessionId = data.sessionId
+    if (sessionId && data?.sessionId === sessionId) {
+      target.value = data.target || null
+      vision.value = Boolean(data.vision)
+      update(data.state)
+    }
     else {
       if (state.value === 'pending') error.value = '浏览器连接未完成，请重新连接。'
       update('disconnected')
@@ -86,9 +102,15 @@ function closeGrant(open: boolean) {
 async function toggle() {
   error.value = ''
   busy.value = true
-  const attempt = epoch
   try {
-    if (state.value !== 'disconnected') { await disconnect(); return }
+    if (state.value === 'paused' && !canResume.value) {
+      await disconnect()
+    } else if (state.value !== 'disconnected') {
+      await disconnect()
+      return
+    }
+    if (disposed) return
+    const attempt = epoch
     const extension = (window as unknown as { chrome?: { runtime?: Extension } }).chrome?.runtime
     if (!extension?.sendMessage) throw new Error('请先安装 EasyJob 浏览器扩展，再刷新此页面。')
     const { data } = await request.post('/agent/browser', { conversationId: props.conversationId })
@@ -104,6 +126,16 @@ async function toggle() {
   } finally {
     busy.value = false
   }
+}
+
+async function focusTarget() {
+  if (!sessionId || !props.conversationId || busy.value) return
+  busy.value = true
+  try {
+    await request.post('/agent/browser/focus', { sessionId, conversationId: props.conversationId })
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '无法打开任务页'
+  } finally { busy.value = false }
 }
 
 async function authorize() {
@@ -147,7 +179,14 @@ function authExpired() {
 }
 
 watch(() => props.conversationId, (_, previous) => {
-  if (previous && sessionId) void disconnect().catch(() => {})
+  if (!previous || !sessionId) { void poll(); return }
+  if (state.value === 'paused' && canResume.value) {
+    epoch++
+    clearTimeout(timer)
+    sessionId = null
+    update('disconnected')
+    void poll()
+  } else void disconnect().catch(() => {}).finally(poll)
 })
 onMounted(() => {
   eventBus.on(EVENT_AUTH_EXPIRED, authExpired)
@@ -162,13 +201,14 @@ onUnmounted(() => {
   eventBus.off(EVENT_AUTH_EXPIRED, authExpired)
   eventBus.off(EVENT_AUTH_CHANGED, authChanged)
   window.removeEventListener('focus', refresh)
-  void disconnect().catch(() => {})
+  if (state.value !== 'paused' || !canResume.value) void disconnect().catch(() => {})
 })
 </script>
 
 <style scoped>
 .browser-control { padding: 6px 14px; font-size: 13px; }
 .browser-control-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.browser-target { max-width: min(240px, 65vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-control button { border: 1px solid currentColor; border-radius: 20px; padding: 4px 10px; background: transparent; color: inherit; cursor: pointer; }
 .browser-control button:disabled { opacity: .5; cursor: default; }
 </style>

@@ -9,6 +9,7 @@ from langchain_core.runnables.config import ensure_config, merge_configs
 from pydantic import ValidationError
 
 from app.config import get_llm, settings
+from app.services.traced_chat_model import model_message_text
 from app.security.capabilities import require_capability
 from app.services.logging_config import get_logger
 from app.services.observability import get_langfuse_callback
@@ -60,8 +61,8 @@ def _calls(response):
 def _content(response):
     if _calls(response):
         raise ToolTaskError('TOOL_CALL_PROTOCOL', '最终汇总仍返回工具调用，未将其作为成功答复')
-    content = response.content or ''
-    if not isinstance(content, str) or not content.strip():
+    content = model_message_text(response)
+    if not content.strip():
         raise RuntimeError('模型未产生有效内容')
     return content
 
@@ -107,8 +108,8 @@ async def _run_tool_agent_inner(
         if not calls:
             if pending:
                 raise ToolTaskError('TOOL_REPAIR_ABANDONED', '模型未修正失败的工具调用', repair_attempts=repairs)
-            if isinstance(response.content, str) and response.content.strip():
-                return response.content
+            if (content := model_message_text(response)).strip():
+                return content
             messages.append(HumanMessage(content='请基于以上信息，直接给出最终答复。不要再调用工具。'))
             ensure_request_budget(messages, output_tokens=settings.WORKER_OUTPUT_MAX_TOKENS)
             response = await llm.ainvoke(messages, config=config)

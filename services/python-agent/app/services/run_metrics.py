@@ -2,7 +2,7 @@
 from time import perf_counter
 import asyncio
 from langchain_core.callbacks import AsyncCallbackHandler
-from app.config import settings
+from app.config import active_llm_provider, settings
 from app.utils.token_utils import count_tokens
 from app.utils.context_budget import request_tokens
 
@@ -41,7 +41,8 @@ class RunMetrics(AsyncCallbackHandler):
     def reserve(self, key, input_tokens, kwargs):
         if key in self.reservations or key in self.finished: return
         params = kwargs.get('invocation_params') or {}
-        output = params.get('max_tokens') or params.get('max_completion_tokens') or settings.WORKER_OUTPUT_MAX_TOKENS
+        output = (params.get('max_tokens') or params.get('max_completion_tokens')
+                  or params.get('max_output_tokens') or settings.WORKER_OUTPUT_MAX_TOKENS)
         reservation = input_tokens + int(output) + 32
         if self.charged + sum(self.reservations.values()) + reservation > settings.RUN_TOTAL_TOKEN_BUDGET:
             raise RunTokenBudgetExceeded('本次运行累计 Token 预算不足，请缩小任务范围后重试')
@@ -51,14 +52,19 @@ class RunMetrics(AsyncCallbackHandler):
         # Use the same image-aware accounting as context admission. Serializing
         # content as text would tokenize the Base64 transport payload and reject
         # ordinary image follow-ups as if they had spent hundreds of thousands.
-        schemas = (kwargs.get('invocation_params') or {}).get('tools') or ()
-        input_tokens = sum(request_tokens(batch, schemas) for batch in messages)
-        self.reserve(str(run_id), input_tokens, kwargs)
-        self.calls.add(str(run_id))
         metadata = kwargs.get('metadata') or {}
         params = kwargs.get('invocation_params') or {}
+        schemas = params.get('tools') or ()
+        input_tokens = sum(request_tokens(batch, schemas) for batch in messages)
+        if active_llm_provider() == 'gemini':
+            projection = metadata.get('context_usage') or {}
+            budgeted = projection.get('total_tokens')
+            if type(budgeted) is int:
+                input_tokens = max(input_tokens, budgeted)
+        self.reserve(str(run_id), input_tokens, kwargs)
+        self.calls.add(str(run_id))
         self.estimates[str(run_id)] = {'call_id': str(run_id), 'estimated_input_tokens': input_tokens,
-            'estimator': 'cl100k_base:v1', 'model': params.get('model') or params.get('model_name') or settings.DEEPSEEK_MODEL,
+            'estimator': 'cl100k_base:v1', 'model': params.get('model') or params.get('model_name') or settings.ACTIVE_LLM_MODEL,
             'image_count': sum(isinstance(part, dict) and part.get('type') == 'image_url'
                 for batch in messages for message in batch for part in
                 (message.content if isinstance(message.content, list) else [])), 'schema_count': len(schemas)}
@@ -83,7 +89,7 @@ class RunMetrics(AsyncCallbackHandler):
         self.reserve(str(run_id), estimated, kwargs)
         params = kwargs.get('invocation_params') or {}
         self.estimates[str(run_id)] = {'call_id': str(run_id), 'estimated_input_tokens': estimated,
-            'estimator': 'cl100k_base:v1', 'model': params.get('model') or settings.DEEPSEEK_MODEL,
+            'estimator': 'cl100k_base:v1', 'model': params.get('model') or settings.ACTIVE_LLM_MODEL,
             'image_count': 0, 'schema_count': 0}
         self.calls.add(str(run_id))
         await self.checkpoint()
@@ -107,6 +113,8 @@ class RunMetrics(AsyncCallbackHandler):
         output_tokens = usage.get('output_tokens', usage.get('completion_tokens'))
         estimate = self.estimates.pop(key, None)
         if estimate:
+            if active_llm_provider() == 'gemini' and not (response.llm_output or {}).get('model_name'):
+                self.models.add(estimate['model'])
             self.calibration.append({**estimate, 'actual_input_tokens': input_tokens if type(input_tokens) is int else None,
                 'status': 'measured' if type(input_tokens) is int else 'missing',
                 'model': (response.llm_output or {}).get('model_name') or estimate['model']})

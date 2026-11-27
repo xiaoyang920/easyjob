@@ -118,7 +118,7 @@ const formRef = ref()
 const loading = ref(false)
 
 // 验证规则
-const validatePass = (rule: any, value: any, callback: any) => {
+const validatePass = (_rule: any, value: any, callback: any) => {
   if (value === '') {
     callback(new Error('请再次输入密码'))
   } else if (value !== formData.password) {
