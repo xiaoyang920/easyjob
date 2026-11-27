@@ -20,6 +20,10 @@ EasyJob 是一个技术博客平台。Java 服务负责博客业务、认证、�
 
 管理员进入「管理后台 → 社区数据」，选择日期范围和数据来源后点击「导出 Excel」。Blog 检查权限并查数，Excel 服务按页读取数据并填充「每日统计」工作表。前端通过 WebSocket 接收完成通知，断线时轮询，成功后通过鉴权接口下载。部署配置与验收命令见 [Excel 导出文档](docs/operations/excel-service.md)。
 
+## 持续集成
+
+每次推送或提交 PR 都会运行 [基础回归](.github/workflows/ci.yml)。服务、前端、浏览器扩展、部署或集成测试相关文件有改动时，还会运行 [完整联调](.github/workflows/integration.yml)，覆盖真实 MySQL、Excel 导出、浏览器、容器和 RPC。也可以在 GitHub 的 Actions 页面选择 **Integration and browser checks → Run workflow** 手动运行。
+
 ## 仓库目录
 
 | 路径 | 内容 |

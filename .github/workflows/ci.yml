@@ -13,20 +13,14 @@ jobs:
           java-version: '21'
           cache: maven
       - run: mvn -B -f services/gateway/pom.xml verify
-      - name: Verify routing configuration packaged in the gateway image
-        run: |
-          docker build -f deploy/Dockerfile.java --target gateway -t easyjob-ci-gateway .
-          container=$(docker create easyjob-ci-gateway)
-          trap 'docker rm "$container"' EXIT
-          docker cp "$container:/app/app.jar" "$RUNNER_TEMP/gateway-image.jar"
-          unzip -p "$RUNNER_TEMP/gateway-image.jar" BOOT-INF/classes/application.yml \
-            | diff - services/gateway/src/main/resources/application.yml
   java:
     runs-on: ubuntu-latest
     env:
       MAVEN_OPTS: >-
+        -Daether.connector.basic.threads=2
         -Daether.connector.http.retryHandler.count=6
-        -Daether.connector.http.retryHandler.interval=10000
+        -Daether.connector.http.retryHandler.interval=15000
+        -Daether.connector.http.retryHandler.intervalMax=120000
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -34,10 +28,16 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: mvn -B -f services/blog-service/pom.xml '-Dtest=!EasyjobApplicationTests' test
-      - run: mvn -B -f services/search-index-service/pom.xml verify
-      - run: mvn -B -f services/auth-service/pom.xml test
-      - run: mvn -B -f services/excel-service/pom.xml test
+      - run: mvn -B -ntp -f services/blog-service/pom.xml '-Dtest=!EasyjobApplicationTests' test
+      - run: mvn -B -ntp -f services/search-index-service/pom.xml verify
+      - run: mvn -B -ntp -f services/auth-service/pom.xml test
+      - run: mvn -B -ntp -f services/excel-service/pom.xml test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: java-test-reports
+          path: services/*/target/surefire-reports/
+          retention-days: 7
   frontend:
     runs-on: ubuntu-latest
     defaults:
@@ -92,39 +92,3 @@ jobs:
         env:
           EASYJOB_CHECKPOINT_REDIS_TEST: '1'
         run: python -m unittest discover -s tests -p test_checkpoint_store.py -v
-  agent-container:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build and verify the Gemini-enabled Agent image
-        run: |
-          docker build -f deploy/Dockerfile.agent --build-arg AGENT_REQUIREMENTS=requirements-gemini.txt -t easyjob-ci-agent .
-          docker run --rm --network none -e DEEPSEEK_API_KEY=offline-test-key -e GEMINI_API_KEY=offline-test-key \
-            easyjob-ci-agent python -c 'from app.config import available_chat_models, get_llm, use_llm_provider
-          assert set(available_chat_models()) == {"deepseek", "gemini"}
-          with use_llm_provider("gemini"):
-              assert get_llm().model == "gemini-4-hydrogen"'
-  rpc:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: services/python-agent/requirements.txt
-      - run: pip install -r services/python-agent/requirements.txt
-      - name: Real Dubbo Triple and Python gRPC interoperability
-        run: RPC_TEST_PYTHON="$(command -v python)" mvn -B -f services/blog-service/pom.xml -Dtest=RpcTransportTests,RpcInteropTests test
-      - name: Isolated RPC endpoint churn and fault load
-        run: python scripts/checks/rpc-stability-check.py --users 16 --seconds 5 --churn 64
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rpc-stability
-          path: logs/rpc-stability*

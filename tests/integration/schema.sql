@@ -187,6 +187,7 @@ CREATE TABLE `article_info` (
   `view_count` int DEFAULT '0' COMMENT '浏览次数',
   `like_count` int DEFAULT '0' COMMENT '点赞数',
   `collect_count` int DEFAULT '0' COMMENT '收藏数',
+  `coin_count` int NOT NULL DEFAULT 0 COMMENT '获投硬币总数',
   `comment_count` int DEFAULT '0' COMMENT '评论数',
   `share_count` int DEFAULT '0' COMMENT '分享数',
   `status` tinyint DEFAULT '0' COMMENT '状态：0-草稿 1-已发布 2-已下架 3-审核中',
