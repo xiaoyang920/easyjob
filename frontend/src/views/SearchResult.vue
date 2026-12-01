@@ -60,8 +60,8 @@
                 <img 
                   v-if="item.coverImage" 
                   v-lazyload="{
-                    src: getThumbUrl(getImageUrl(item.coverImage)) || getImageUrl(item.coverImage),
-                    fallback: getImageUrl(item.coverImage)
+                    src: getThumbUrl(articleCoverUrl(item.coverImage)) || articleCoverUrl(item.coverImage),
+                    fallback: articleCoverUrl(item.coverImage)
                   }"
                   alt="封面"
                   @error="handleCoverError($event, item.coverImage)"
@@ -144,13 +144,14 @@ import FollowButton from '@/components/FollowButton.vue'
 import ContentState from '@/components/ContentState.vue'
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { latestRequest } from '@/utils/latestRequest'
-import { notify, errorMessage } from '@/utils/feedback'
+import { errorMessage } from '@/utils/feedback'
 import SearchHighlight from '@/components/SearchHighlight.vue'
 import CoverPlaceholder from '@/components/CoverPlaceholder.vue'
 import { eventBus, EVENT_AUTH_CHANGED, EVENT_AUTH_EXPIRED } from '@/utils/eventBus'
 import { useRoute, useRouter } from 'vue-router'
 import request from '../utils/request'
-import { getThumbUrl } from '../utils/image'
+import { localCalendarDate } from '@/utils/displayDate'
+import { articleCoverUrl, getThumbUrl } from '../utils/image'
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
 
 const route = useRoute()
@@ -160,8 +161,6 @@ const keyword = ref('')
 const submittedKeyword = ref('')
 const searchError = ref('')
 const requests = latestRequest()
-const currentUserId = ref(localStorage.getItem('token') ? localStorage.getItem('userId') || '' : '')
-const followingIds = ref(new Set<string>())
 const results = ref<any[]>([])
 const loading = ref(false)
 const total = ref(0)
@@ -215,17 +214,6 @@ async function doSearch() {
   }
 }
 
-// 点击搜索
-function handleSearch() {
-  if (!keyword.value.trim()) return
-  currentPage.value = 1
-  if (String(route.query.keyword || '') === keyword.value.trim()) {
-    doSearch()
-    return
-  }
-  router.push({ path: '/search', query: { keyword: keyword.value.trim(), type: currentTab.value } })
-}
-
 // 切换标签
 function changeTab(tab: string) {
   if (currentTab.value === tab) return
@@ -250,35 +238,11 @@ function viewArticle(articleId: string) {
   window.open(`/article/${articleId}`, '_blank')
 }
 function viewUser(userId: string | number | undefined) {
-  console.log('点击查看用户, userId:', userId)
   if (!userId || userId === 'undefined' || userId === 'null') {
     console.warn('用户ID无效:', userId)
     return
   }
   router.push(`/user-space/${userId}`)
-}
-
-// 关注/取关
-async function toggleFollow(user: any) {
-  if (!localStorage.getItem('token')) { router.push({ path: '/', query: { login: 'true', redirect: route.fullPath } }); return }
-  const id = String(user.userId)
-  if (followingIds.value.has(id)) return
-  followingIds.value.add(id)
-  const actingUser = currentUserId.value
-  try {
-    const url = user.isFollowing 
-      ? `/user/${user.userId}/unfollow`
-      : `/user/${user.userId}/follow`
-
-    const res = await request.post(url)
-    if (res.code === 200) {
-      if (actingUser === currentUserId.value) user.isFollowing = !user.isFollowing
-    }
-  } catch (error) {
-    notify.error(errorMessage(error, '关注操作失败，请重试'))
-  } finally {
-    followingIds.value.delete(id)
-  }
 }
 
 // 去除HTML标签
@@ -288,12 +252,7 @@ function stripHtmlTags(str: string): string {
 }
 
 // 图片处理
-function getImageUrl(url: string | undefined): string {
-  if (!url) return ''
-  if (url.startsWith('http://') || url.startsWith('https://')) return url
-  if (url.startsWith('/uploads')) return url
-  return url
-}
+
 
 function handleCoverError(e: Event, originalCover?: string) {
   const target = e.target as HTMLImageElement
@@ -301,7 +260,7 @@ function handleCoverError(e: Event, originalCover?: string) {
 
   // 缩略图加载失败，回退到原图
   if (currentSrc.includes('/thumbnails/') && originalCover) {
-    target.src = getImageUrl(originalCover)
+    target.src = articleCoverUrl(originalCover)
     return
   }
 
@@ -321,7 +280,7 @@ function formatDate(dateStr: string): string {
   if (diff < 86400000) return Math.floor(diff / 3600000) + '小时前'
   if (diff < 2592000000) return Math.floor(diff / 86400000) + '天前'
 
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  return localCalendarDate(date)
 }
 
 // 监听路由变化
@@ -334,7 +293,6 @@ watch(() => [route.query.keyword, route.query.type], ([newKeyword, type]) => {
 }, { immediate: true })
 
 function authChanged() {
-  currentUserId.value = localStorage.getItem('token') ? localStorage.getItem('userId') || '' : ''
   if (currentTab.value === 'user') doSearch()
 }
 eventBus.on(EVENT_AUTH_CHANGED, authChanged)

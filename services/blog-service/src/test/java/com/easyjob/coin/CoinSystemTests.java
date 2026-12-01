@@ -1,6 +1,7 @@
 package com.easyjob.coin;
 
 import com.easyjob.agent.component.ArticleIndexPublisher;
+import com.easyjob.controller.ReadingController;
 import com.easyjob.entity.Article;
 import com.easyjob.entity.UserAction;
 import com.easyjob.exception.BusinessException;
@@ -10,11 +11,16 @@ import com.easyjob.mapper.GrowthMapper;
 import com.easyjob.mapper.ReadingGrowthMapper;
 import com.easyjob.mapper.UserActionMapper;
 import com.easyjob.mapper.UserMapper;
+import com.easyjob.service.ReadingGrowthService;
+import com.easyjob.service.ReadingGrowthService.HeartbeatResult;
 import com.easyjob.service.impl.NotificationServiceImpl;
+import com.easyjob.utils.UserContext;
+import com.easyjob.vo.ResponseVO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
@@ -55,6 +61,7 @@ class CoinSystemTests {
         CoinTaskService service = new CoinTaskService(mapper, accountService, fixed);
 
         when(mapper.lockAccount(10L)).thenReturn(Map.of("user_id", 10L, "current_coin_count", 5, "total_coin_count", 5, "status", Boolean.TRUE));
+        when(mapper.findDailyReadMillis(10L, LocalDate.of(2026, 11, 24))).thenReturn(15_000L);
         when(mapper.lockCheckinStat(10L)).thenReturn(Map.of(
                 "user_id", 10L,
                 "last_checkin_date", LocalDate.of(2026, 11, 23),
@@ -84,6 +91,111 @@ class CoinSystemTests {
         assertEquals(true, replay.get("alreadyCheckedIn"));
         assertEquals(0, replay.get("rewardCoins"));
         assertEquals(8, replay.get("balance"));
+    }
+
+    @Test
+    void checkinAndDailyClaimBothRequireFifteenSecondsOfReading() {
+        CoinMapper mapper = mock(CoinMapper.class);
+        CoinAccountService accountService = new CoinAccountService(mapper);
+        Clock fixed = Clock.fixed(Instant.parse("2026-11-24T04:00:00Z"), ZoneOffset.UTC);
+        CoinTaskService service = new CoinTaskService(mapper, accountService, fixed);
+
+        when(mapper.lockAccount(10L)).thenReturn(Map.of("user_id", 10L, "current_coin_count", 5, "total_coin_count", 5, "status", Boolean.TRUE));
+        when(mapper.lockCheckinStat(10L)).thenReturn(null);
+        when(mapper.findCheckinStat(10L)).thenReturn(null);
+        LocalDate day = LocalDate.of(2026, 11, 24);
+        when(mapper.findDailyReadMillis(10L, day)).thenReturn(14_999L);
+
+        assertFalse(service.isAutoCheckinEligible(10L, day));
+        BusinessException directErr = assertThrows(BusinessException.class, () -> service.checkin(10L));
+        assertEquals(409, directErr.getCode());
+        BusinessException claimErr = assertThrows(BusinessException.class, () -> service.claimTask(10L, "DAILY_CHECKIN"));
+        assertEquals(409, claimErr.getCode());
+        verify(mapper, never()).creditCoins(anyLong(), anyInt());
+
+        when(mapper.findDailyReadMillis(10L, day)).thenReturn(15_000L);
+        assertTrue(service.isAutoCheckinEligible(10L, day));
+    }
+
+    @Test
+    void autoCheckinKeepsTheReadingDayAfterMidnightAndStopsQueryingOnceSettled() {
+        CoinMapper mapper = mock(CoinMapper.class);
+        Clock afterMidnight = Clock.fixed(Instant.parse("2026-11-24T16:00:01Z"), ZoneOffset.UTC);
+        CoinTaskService service = new CoinTaskService(mapper, new CoinAccountService(mapper), afterMidnight);
+        LocalDate readDay = LocalDate.of(2026, 11, 24);
+        LocalDate nextDay = readDay.plusDays(1);
+        when(mapper.lockAccount(10L)).thenReturn(Map.of("current_coin_count", 5, "status", true));
+        when(mapper.findDailyReadMillis(10L, readDay)).thenReturn(15_000L);
+        when(mapper.insertTaskClaim(eq(10L), eq("DAILY_CHECKIN"), eq(readDay.toString()), eq(1), anyString()))
+                .thenReturn(1);
+        when(mapper.creditCoins(10L, 1)).thenReturn(1);
+
+        assertTrue(service.isAutoCheckinEligible(10L, readDay));
+        Map<String, Object> result = service.checkinForReadingDay(10L, readDay);
+        assertEquals(1, result.get("rewardCoins"));
+        verify(mapper).upsertCheckinStat(10L, readDay, 1, 1, 1);
+        verify(mapper, never()).findDailyReadMillis(10L, nextDay);
+
+        when(mapper.findCheckinStat(10L)).thenReturn(Map.of("last_checkin_date", readDay));
+        assertFalse(service.isAutoCheckinEligible(10L, readDay));
+        clearInvocations(mapper);
+        assertFalse(service.isAutoCheckinEligible(10L, readDay));
+        verifyNoInteractions(mapper);
+
+        when(mapper.findDailyReadMillis(10L, nextDay)).thenReturn(15_000L);
+        assertTrue(service.isAutoCheckinEligible(10L, nextDay));
+    }
+
+    @Test
+    void delayedAutoCheckinCannotOverwriteAStreakThatAlreadyAdvanced() {
+        CoinMapper mapper = mock(CoinMapper.class);
+        CoinTaskService service = new CoinTaskService(mapper, new CoinAccountService(mapper));
+        LocalDate readDay = LocalDate.of(2026, 11, 24);
+        when(mapper.lockAccount(10L)).thenReturn(Map.of("current_coin_count", 6, "status", true));
+        when(mapper.lockCheckinStat(10L)).thenReturn(Map.of("last_checkin_date", readDay.plusDays(1),
+                "current_streak", 2, "longest_streak", 7, "total_days", 8));
+
+        Map<String, Object> result = service.checkinForReadingDay(10L, readDay);
+        assertEquals(0, result.get("rewardCoins"));
+        assertEquals(2, result.get("currentStreak"));
+        verify(mapper, never()).insertTaskClaim(anyLong(), anyString(), anyString(), anyInt(), anyString());
+        verify(mapper, never()).upsertCheckinStat(anyLong(), any(), anyInt(), anyInt(), anyInt());
+    }
+
+    @Test
+    void committedReadingSurvivesFailedCheckinAndRetryUsesTheSameDay() {
+        ReadingGrowthService growth = mock(ReadingGrowthService.class);
+        CoinTaskService tasks = mock(CoinTaskService.class);
+        ReadingController controller = new ReadingController(growth, tasks);
+        LocalDate readDay = LocalDate.of(2026, 11, 24);
+
+        Map<String, Object> progress = Map.of("level", 0, "totalSeconds", 15L, "creditedSeconds", 15L);
+        Map<String, Object> replay = Map.of("level", 0, "totalSeconds", 15L, "creditedSeconds", 0);
+        when(growth.heartbeat(10L, "sid-1", 1L, true)).thenReturn(
+                new HeartbeatResult(progress, readDay), new HeartbeatResult(replay, readDay));
+        when(tasks.isAutoCheckinEligible(10L, readDay)).thenReturn(true);
+        Map<String, Object> reward = Map.of("alreadyCheckedIn", false, "rewardCoins", 1, "streakBonus", 0, "currentStreak", 2, "balance", 6);
+        when(tasks.checkinForReadingDay(10L, readDay))
+                .thenThrow(new BusinessException(403, "账号已被禁用")).thenReturn(reward);
+
+        UserContext.setUserId(10L);
+        try {
+            ResponseVO<?> isolated = controller.beat(new ReadingController.Beat("sid-1", 1L, true));
+            assertEquals(progress, isolated.getData());
+
+            ResponseVO<?> ok = controller.beat(new ReadingController.Beat("sid-1", 1L, true));
+            Map<?, ?> data = (Map<?, ?>) ok.getData();
+            assertEquals(15L, data.get("totalSeconds"));
+            assertEquals(0, data.get("creditedSeconds"));
+            assertEquals(reward, data.get("autoCheckin"));
+
+            InOrder order = inOrder(growth, tasks);
+            order.verify(growth).heartbeat(10L, "sid-1", 1L, true);
+            order.verify(tasks).isAutoCheckinEligible(10L, readDay);
+            order.verify(tasks).checkinForReadingDay(10L, readDay);
+        } finally {
+            UserContext.clear();
+        }
     }
 
     @Test

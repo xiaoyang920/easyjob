@@ -2,13 +2,14 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.easyjob.mapper.ArticleTagMapper">
     
-    <!-- 根据标签名查询标签 -->
-    <select id="selectByTagName" resultType="com.easyjob.entity.ArticleTag">
-        SELECT tag_id, tag_name, use_count, create_time
-        FROM article_tag
-        WHERE tag_name = #{tagName}
-        LIMIT 1
-    </select>
+    <insert id="ensureTags">
+        INSERT INTO article_tag (tag_name, use_count)
+        VALUES
+        <foreach collection="names" item="name" separator=",">
+            (#{name}, 0)
+        </foreach>
+        ON DUPLICATE KEY UPDATE use_count = article_tag.use_count
+    </insert>
     
     <!-- 搜索标签（用于联想） -->
     <select id="searchTags" resultType="com.easyjob.vo.TagVO">
@@ -37,18 +38,11 @@
         ORDER BY r.id ASC
     </select>
     
-    <!-- 增加标签使用次数 -->
-    <update id="increaseUseCount">
-        UPDATE article_tag
-        SET use_count = use_count + 1
-        WHERE tag_id = #{tagId}
-    </update>
-    
-    <!-- 减少标签使用次数 -->
-    <update id="decreaseUseCount">
-        UPDATE article_tag
-        SET use_count = GREATEST(use_count - 1, 0)
-        WHERE tag_id = #{tagId}
+    <update id="changeArticleTagCounts">
+        UPDATE article_tag t
+        JOIN article_tag_relation r ON r.tag_id = t.tag_id
+        SET t.use_count = GREATEST(COALESCE(t.use_count, 0) + #{delta}, 0)
+        WHERE r.article_id = #{articleId}
     </update>
     
 </mapper>

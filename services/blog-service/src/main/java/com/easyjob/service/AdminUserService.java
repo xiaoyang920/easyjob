@@ -20,7 +20,7 @@ import java.util.Map;
 /** Explicit management fields; account credentials are never read or returned here. */
 @Service @RequiredArgsConstructor @Slf4j
 public class AdminUserService {
-    @org.springframework.beans.factory.annotation.Value("${easyjob.auth.enabled:false}")private boolean unified;
+    @org.springframework.beans.factory.annotation.Value("${easyjob.auth.enabled:true}")private boolean unified;
     private final AdminUserMapper store;
     private final AdminConsoleService admin;
     private final ReadingGrowthService growth;

@@ -2,12 +2,16 @@ package com.easyjob.service;
 
 import com.easyjob.exception.BusinessException;
 import com.easyjob.vo.DecorationSpec.ImageRule;
+import com.luciad.imageio.webp.WebPWriteParam;
 import lombok.extern.slf4j.Slf4j;
 import net.coobird.thumbnailator.Thumbnails;
+import net.coobird.thumbnailator.util.exif.ExifFilterUtils;
+import net.coobird.thumbnailator.util.exif.Orientation;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import javax.imageio.ImageIO;
+import javax.imageio.IIOImage;
 import javax.imageio.ImageWriteParam;
 import javax.imageio.ImageWriter;
 import javax.imageio.stream.MemoryCacheImageOutputStream;
@@ -26,6 +30,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.awt.Graphics2D;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -61,7 +66,7 @@ public class FileStorageService {
             throw new IllegalArgumentException("Invalid image storage limits");
     }
 
-    private record Image(BufferedImage pixels, String format) {}
+    private record Image(BufferedImage pixels, String format, byte[] animation) {}
 
     /** A checked decoration image. {@code pixels} is only decoded for static rules, which are re-encoded. */
     private record Decoration(String format, int width, int height, BufferedImage pixels) {}
@@ -69,27 +74,49 @@ public class FileStorageService {
     /** A decoration image already stored on the server, with the dimensions read from the file. */
     public record StoredImage(String url, int width, int height) {}
 
-    private Image validate(MultipartFile file) throws IOException {
+    private Image validate(MultipartFile file, boolean preserveAnimation) throws IOException {
         if (file == null || file.isEmpty()) throw new BusinessException("请选择要上传的文件");
         if (file.getSize() > 15L * 1024 * 1024) throw new BusinessException("文件大小不能超过15MB");
         String extension = extension(file.getOriginalFilename());
         if (!FORMATS.contains(extension)) throw new BusinessException("只支持 jpg、jpeg、png、gif、webp 图片");
+        if (extension.equals("jpeg")) {
+            try (InputStream input = file.getInputStream()) {
+                return new Image(decode(input, extension, null), extension, null);
+            }
+        }
+        byte[] data = file.getBytes();
+        String format = signature(data);
+        if (!format.equals(extension)) throw new BusinessException("图片内容与文件扩展名不一致");
+        int[] size = dimensions(data, format);
+        checkBounds(size[0], size[1]);
+        UploadImageContainer.Inspection inspection = UploadImageContainer.inspect(data, format, size[0], size[1]);
+        if (preserveAnimation && inspection.animation() != null)
+            return new Image(null, format, inspection.animation());
+        BufferedImage pixels = decode(new ByteArrayInputStream(data), format, inspection);
+        return new Image(pixels, format, null);
+    }
+
+    private BufferedImage decode(InputStream input, String extension, UploadImageContainer.Inspection inspection) throws IOException {
         // Inspect dimensions before allocating the raster; a MIME header does not prove the format.
-        try (InputStream input = file.getInputStream(); ImageInputStream stream = ImageIO.createImageInputStream(input)) {
+        try (ImageInputStream stream = ImageIO.createImageInputStream(input)) {
             if (stream == null) throw new BusinessException("无法解析图片文件");
             Iterator<ImageReader> readers = ImageIO.getImageReaders(stream);
             if (!readers.hasNext()) throw new BusinessException("无法解析图片文件");
             ImageReader reader = readers.next();
             try {
-                reader.setInput(stream, true, true);
                 String format = reader.getFormatName().toLowerCase(Locale.ROOT);
                 if (format.equals("jpg")) format = "jpeg";
                 if (!FORMATS.contains(format) || !format.equals(extension)) throw new BusinessException("图片内容与文件扩展名不一致");
+                Orientation orientation = inspection == null ? UploadImageContainer.jpegOrientation(stream) : inspection.orientation();
+                reader.setInput(stream, true, true);
                 int w = reader.getWidth(0), h = reader.getHeight(0);
                 checkBounds(w, h);
                 BufferedImage pixels = reader.read(0);
                 if (pixels == null) throw new BusinessException("无法解析图片文件");
-                return new Image(pixels, format);
+                if (inspection != null && inspection.transparentColor() != null && !pixels.getColorModel().hasAlpha())
+                    pixels = applyTransparentColor(pixels, inspection.transparentColor());
+                return orientation == null || orientation == Orientation.TOP_LEFT
+                        ? pixels : ExifFilterUtils.getFilterForOrientation(orientation).apply(pixels);
             } finally { reader.dispose(); }
         }
     }
@@ -146,7 +173,7 @@ public class FileStorageService {
         ByteBuffer buffer = ByteBuffer.wrap(data);
         switch (format) {
             case "png" -> {
-                if (!startsWith(data, 12, "IHDR")) throw new BusinessException("图片数据不完整");
+                if (data.length < 33 || !startsWith(data, 12, "IHDR")) throw new BusinessException("图片数据不完整");
                 return new int[]{buffer.getInt(16), buffer.getInt(20)};
             }
             case "gif" -> {
@@ -294,25 +321,30 @@ public class FileStorageService {
         Path target = null;
         boolean created = false;
         try {
-            Image image = validate(file);
-            String extension = category.equals("ai-chat") || image.format().equals("jpeg") ? "jpg" : image.format();
+            boolean vision = category.equals("ai-chat");
+            Image image = validate(file, !vision);
+            String format = vision ? "jpeg" : image.animation() == null && image.format().equals("gif") ? "png" : image.format();
+            String extension = format.equals("jpeg") ? "jpg" : format;
             String relative = category + "/" + uid + "/" + LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy/MM/dd"))
                     + "/" + UUID.randomUUID().toString().replace("-", "") + "." + extension;
             target = root.resolve(relative);
             prepareParent(target);
             Files.createFile(target);
             created = true;
-            if (category.equals("ai-chat")) {
-                BufferedImage rgb = new BufferedImage(image.pixels().getWidth(), image.pixels().getHeight(), BufferedImage.TYPE_INT_RGB);
-                Graphics2D g = rgb.createGraphics();
-                try { g.setColor(Color.WHITE); g.fillRect(0, 0, rgb.getWidth(), rgb.getHeight()); g.drawImage(image.pixels(), 0, 0, null); }
-                finally { g.dispose(); }
-                Thumbnails.of(rgb).size(1920, 1920).outputQuality(quality).outputFormat("jpeg").toFile(target.toFile());
-            } else file.transferTo(target);
+            BufferedImage pixels = image.pixels();
+            if (image.animation() != null) {
+                Files.write(target, image.animation());
+            } else {
+                int edge = maxDisplayEdge(category);
+                pixels = fit(pixels, edge, edge);
+                try (OutputStream output = Files.newOutputStream(target)) {
+                    writeImage(pixels, format, vision ? quality : .88f, format.equals("webp"), output);
+                }
+            }
             LinkedHashMap<String, String> result = new LinkedHashMap<String,String>();
             result.put("url", prefix + relative); result.put("path", relative);
             result.put("fileName", file.getOriginalFilename());
-            String thumb = thumbnail(target, relative, category);
+            String thumb = pixels == null ? null : thumbnail(pixels, relative, category);
             if (thumb != null) result.put("thumbUrl", thumb);
             return result;
         } catch (IOException | RuntimeException ex) {
@@ -331,19 +363,67 @@ public class FileStorageService {
         if (!target.getParent().toRealPath().startsWith(root.toRealPath())) throw new BusinessException(403, "文件目录无效");
     }
 
-    private String thumbnail(Path original, String relative, String category) {
+    private static int maxDisplayEdge(String category) {
+        return switch (category) {
+            case "avatars" -> 512;
+            case "covers" -> 1600;
+            case "ai-chat" -> 1920;
+            default -> 2048;
+        };
+    }
+
+    private static BufferedImage fit(BufferedImage pixels, int width, int height) throws IOException {
+        if (pixels.getWidth() <= width && pixels.getHeight() <= height) return pixels;
+        return Thumbnails.of(pixels).size(width, height).asBufferedImage();
+    }
+
+    private static BufferedImage onWhite(BufferedImage pixels) {
+        if (pixels.getType() == BufferedImage.TYPE_INT_RGB) return pixels;
+        BufferedImage rgb = new BufferedImage(pixels.getWidth(), pixels.getHeight(), BufferedImage.TYPE_INT_RGB);
+        Graphics2D brush = rgb.createGraphics();
+        try {
+            brush.setColor(Color.WHITE);
+            brush.fillRect(0, 0, rgb.getWidth(), rgb.getHeight());
+            brush.drawImage(pixels, 0, 0, null);
+        } finally {
+            brush.dispose();
+        }
+        return rgb;
+    }
+
+    private static void writeImage(BufferedImage pixels, String format, float quality, boolean lossless, OutputStream output) throws IOException {
+        Iterator<ImageWriter> writers = ImageIO.getImageWritersByFormatName(format);
+        if (!writers.hasNext()) throw new IOException("No " + format + " encoder available");
+        ImageWriter writer = writers.next();
+        try (MemoryCacheImageOutputStream stream = new MemoryCacheImageOutputStream(output)) {
+            ImageWriteParam options = writer.getDefaultWriteParam();
+            if (!format.equals("png")) {
+                options.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+                if (format.equals("webp")) options.setCompressionType(options.getCompressionTypes()[
+                        lossless ? WebPWriteParam.LOSSLESS_COMPRESSION : WebPWriteParam.LOSSY_COMPRESSION]);
+                options.setCompressionQuality(quality);
+            }
+            writer.setOutput(stream);
+            writer.write(null, new IIOImage(format.equals("jpeg") ? onWhite(pixels) : pixels, null, null), options);
+        } finally {
+            writer.dispose();
+        }
+    }
+
+    private String thumbnail(BufferedImage original, String relative, String category) {
         if (!SPACE_BANNERS.equals(category) && !thumbnails.contains(category)) return null;
         Path target = root.resolve("thumbnails/" + relative.replaceFirst("\\.[^.]+$", ".webp"));
+        boolean created = false;
         try {
             prepareParent(target);
-            BufferedImage scaled = Thumbnails.of(original.toFile()).width(thumbnailWidth).asBufferedImage();
-            if (!ImageIO.write(scaled, "webp", target.toFile()) || !Files.isRegularFile(target) || Files.size(target) == 0) {
-                Files.deleteIfExists(target);
-                return null;
+            BufferedImage scaled = fit(original, thumbnailWidth, original.getHeight());
+            try (OutputStream output = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+                created = true;
+                writeImage(scaled, "webp", quality, false, output);
             }
             return prefix + root.relativize(target).toString().replace('\\', '/');
         } catch (IOException | RuntimeException ex) {
-            try { Files.deleteIfExists(target); } catch (IOException ignored) { /* Original remains valid. */ }
+            if (created) try { Files.deleteIfExists(target); } catch (IOException ignored) { /* Original remains valid. */ }
             log.warn("Thumbnail unavailable; original retained", ex);
             return null;
         }
@@ -355,23 +435,8 @@ public class FileStorageService {
 
     public byte[] prepareSpaceBanner(MultipartFile file) {
         try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            BufferedImage image = validate(file).pixels();
-            if (image.getWidth() > 2560 || image.getHeight() > 2560) {
-                image = Thumbnails.of(image).size(2560, 2560).asBufferedImage();
-            }
-            Iterator<ImageWriter> writers = ImageIO.getImageWritersByFormatName("webp");
-            if (!writers.hasNext()) throw new IOException("No WebP encoder available");
-            ImageWriter writer = writers.next();
-            try (MemoryCacheImageOutputStream stream = new MemoryCacheImageOutputStream(output)) {
-                ImageWriteParam options = writer.getDefaultWriteParam();
-                options.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
-                options.setCompressionType(options.getCompressionTypes()[0]);
-                options.setCompressionQuality(0.94f);
-                writer.setOutput(stream);
-                writer.write(null, new javax.imageio.IIOImage(image, null, null), options);
-            } finally {
-                writer.dispose();
-            }
+            BufferedImage image = fit(validate(file, false).pixels(), 2560, 2560);
+            writeImage(image, "webp", .94f, false, output);
             return output.toByteArray();
         } catch (IOException error) {
             throw new BusinessException("头图处理失败，请更换图片后重试", error);
@@ -384,11 +449,13 @@ public class FileStorageService {
         Path target = root.resolve(relative);
         boolean created = false;
         try {
+            BufferedImage pixels = ImageIO.read(new ByteArrayInputStream(image));
+            if (pixels == null) throw new IOException("Could not decode the reviewed space banner");
             prepareParent(target);
             Files.createFile(target);
             created = true;
             Files.write(target, image);
-            String thumb = thumbnail(target, relative, SPACE_BANNERS);
+            String thumb = thumbnail(pixels, relative, SPACE_BANNERS);
             if (thumb == null) throw new IOException("Could not encode space banner thumbnail");
             return Map.of("url", prefix + relative, "path", relative, "thumbUrl", thumb);
         } catch (IOException error) {

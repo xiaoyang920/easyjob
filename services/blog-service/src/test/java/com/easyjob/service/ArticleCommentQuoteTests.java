@@ -28,6 +28,7 @@ class ArticleCommentQuoteTests {
         UserContext.setUserId(7L); service=new ArticleCommentServiceImpl();
         comments=mock(ArticleCommentMapper.class); articles=mock(ArticleMapper.class);
         anchors=mock(ArticleCommentAnchorService.class); access=mock(ArticleAccessService.class);
+        doCallRealMethod().when(access).requireReadablePublished(nullable(Article.class), anyLong());
         UserMapper users=mock(UserMapper.class); User user=new User(); user.setUserId(7L); user.setNickName("Reader");
         when(users.selectById(7L)).thenReturn(user);
         ReflectionTestUtils.setField(service,"articleCommentMapper",comments);

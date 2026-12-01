@@ -3,6 +3,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.stereotype.Component;
 import org.springframework.util.CollectionUtils;
 
@@ -63,7 +64,7 @@ public class RedisUtils {
      *
      * @param key   键
      * @param value 值
-     * @param time  时间(秒) time要大于0 如果time小于等于0 将设置无限期
+     * @param time 毫秒。小于等于 0 时设置为永久有效。
      * @return true成功 false 失败
      */
     public boolean setex(String key, Object value, long time) {
@@ -87,7 +88,7 @@ public class RedisUtils {
             }
             return true;
         } catch (Exception e) {
-            e.printStackTrace();
+            logger.error("设置 Redis 过期时间失败", e);
             return false;
         }
     }
@@ -106,7 +107,7 @@ public class RedisUtils {
             }
             return true;
         } catch (Exception e) {
-            e.printStackTrace();
+            logger.error("写入 Redis 列表失败", e);
             return false;
         }
     }
@@ -116,7 +117,7 @@ public class RedisUtils {
             Long remove = redisTemplate.opsForList().remove(key, 1, value);
             return remove;
         } catch (Exception e) {
-            e.printStackTrace();
+            logger.error("从 Redis 列表移除元素失败", e);
             return 0;
         }
     }
@@ -129,7 +130,7 @@ public class RedisUtils {
             }
             return true;
         } catch (Exception e) {
-            e.printStackTrace();
+            logger.error("批量写入 Redis 列表失败", e);
             return false;
         }
     }
@@ -138,7 +139,7 @@ public class RedisUtils {
         try {
             return redisTemplate.opsForList().rightPop(key);
         } catch (Exception e) {
-            e.printStackTrace();
+            logger.error("从 Redis 列表尾部取出元素失败", e);
             return null;
         }
     }
@@ -168,13 +169,17 @@ public class RedisUtils {
 
 
     public Set<String> getByKeyPrefix(String keyPrifix) {
-        Set<String> keyList = redisTemplate.keys(keyPrifix + "*");
-        return keyList;
+        Set<String> keys = new HashSet<>();
+        try (var cursor = redisTemplate.scan(ScanOptions.scanOptions().match(keyPrifix + "*").count(256).build())) {
+            cursor.forEachRemaining(keys::add);
+        }
+        return keys;
     }
 
 
     public Map<String, Object> getBatch(String keyPrifix) {
-        Set<String> keySet = redisTemplate.keys(keyPrifix + "*");
+        Set<String> keySet = getByKeyPrefix(keyPrifix);
+        if (keySet.isEmpty()) return Map.of();
         List<String> keyList = new ArrayList<>(keySet);
         List<Object> keyValueList = redisTemplate.opsForValue().multiGet(keyList);
         Map<String, Object> resultMap = new HashMap<>();

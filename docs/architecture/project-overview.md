@@ -36,21 +36,22 @@
 
 统一认证模式先应用增量迁移 029、030，执行 `python scripts/prepare-local.py` 生成忽略目录内的持久化密钥与配置，再构建 `services/blog-service/pom.xml`、`services/auth-service/pom.xml` 和 `services/gateway/pom.xml`。本地启动脚本会启动认证中心 `:8081`。外部 Token 由 Auth 私钥签发，网关通过 JWKS 验签并查询会话状态；Blog 接收带签名的内部身份。切换后旧登录需重新登录，详细流程见 [统一认证运行说明](unified-auth-service.md)。下方旧共享密钥配置仅用于显式旧模式，不能作为新模式的登录凭证。
 
-浏览器通过独立网关访问 Java 的 HTTP/SSE/WebSocket 接口。网关通过 **Consul** 发现 Java；Java 与 Python 通过 Consul 获取健康实例，使用 **Dubbo 3 Triple + gRPC / Protobuf** 双向通信，共享契约在 `contracts/easyjob_rpc.proto`。数据库仍在同一个 MySQL 实例，运行时代码按服务管理各自表，不跨服务直接读写。边界、部署参数及故障行为见 [服务拆分说明](service-boundaries.md)。
+浏览器通过独立网关访问 Java 的 HTTP/SSE/WebSocket 接口。网关通过 **Nacos** 发现 Java；Java 与 Python 通过 Nacos 获取健康实例，使用 **Dubbo 3 Triple + gRPC / Protobuf** 双向通信，共享契约在 `contracts/easyjob_rpc.proto`。数据库仍在同一个 MySQL 实例，运行时代码按服务管理各自表，不跨服务直接读写。边界、部署参数及故障行为见 [服务拆分说明](service-boundaries.md)。
 
 默认内部端口：Python `127.0.0.1:50051`、Java `127.0.0.1:20881`。两端使用同一个 `AGENT_SERVICE_KEY` 校验服务身份，用户身份由 Java 登录态提供。跨机器部署需配置 `AGENT_RPC_TARGET`、`BLOG_RPC_TARGET` 和监听地址，并使用受控内网及 TLS 终止代理；默认没有启用传输加密。不要把内部端口公开到互联网。
 
 迁移范围包括聊天、停止恢复、事件重放、历史分页、记忆管理、公开文章查询、草稿保存、推荐画像及后台指标。草稿保存采用 Agent 持久化意图、短期签名许可与 Java 本地事务回执，网络超时后查询回执确认结果。RPC 写操作没有自动重试，也不会在失败时自动切换 HTTP。关闭页面只断开事件订阅；保存已开始时停止按钮显示“正在保存”，完成后可在草稿箱查看。
 
-修改契约后执行 `python scripts/generate-rpc.py` 更新 Python 文件；Maven 构建自动生成 Java 文件。`python scripts/generate-rpc.py --check` 检查生成文件一致性。设置 `RPC_TEST_PYTHON` 为 Python 可执行文件路径后运行 `mvn -f services/blog-service/pom.xml -Dtest=RpcTransportTests,RpcInteropTests test`，可验证真实双向通信，无需数据库或模型密钥。CI 同样执行该测试。
+修改契约后执行 `python scripts/generate-rpc.py` 更新 Python 文件；Maven 构建自动生成 Java 文件。`python scripts/generate-rpc.py --check` 检查生成文件一致性。设置 `RPC_TEST_PYTHON` 为 Python 可执行文件路径后运行 `mvn -pl services/blog-service -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=RpcTransportTests,RpcInteropTests test`，可验证真实双向通信，无需数据库或模型密钥。CI 同样执行该测试。
 
-服务拆分模式使用 Triple，Python 的受认证 HTTP 入口保留供诊断与兼容调用。启用 Consul 时必须启用两端 RPC，不要将 `AGENT_INTERNAL_TRANSPORT` 切为 HTTP 或关闭 `AGENT_RPC_ENABLED`。
+服务拆分模式使用 Triple，Python 的受认证 HTTP 入口保留供诊断与兼容调用。启用 Nacos 时必须启用两端 RPC，不要将 `AGENT_INTERNAL_TRANSPORT` 切为 HTTP 或关闭 `AGENT_RPC_ENABLED`。
 
-先启动依赖服务和 Consul 并准备业务数据库，再分别启动服务（手动运行需为两端设置 `SERVICE_DISCOVERY_ENABLED=true`）：
+先启动依赖服务和 Nacos 并准备业务数据库，再分别启动服务（手动运行需为两端设置 `SERVICE_DISCOVERY_ENABLED=true`）：
 
 ```sh
 # 项目根目录，启动 Blog
-mvn -f services/blog-service/pom.xml spring-boot:run
+mvn -pl services/blog-service -am -DskipTests package
+java -jar services/blog-service/target/easyjob-0.0.1-SNAPSHOT.jar
 
 # python-agent 目录，先创建并激活虚拟环境
 pip install -r requirements.txt
@@ -65,7 +66,7 @@ npm ci
 npm run dev
 ```
 
-前端为 `http://127.0.0.1:3000`，网关为 `8090`，Java 为 `8080`，Python 为 `8000`，Consul 为 `8500`。Vite 将 `/api`、`/uploads` 与 WebSocket 代理到网关。
+前端为 `http://127.0.0.1:3000`，网关为 `8090`，Java 为 `8080`，Python 为 `8000`，Nacos 客户端端口为 `8848` 和 `9848`。Vite 将 `/api`、`/uploads` 与 WebSocket 代理到网关。
 
 ### Windows 一键启动
 
@@ -75,7 +76,7 @@ npm run dev
 
 Agent 新运行按命名空间保留最新恢复点，兼容旧运行的完整检查点；并发恢复、审批与按状态清理说明见 [Checkpoint 存储](../agent/runtime/checkpoint-storage.md)。
 
-本机直接双击项目根目录的 **`启动项目.cmd`**。它会启动或复用 MySQL、缓存 Redis、Checkpoint Redis、Consul、Elasticsearch、RabbitMQ、Java、Python、网关和前端，全部检查通过后打开 `http://127.0.0.1:3000`。已有数据库本次升级先执行 `python scripts/migrations/migrate-service-boundaries.py` 应用增量迁移 021。
+本机直接双击项目根目录的 **`启动项目.cmd`**。它会启动或复用 MySQL、缓存 Redis、Checkpoint Redis、Nacos、Elasticsearch、RabbitMQ、Java、Python、网关和前端，全部检查通过后打开 `http://127.0.0.1:3000`。已有数据库本次升级先执行 `python scripts/migrations/migrate-service-boundaries.py` 应用增量迁移 021。
 
 第一次准备环境时仍需安装上述软件、创建 Python 虚拟环境并安装依赖、执行 `npm ci`、填写 Java/Python 本地配置并准备业务数据库。启动脚本使用本机现有安装目录；其他电脑可在 `scripts/start-local.ps1` 的参数中指定实际路径。缺少的 `temp/application-runtime.yml` 会由现有本地配置生成，已有配置保持原样，密码和密钥不打印到终端。
 
@@ -104,7 +105,7 @@ Python 离线单元测试需在进程环境中将 `DEEPSEEK_API_KEY`、`ZHIPUAI_
 
 ```sh
 # 根目录；排除需要实际依赖服务的启动测试
-mvn -f services/blog-service/pom.xml "-Dtest=!EasyjobApplicationTests" test
+mvn -pl services/blog-service -am -Dsurefire.failIfNoSpecifiedTests=false "-Dtest=!EasyjobApplicationTests" test
 
 # frontend 目录
 npm test

@@ -6,9 +6,12 @@ import com.easyjob.agent.component.ArticleIndexOutbox;
 import com.easyjob.agent.component.ArticleIndexPublisher;
 import com.easyjob.mapper.ArticleIndexOutboxMapper;
 import com.easyjob.mapper.ArticleMapper;
+import com.easyjob.mapper.ArticleTagMapper;
+import com.easyjob.mapper.ArticleTagRelationMapper;
 import com.easyjob.mapper.UserActionMapper;
 import com.easyjob.mapper.UserMapper;
 import com.easyjob.service.impl.NotificationServiceImpl;
+import com.easyjob.service.impl.ArticleTagServiceImpl;
 import com.easyjob.service.impl.UserActionServiceImpl;
 import com.easyjob.utils.UserContext;
 import org.junit.jupiter.api.*;
@@ -48,6 +51,7 @@ class ArticleInteractionMysqlTests {
     String database;
     JdbcTemplate server, jdbc;
     UserActionService service;
+    ArticleTagService tags;
     ArticleIndexPublisher publisher;
     static final long ARTICLE = 42L;
 
@@ -67,17 +71,21 @@ class ArticleInteractionMysqlTests {
         DriverManagerDataSource datasource = new DriverManagerDataSource(base + database + options, user, password);
         jdbc = new JdbcTemplate(datasource);
         // Use the repository's actual table definitions, not H2 approximations of MySQL locking.
-        String schema = Files.readString(Path.of("tests/integration/schema.sql"));
-        Matcher tables = Pattern.compile("(?ms)^CREATE TABLE `(article_info|user_action|article_index_outbox)` \\(.*?^\\) ENGINE=.*?;").matcher(schema);
+        Path schemaPath = Path.of("../../tests/integration/schema.sql");
+        if (!Files.isRegularFile(schemaPath)) schemaPath = Path.of("tests/integration/schema.sql");
+        String schema = Files.readString(schemaPath);
+        Matcher tables = Pattern.compile("(?ms)^CREATE TABLE `(article_info|user_action|article_index_outbox|article_tag|article_tag_relation)` \\(.*?^\\) ENGINE=.*?;").matcher(schema);
         int count = 0;
         while (tables.find()) { jdbc.execute(tables.group()); count++; }
-        assertEquals(3, count);
+        assertEquals(5, count);
 
         MybatisSqlSessionFactoryBean factory = new MybatisSqlSessionFactoryBean(); factory.setDataSource(datasource);
         MybatisConfiguration config = new MybatisConfiguration(); config.setMapUnderscoreToCamelCase(true);
         factory.setConfiguration(config);
         factory.setMapperLocations(new ClassPathResource("mapper/ArticleMapper.xml"),
-                new ClassPathResource("mapper/ArticleIndexOutboxMapper.xml"));
+                new ClassPathResource("mapper/ArticleIndexOutboxMapper.xml"),
+                new ClassPathResource("mapper/ArticleTagMapper.xml"),
+                new ClassPathResource("mapper/ArticleTagRelationMapper.xml"));
         SqlSessionFactory sessions = factory.getObject(); assertNotNull(sessions);
         sessions.getConfiguration().addMapper(UserActionMapper.class);
         SqlSessionTemplate sql = new SqlSessionTemplate(sessions);
@@ -93,12 +101,20 @@ class ArticleInteractionMysqlTests {
         interceptor.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
         ProxyFactory proxy = new ProxyFactory(target); proxy.addAdvice(interceptor);
         service = (UserActionService) proxy.getProxy();
+        ArticleTagServiceImpl tagService = new ArticleTagServiceImpl();
+        ReflectionTestUtils.setField(tagService, "articleTagMapper", sql.getMapper(ArticleTagMapper.class));
+        ReflectionTestUtils.setField(tagService, "articleTagRelationMapper", sql.getMapper(ArticleTagRelationMapper.class));
+        ProxyFactory tagProxy = new ProxyFactory(tagService);
+        tagProxy.addAdvice(interceptor);
+        tags = (ArticleTagService) tagProxy.getProxy();
     }
 
     @BeforeEach void resetFixtures() {
         reset(publisher);
         jdbc.execute("DELETE FROM user_action"); jdbc.execute("DELETE FROM article_index_outbox");
         jdbc.execute("DELETE FROM article_info");
+        jdbc.execute("DELETE FROM article_tag_relation");
+        jdbc.execute("DELETE FROM article_tag");
         jdbc.update("INSERT INTO article_info(article_id,user_id,title,status,deleted,like_count,collect_count,create_time,update_time,publish_time) VALUES (42,7,'isolated interaction test',1,0,0,0,NOW(),NOW(),NOW())");
     }
 
@@ -130,6 +146,20 @@ class ArticleInteractionMysqlTests {
     }
 
     long scalar(String sql) { return jdbc.queryForObject(sql, Long.class); }
+
+    @Test void bulkTagsPreserveOrderAndCountAnArticleOnlyOncePerTag() {
+        tags.handleArticleTags(ARTICLE, List.of(" Vue ", "java", "vue"));
+        assertEquals(List.of("Vue", "java"), tags.getTagsByArticleId(ARTICLE).stream()
+                .map(tag -> tag.getTagName()).toList());
+        tags.handleArticleTags(43L, List.of("vue"));
+        tags.handleArticleTags(ARTICLE, List.of("java", "spring"));
+        assertEquals(List.of("java", "spring"), tags.getTagsByArticleId(ARTICLE).stream()
+                .map(tag -> tag.getTagName()).toList());
+        assertEquals(1L, scalar("SELECT use_count FROM article_tag WHERE tag_name = 'vue'"));
+        assertEquals(1L, scalar("SELECT use_count FROM article_tag WHERE tag_name = 'java'"));
+        tags.removeArticleTags(43L);
+        assertEquals(0L, scalar("SELECT use_count FROM article_tag WHERE tag_name = 'vue'"));
+    }
 
     @Test void twentyFourRetriesFromOneUserCreateExactlyOneLikeAndOutbox() throws Exception {
         List<InteractionResult> results = concurrent(true, true, true);

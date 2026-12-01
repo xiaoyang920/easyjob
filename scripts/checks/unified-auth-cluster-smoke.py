@@ -36,7 +36,7 @@ async def main():
     config = yaml.safe_load((ROOT / 'temp/application-runtime.yml').read_text(encoding='utf-8'))
     config['server'] = {'port':port, 'address':'127.0.0.1'}
     config['SERVICE_DISCOVERY_ENABLED'] = False
-    config['spring']['cloud'] = {'consul':{'enabled':False}}
+    config['spring']['cloud'] = {'nacos': {'discovery': {'enabled': False}}}
     config['spring'].setdefault('rabbitmq', {}).setdefault('listener', {}).setdefault('simple', {})['auto-startup'] = False
     config.setdefault('agent', {}).setdefault('rpc', {})['port'] = free_port()
     config.setdefault('deepseek', {}).setdefault('balance-alert', {})['enabled'] = False

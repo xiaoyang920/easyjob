@@ -1,6 +1,6 @@
 """FastAPI adapters sharing chat/resume state and persistence contracts."""
 import json
-from contextlib import aclosing, asynccontextmanager
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from datetime import datetime, UTC
 
 import asyncio
@@ -50,14 +50,31 @@ run_service = RunService(conversation_service, memory_service)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    rpc_server = None
     log.info("Agent Token budgets: total=%d main_output=%d worker_output=%d safety=%d compact_trigger=%d compact_target=%d recent=%d summary=%d article=%d history_load=%d summary_input=%d",
              settings.MAIN_CONTEXT_MAX_TOKENS, settings.MAIN_OUTPUT_MAX_TOKENS, settings.WORKER_OUTPUT_MAX_TOKENS,
              settings.CONTEXT_SAFETY_TOKENS, settings.CONTEXT_COMPACT_TRIGGER_TOKENS, settings.CONTEXT_COMPACT_TARGET_TOKENS, settings.HISTORY_RECENT_TOKENS,
              settings.SUMMARY_MAX_TOKENS, settings.ARTICLE_CONTEXT_MAX_TOKENS, settings.HISTORY_LOAD_MAX_TOKENS,
              settings.SUMMARY_INPUT_MAX_TOKENS)
-    try:
+    async with AsyncExitStack() as cleanup:
+        from app.clients.es_client import BaseEsClient, es_pool
+        from app.clients.redis_client import redis_pool
+        from app.security.stream_sessions import sessions
+        from app.services.reranker import reranker_pool
+        from app.tools.web_search import web_search_pool
+        from app.rpc.blog_client import close_client
+        from app.rpc.discovery import catalog
+        cleanup.push_async_callback(shutdown_tracing)
         await mysql_client.startup()
+        cleanup.push_async_callback(mysql_client.shutdown)
+        for pool in (es_pool, redis_pool, reranker_pool, web_search_pool):
+            cleanup.push_async_callback(pool.shutdown)
+        cleanup.push_async_callback(close_client)
+        cleanup.push_async_callback(mcp_manager.shutdown)
+        cleanup.push_async_callback(close_graph)
+        cleanup.push_async_callback(run_service.shutdown)
+        cleanup.push_async_callback(background_worker.shutdown)
+        cleanup.push_async_callback(stream_delivery.shutdown)
+        cleanup.push_async_callback(sessions.close)
         await check_message_schema(mysql_client.db)
         await check_content_schema(mysql_client.db)
         await check_runtime_schema(mysql_client.db)
@@ -76,15 +93,9 @@ async def lifespan(app: FastAPI):
             raise RuntimeError("请为 Java 和 Python 配置相同的 AGENT_SERVICE_KEY，至少32字节")
         if settings.GATEWAY_IDENTITY_PUBLIC_KEY_FILE:
             from app.security.gateway import public_key
-            from app.security.stream_sessions import sessions
             public_key()
             await sessions.start()
-        from app.clients.es_client import BaseEsClient
-        es = BaseEsClient()
-        try:
-            await es.ensure_user_memories_index()
-        finally:
-            await es.client.close()
+        await BaseEsClient().ensure_user_memories_index()
         # Fail startup if RedisJSON/RediSearch or checkpoint indexes are unavailable.
         # Otherwise /health can succeed while the first chat/approval fails.
         await get_graph()
@@ -98,31 +109,12 @@ async def lifespan(app: FastAPI):
         if settings.AGENT_RPC_ENABLED:
             from app.rpc.server import start_server
             rpc_server = await start_server()
-        from app.rpc.discovery import catalog
+            cleanup.push_async_callback(rpc_server.stop, 3)
         if catalog.enabled and (not settings.AGENT_RPC_ENABLED or settings.INTERNAL_TRANSPORT != 'triple'):
             raise RuntimeError('服务发现模式需要启用 Triple RPC')
         await catalog.start()
+        cleanup.push_async_callback(catalog.close)
         yield
-    finally:
-        try:
-            from app.security.stream_sessions import sessions
-            await sessions.close()
-            if rpc_server is not None:
-                await rpc_server.stop(3)
-            await stream_delivery.shutdown()
-            await background_worker.shutdown()
-            await run_service.shutdown()
-            await close_graph()
-            await mcp_manager.shutdown()
-            await mysql_client.shutdown()
-            from app.rpc.blog_client import close_client
-            from app.rpc.discovery import catalog
-            await catalog.close()
-            await close_client()
-            from app.services.main_context import context_service
-            await context_service._redis.client.aclose()
-        finally:
-            await shutdown_tracing()
 
 
 app = FastAPI(title="EasyJob Python Agent", lifespan=lifespan)
@@ -142,6 +134,7 @@ class ChatRequest(BaseModel):
     request_id: UUID = Field(default_factory=uuid4)
     editor_context: 'EditorSnapshot | None' = None
     browser_session_id: str | None = None
+    browser_on_demand: bool = False
     writing_context: WritingContext | None = None
     model_provider: ModelProvider | None = None
     thinking_level: ThinkingLevel | None = None
@@ -206,9 +199,13 @@ async def _complete(graph, conv_id, user_id, config) -> dict:
 def _notify_browser_finished(graph_input, conv_id, user_id, config):
     cfg = config['configurable']
     session_id = cfg.get('browser_session_id') or (graph_input.get('browser_session_id') if isinstance(graph_input, dict) else None)
-    if cfg.get('replay') or cfg.get('reconnect') or cfg.get('browser_paused') or not session_id:
+    if cfg.get('replay') or cfg.get('reconnect') or cfg.get('browser_paused'):
         return
+    from app.security.delegation import current_identity
     from app.services.browser_control import browser
+    if not session_id:
+        browser.finish_owned_run(current_identity.get(), cfg['run_id'])
+        return
     browser.notify_run_finished({'browser_session_id': session_id,
                                  'conversation_id': conv_id, 'user_id': user_id, 'run_id': cfg['run_id']})
 
@@ -530,6 +527,18 @@ async def browser_resume_stream(request, identity):
     ticket = await execution_admission.acquire(identity['user_id'])
     try:
         config = await run_service.prepare_browser_resume(request, identity, graph, ticket)
+        return _stream(graph, Command(resume={'pauseId': str(request.pause_id)}),
+                       request.conversation_id, identity['user_id'], config)
+    except BaseException:
+        await asyncio.shield(execution_admission.release(ticket))
+        raise
+
+
+async def browser_authorization_stream(request, identity):
+    graph = await get_graph()
+    ticket = await execution_admission.acquire(identity['user_id'])
+    try:
+        config = await run_service.prepare_browser_authorization(request, identity, graph, ticket)
         return _stream(graph, Command(resume={'pauseId': str(request.pause_id)}),
                        request.conversation_id, identity['user_id'], config)
     except BaseException:

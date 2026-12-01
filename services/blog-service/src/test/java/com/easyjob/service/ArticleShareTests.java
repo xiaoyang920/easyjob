@@ -21,6 +21,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -36,8 +37,11 @@ class ArticleShareTests {
         UserContext.setUserId(9L);
         ReflectionTestUtils.setField(service, "articleMapper", articles);
         ReflectionTestUtils.setField(service, "userActionMapper", actions);
+        ArticleAccessService access = mock(ArticleAccessService.class, CALLS_REAL_METHODS);
+        ReflectionTestUtils.setField(service, "articleAccess", access);
         Article article = new Article();
         article.setUserId(7L);
+        article.setStatus(1);
         when(articles.lockForInteraction(42L)).thenReturn(article);
     }
 
@@ -81,6 +85,17 @@ class ArticleShareTests {
     @Test
     void failedActionInsertDoesNotIncrementTheCounter() {
         assertThrows(BusinessException.class, () -> service.recordArticleShare(new ShareDTO(42L, null, 0)));
+        verify(articles, never()).changeShareCount(42L, 1);
+    }
+
+    @Test
+    void unpublishedArticleRejectsShareBeforeWriting() {
+        Article draft = new Article();
+        draft.setStatus(0);
+        when(articles.lockForInteraction(42L)).thenReturn(draft);
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> service.recordArticleShare(new ShareDTO(42L, null, 0))).getCode());
+        verify(actions, never()).insert(any(UserAction.class));
         verify(articles, never()).changeShareCount(42L, 1);
     }
 }

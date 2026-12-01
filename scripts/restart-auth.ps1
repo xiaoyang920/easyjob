@@ -2,8 +2,12 @@ param([switch]$KeepAlive,[string]$ValidatedJar)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'java-tracing.ps1')
+. (Join-Path $PSScriptRoot 'local-toolchain.ps1')
+. (Join-Path $PSScriptRoot 'local-nacos.ps1')
+Set-LocalNacosEnvironment $root
+$resolvedJavaHome = Resolve-EasyJobJavaHome $env:EASYJOB_JAVA_HOME
 [string[]]$javaTracingArguments = @(Get-JavaTracingArguments -ProjectRoot $root -ServiceName 'easyjob-auth')
-$java='D:\jdk\bin\java.exe'
+$java = Join-Path $resolvedJavaHome 'bin/java.exe'
 $jar=Join-Path $root 'services\auth-service\target\easyjob-auth-0.0.1-SNAPSHOT.jar'
 if($ValidatedJar){$replacement=[IO.Path]::GetFullPath((Join-Path $root $ValidatedJar));if(!$replacement.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)-or !(Test-Path -LiteralPath $replacement)-or [IO.Path]::GetFileName($replacement)-ne 'easyjob-auth-0.0.1-SNAPSHOT.jar'){throw 'Unverified Auth build path.'}}
 if (!(Test-Path -LiteralPath $jar)) { throw 'Build auth-service before restart.' }

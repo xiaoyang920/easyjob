@@ -9,7 +9,7 @@ import java.time.Instant;
 import java.util.*;
 import com.easyjob.security.IdentityTokens.Principal;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
-@Component @ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="true")
+@Component @ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="true",matchIfMissing=true)
 public class AgentDelegation {
     private final JwtEncoder encoder;private final String kid;
     public AgentDelegation(@Value("${easyjob.auth.blog-private-key-file}")String path){RSAKey key=IdentityTokens.key(path);encoder=IdentityTokens.encoder(key);kid=key.getKeyID();}

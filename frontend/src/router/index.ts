@@ -99,6 +99,11 @@ const router = createRouter({
       path: '/ai-chat',
       name: 'AiChat',
       component: () => import('@/views/AiChat.vue')
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'NotFound',
+      component: () => import('@/views/NotFound.vue')
     }
   ]
 })

@@ -89,7 +89,6 @@
 import FollowButton from '@/components/FollowButton.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { goBackOr } from '../utils/navigation'
 import LoginForm from '../components/LoginForm.vue'
 import RegisterForm from '../components/RegisterForm.vue'
 import request from '../utils/request'
@@ -106,7 +105,6 @@ const currentPage = ref(1)
 const totalPages = ref(0)
 const followersCount = ref(0)
 const followingCount = ref(0)
-const friendsCount=ref(0)
 
 const userId = ref<string>('')
 
@@ -129,7 +127,6 @@ async function fetchUserList(reset = false) {
       : `/user/${userId.value}/following?page=${currentPage.value}&size=10`
 
     const res = await request.get(url)
-    console.log('用户列表:', res)
 
     if (res.code === 200 && res.data) {
       userList.value = res.data.records || []
@@ -181,39 +178,9 @@ function changePage(page: number) {
   window.scrollTo(0, 0)
 }
 
-// 关注/取消关注
-async function toggleFollow(user: any) {
-  const token = localStorage.getItem('token')
-  if (!token) {
-    alert('请先登录')
-    router.push('/login')
-    return
-  }
-
-  try {
-    const url = user.isFollowing
-      ? `/user/${user.userId}/unfollow`
-      : `/user/${user.userId}/follow`
-
-    const res = await request.post(url)
-    if (res.code === 200) {
-      user.isFollowing = !user.isFollowing
-    } else {
-      alert(res.message || '操作失败')
-    }
-  } catch (error) {
-    console.error('关注操作失败:', error)
-  }
-}
-
 // 跳转到用户空间
 function goToUserSpace(id: string) {
   router.push(`/user-space/${id}`)
-}
-
-// 返回进入列表前的页面；切换关注/粉丝标签用的是 replace，不会多出历史记录
-function goBack() {
-  goBackOr(router, `/user-space/${userId.value}`)
 }
 
 // 是否是自己

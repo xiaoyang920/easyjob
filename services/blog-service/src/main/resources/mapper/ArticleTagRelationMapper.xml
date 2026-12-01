@@ -8,20 +8,19 @@
         WHERE article_id = #{articleId}
     </delete>
     
-    <!-- 批量插入文章-标签关联 -->
-    <insert id="batchInsert">
-        INSERT INTO article_tag_relation (article_id, tag_id, create_time)
-        VALUES
-        <foreach collection="relations" item="item" separator=",">
-            (#{item.articleId}, #{item.tagId}, #{item.createTime})
-        </foreach>
+    <!-- Preserve the requested order and deduplicate names using the tag column's collation. -->
+    <insert id="insertByTagNames">
+        INSERT INTO article_tag_relation (article_id, tag_id)
+        SELECT #{articleId}, t.tag_id
+        FROM article_tag t
+        JOIN (
+            <foreach collection="names" item="name" index="position" separator=" UNION ALL ">
+                SELECT CONVERT(#{name} USING utf8mb4) COLLATE utf8mb4_general_ci AS tag_name,
+                       CAST(#{position} AS UNSIGNED) AS ordinal
+            </foreach>
+        ) requested ON requested.tag_name = t.tag_name
+        GROUP BY t.tag_id
+        ORDER BY MIN(requested.ordinal)
     </insert>
-    
-    <!-- 根据文章ID获取关联的标签ID列表 -->
-    <select id="getTagIdsByArticleId" resultType="java.lang.Long">
-        SELECT tag_id
-        FROM article_tag_relation
-        WHERE article_id = #{articleId}
-    </select>
     
 </mapper>

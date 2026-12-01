@@ -2,15 +2,19 @@ param([switch]$Build, [string]$ValidatedJar, [switch]$KeepAlive)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'java-tracing.ps1')
+. (Join-Path $PSScriptRoot 'local-toolchain.ps1')
+. (Join-Path $PSScriptRoot 'local-nacos.ps1')
+Set-LocalNacosEnvironment $root
+$resolvedJavaHome = Resolve-EasyJobJavaHome $env:EASYJOB_JAVA_HOME
 [string[]]$javaTracingArguments = @(Get-JavaTracingArguments -ProjectRoot $root -ServiceName 'easyjob-gateway')
-$java='D:\jdk\bin\java.exe'
+$java = Join-Path $resolvedJavaHome 'bin/java.exe'
 $destination=Join-Path $root 'services\gateway\target\easyjob-gateway-0.0.1-SNAPSHOT.jar'
 if ($Build -and $ValidatedJar) {throw 'Choose Build or ValidatedJar.'}
 if ($Build) {
-    $env:JAVA_HOME='D:\jdk'
+    $env:JAVA_HOME = $resolvedJavaHome
     Push-Location $root
     try {
-        & 'D:\IntelliJ IDEA Community Edition 2025.1.3\plugins\maven\lib\maven3\bin\mvn.cmd' -B -f services/gateway/pom.xml '-Deasyjob.build.directory=target/restart-build' '-DskipTests' package
+        & (Resolve-EasyJobExecutable $env:EASYJOB_MAVEN 'mvn.cmd') -B -pl services/gateway -am '-Deasyjob.build.directory=target/restart-build' '-DskipTests' package
         if ($LASTEXITCODE -ne 0) {throw 'Gateway build failed; running service preserved.'}
         $ValidatedJar='services/gateway/target/restart-build/easyjob-gateway-0.0.1-SNAPSHOT.jar'
     } finally {Pop-Location}

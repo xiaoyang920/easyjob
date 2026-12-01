@@ -13,7 +13,9 @@ from app.config import settings
 from app.services.dependency_policy import web_policy, fetch_policy, DependencyHTTPError, DependencyUnavailable
 from app.utils.token_utils import truncate_to_token_budget
 
-_client = httpx.AsyncClient(timeout=12.0)
+from app.clients.pool import ClientPool
+
+web_search_pool = ClientPool(lambda: httpx.AsyncClient(timeout=12), 'aclose')
 MAX_SOURCE_CHARS = 16000
 MAX_SOURCE_TOKENS = 4000
 MAX_FETCH_FALLBACKS = 2
@@ -88,7 +90,7 @@ async def _request(operation, payload, policy, rate):
     label = '搜索' if operation == 'search' else '网页抓取'
     async def request():
         await rate.acquire()
-        response = await _client.post(settings.DEEPSEEK_TOOLS_BASE_URL.rstrip('/') + '/tools/' + operation,
+        response = await web_search_pool.get().post(settings.DEEPSEEK_TOOLS_BASE_URL.rstrip('/') + '/tools/' + operation,
             headers={'Authorization': f'Bearer {settings.DEEPSEEK_API_KEY}', 'Content-Type': 'application/json'},
             json=payload)
         if not response.is_success:

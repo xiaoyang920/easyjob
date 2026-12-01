@@ -33,19 +33,6 @@ spring:
       mail.smtp.connectiontimeout: 10000
       mail.smtp.timeout: 10000
       mail.smtp.writetimeout: 10000
-  cloud:
-    consul:
-      host: ${CONSUL_HOST:127.0.0.1}
-      port: ${CONSUL_PORT:8500}
-      discovery:
-        instance-id: ${spring.application.name}:${random.uuid}
-        prefer-ip-address: true
-        ip-address: ${SERVICE_ADVERTISE_HOST:127.0.0.1}
-        health-check-path: /actuator/health
-        health-check-critical-timeout: 5m
-        heartbeat:
-          enabled: true
-          ttl: 30s
 management:
   endpoints:
     web:

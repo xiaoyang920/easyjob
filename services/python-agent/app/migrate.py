@@ -788,6 +788,13 @@ async def apply_product_features(database, migration_name='022_product_features.
                         if match and await connection.fetch_val('SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=:t AND column_name=:c',{'t':match[1],'c':match[2]}):continue
                         match=re.match(r'CREATE (?:UNIQUE )?INDEX (\w+) ON (\w+)',statement)
                         if match and await connection.fetch_val('SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=:t AND index_name=:i',{'t':match[2],'i':match[1]}):continue
+                        match = re.fullmatch(r'DROP INDEX (\w+) ON (\w+)', statement, re.IGNORECASE)
+                        if match and not await connection.fetch_val(
+                            'SELECT COUNT(*) FROM information_schema.statistics '
+                            'WHERE table_schema=DATABASE() AND table_name=:t AND index_name=:i',
+                            {'t': match[2], 'i': match[1]},
+                        ):
+                            continue
                         await connection.execute(statement)
                     await connection.execute('INSERT INTO agent_schema_migration(version,checksum) VALUES(:v,:c)',{'v':migration.name,'c':checksum})
             finally:

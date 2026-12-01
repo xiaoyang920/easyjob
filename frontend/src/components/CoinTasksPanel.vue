@@ -12,21 +12,24 @@
         <article class="coin-card checkin-card">
           <div class="card-head">
             <div>
-              <span class="eyebrow">每日签到</span>
+              <span class="eyebrow">每日签到 · 阅读满 {{ checkinRequiredSeconds }} 秒自动签到</span>
               <h3>已连续签到 {{ summary.checkin.currentStreak }} 天</h3>
             </div>
+            <span v-if="summary.checkin.checkedInToday" class="status-tag claimed">今日已签到</span>
             <button
+              v-else-if="summary.todayReadSeconds >= checkinRequiredSeconds"
               type="button"
               class="action-btn primary"
-              :disabled="summary.checkin.checkedInToday || busy === 'DAILY_CHECKIN'"
+              :disabled="busy === 'DAILY_CHECKIN'"
               @click="handleCheckin"
             >
-              {{ summary.checkin.checkedInToday ? '今日已签到' : (busy === 'DAILY_CHECKIN' ? '签到中…' : `签到领 +${summary.checkin.baseReward} 币`) }}
+              {{ busy === 'DAILY_CHECKIN' ? '签到中…' : `补领签到 +${summary.checkin.baseReward} 币` }}
             </button>
+            <RouterLink v-else class="action-btn primary" to="/">去阅读文章</RouterLink>
           </div>
           <p class="card-desc">
-            每日签到 +{{ summary.checkin.baseReward }} 硬币，每连续签到 {{ summary.checkin.streakCycle }} 天额外 +{{ summary.checkin.streakBonus }} 硬币
-            （距离下次连签奖励还差 {{ summary.checkin.daysToNextBonus }} 天 · 累计 {{ summary.checkin.totalDays }} 天）。
+            每日有效阅读他人公开文章累计满 {{ checkinRequiredSeconds }} 秒自动签到 +{{ summary.checkin.baseReward }} 硬币，每连续签到 {{ summary.checkin.streakCycle }} 天额外 +{{ summary.checkin.streakBonus }} 硬币
+            （今日已读 {{ Math.min(summary.todayReadSeconds, checkinRequiredSeconds) }} / {{ checkinRequiredSeconds }} 秒 · 距离下次连签奖励还差 {{ summary.checkin.daysToNextBonus }} 天 · 累计 {{ summary.checkin.totalDays }} 天）。
           </p>
           <ol class="streak-strip" aria-label="7天连签进度">
             <li
@@ -103,7 +106,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import request from '@/utils/request'
 import ContentState from '@/components/ContentState.vue'
 import { errorMessage } from '@/utils/feedback'
@@ -133,6 +136,7 @@ type CoinSummary = {
     baseReward: number
     streakCycle: number
     streakBonus: number
+    requiredReadSeconds?: number
   }
   authorCoinPool: {
     pendingReceivedCoins: number
@@ -155,6 +159,8 @@ const busy = ref('')
 const error = ref('')
 const notice = ref('')
 
+const checkinRequiredSeconds = computed(() => summary.value?.checkin.requiredReadSeconds ?? 15)
+
 function streakDayFilled(day: number) {
   if (!summary.value) return false
   const { currentStreak, streakCycle, checkedInToday } = summary.value.checkin
@@ -172,6 +178,9 @@ function formatMinutes(seconds: number) {
 
 function formatProgress(task: CoinTaskItem) {
   if (task.unit === '秒') {
+    if (task.target < 60) {
+      return `${task.progress} / ${task.target} 秒`
+    }
     return `${Math.floor(task.progress / 60)} / ${Math.floor(task.target / 60)} 分钟`
   }
   return `${task.progress} / ${task.target} ${task.unit}`
@@ -283,7 +292,7 @@ onMounted(() => { void load() })
 .action-btn { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--ej-ink); border-radius: 99px; padding: 10px 18px; font: inherit; font-size: 13px; background: var(--ej-surface); color: var(--ej-ink); text-decoration: none; cursor: pointer; white-space: nowrap; }
 .action-btn.primary { background: var(--studio-lime); font-weight: 650; color: var(--ej-on-color); }
 .action-btn:disabled { opacity: 0.48; cursor: not-allowed; }
-.action-btn:enabled:hover { box-shadow: var(--ej-shadow); }
+.action-btn:not(:disabled):hover { box-shadow: var(--ej-shadow); }
 .status-tag.claimed { display: inline-flex; padding: 8px 14px; border-radius: 99px; background: var(--ej-canvas); color: var(--ej-muted); font-size: 12px; }
 @media (max-width: 820px) {
   .coin-hero-grid { grid-template-columns: 1fr; }

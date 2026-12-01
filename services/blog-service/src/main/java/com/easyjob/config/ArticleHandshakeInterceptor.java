@@ -1,4 +1,5 @@
 package com.easyjob.config;
+import com.easyjob.security.SocketCredentials;
 
 import cn.hutool.core.bean.BeanUtil;
 import com.easyjob.component.RedisComponent;
@@ -49,7 +50,8 @@ public class ArticleHandshakeInterceptor implements HandshakeInterceptor {
                 UserInfo info=new UserInfo();info.setUserId(identity.userId());info.setNickName(user.getNickName());info.setAvatar(user.getAvatar());
                 attributes.put("userInfo",info);attributes.put("authSessionId",identity.sid());attributes.put("authPrincipal",identity);return true;
             }
-            String token = serverHttpRequest.getServletRequest().getParameter("token");
+            String token = jwtUtil.getTokenFromAuthorization(request.getHeaders().getFirst("Authorization"));
+            if (token == null) token = SocketCredentials.bearer(request.getHeaders().getOrEmpty(SocketCredentials.HEADER));
             if(token != null){
                 try{
                     Long userId = jwtUtil.getUserIdFromToken(token);

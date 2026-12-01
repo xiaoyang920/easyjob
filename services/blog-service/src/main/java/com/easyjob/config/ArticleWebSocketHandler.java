@@ -3,12 +3,20 @@ package com.easyjob.config;
 
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONException;
+import com.alibaba.fastjson2.JSONObject;
 import com.easyjob.component.RedisComponent;
+import com.easyjob.config.CommunityRealtimeRelay.Participant;
 import com.easyjob.dto.UserInfo;
+import com.easyjob.exception.BusinessException;
+import com.easyjob.mapper.ArticleMapper;
+import com.easyjob.security.SocketCredentials;
+import com.easyjob.service.ArticleAccessService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.SubProtocolCapable;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
@@ -16,7 +24,7 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,12 +35,26 @@ import com.easyjob.security.IdentityTokens.Principal;
 
 @Component
 @Slf4j
-public class ArticleWebSocketHandler extends TextWebSocketHandler {
+public class ArticleWebSocketHandler extends TextWebSocketHandler implements SubProtocolCapable {
+    private static final int MAX_PAYLOAD_LENGTH = 8192;
+    private static final int MAX_CHAT_LENGTH = 500;
+
     @Autowired
     private RedisComponent redisComponent;
+    @Autowired
+    private ArticleMapper articles;
+    @Autowired
+    private ArticleAccessService access;
+    @Autowired
+    private CommunityRealtimeRelay relay;
     
     private static final Map<String, Set<WebSocketSession>> ARTICLE_SESSIONS = new ConcurrentHashMap<>();
     private static final Map<WebSocketSession, UserInfo> SESSIONS = new ConcurrentHashMap<>();
+
+    @Override
+    public List<String> getSubProtocols() {
+        return List.of(SocketCredentials.PROTOCOL);
+    }
 
     public void disconnectUser(Long id) {
         SESSIONS.forEach((session,user)->{
@@ -65,23 +87,56 @@ public class ArticleWebSocketHandler extends TextWebSocketHandler {
      */
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
-        String payload = message.getPayload();
-        Map<String, Object> msg = JSON.parseObject(payload, Map.class);
-        String type = (String) msg.get("type");
+        if (message.getPayloadLength() > MAX_PAYLOAD_LENGTH) {
+            session.close(CloseStatus.TOO_BIG_TO_PROCESS);
+            return;
+        }
+        JSONObject msg;
+        try {
+            msg = JSON.parseObject(message.getPayload());
+        } catch (JSONException invalid) {
+            session.close(CloseStatus.BAD_DATA);
+            return;
+        }
+        if (msg == null || !(msg.get("type") instanceof String type)) return;
+        UserInfo userInfo = SESSIONS.get(session);
+        if (userInfo == null) return;
 
         if ("ping".equals(type)) {
-            // 心跳响应，同时刷新用户Redis缓存过期时间
-            UserInfo userInfo = getUserInfo(session);
-            if (userInfo != null) {
-                redisComponent.refreshUserSpaceExpire(Long.parseLong(userInfo.getUserId()));
-            }
+            String room = userInfo.getCurrentArticleId();
+            if (room != null && !canEnter(room, userInfo)) leaveRoom(session, userInfo, room);
+            redisComponent.refreshUserSpaceExpire(Long.parseLong(userInfo.getUserId()));
             sendMessageSafe(session, new TextMessage("{\"type\":\"pong\"}"));
-        } else if ("join_article".equals(type)) {
-            handleJoinArticle(session, msg);
-        } else if ("leave_article".equals(type)) {
-            handleLeaveArticle(session, msg);
-        } else if ("article_chat_message".equals(type)) {
-            handleChatMessage(session, msg);
+            return;
+        }
+        String articleId = articleId(msg.get("articleId"));
+        if (articleId == null) return;
+        switch (type) {
+            case "join_article" -> handleJoinArticle(session, userInfo, articleId);
+            case "leave_article" -> leaveRoom(session, userInfo, articleId);
+            case "article_chat_message" -> {
+                if (msg.get("content") instanceof String content) handleChatMessage(session, userInfo, articleId, content);
+            }
+            default -> { }
+        }
+    }
+
+    private static String articleId(Object value) {
+        if (!(value instanceof String || value instanceof Number)) return null;
+        try {
+            long id = Long.parseLong(value.toString());
+            return id > 0 ? Long.toString(id) : null;
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+    }
+
+    private boolean canEnter(String articleId, UserInfo user) {
+        try {
+            access.requireReadablePublished(articles.selectById(Long.valueOf(articleId)), Long.valueOf(user.getUserId()));
+            return true;
+        } catch (BusinessException denied) {
+            return false;
         }
     }
     /**
@@ -89,11 +144,10 @@ public class ArticleWebSocketHandler extends TextWebSocketHandler {
      * @param session
      * @param msg
      */
-    private void handleChatMessage(WebSocketSession session, Map<String, Object> msg) {
-        String articleId = msg.get("articleId").toString();
-        String content = msg.get("content").toString();
-        UserInfo userInfo = getUserInfo(session);
-        if (userInfo == null || content.trim().isEmpty()) {
+    private void handleChatMessage(WebSocketSession session, UserInfo userInfo, String articleId, String content) {
+        if (content.isBlank() || content.length() > MAX_CHAT_LENGTH || !articleId.equals(userInfo.getCurrentArticleId())) return;
+        if (!canEnter(articleId, userInfo)) {
+            leaveRoom(session, userInfo, articleId);
             return;
         }
         //构建消息
@@ -106,7 +160,9 @@ public class ArticleWebSocketHandler extends TextWebSocketHandler {
         messageData.put("content", content);
         messageData.put("timestamp", LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
         //广播消息
-        broadcastToArticle(articleId, JSON.toJSONString(messageData));
+        String payload = JSON.toJSONString(messageData);
+        broadcastToArticle(articleId, payload);
+        if (relay != null) relay.sendArticleMessage(articleId, payload);
     }
     /**
      * 处理异常
@@ -135,23 +191,31 @@ public class ArticleWebSocketHandler extends TextWebSocketHandler {
      * @param session
      * @param msg
      */
-    private void handleLeaveArticle(WebSocketSession session, Map<String, Object> msg) {
-        String articleId = msg.get("articleId").toString();
-        removeSessionFromArticle(session, articleId);
+    private void leaveRoom(WebSocketSession session, UserInfo user, String articleId) {
+        synchronized (user) {
+            if (!articleId.equals(user.getCurrentArticleId())) return;
+            user.setCurrentArticleId(null);
+            removeSessionFromArticle(session, articleId);
+        }
+        broadcastUsersUpdate(articleId);
     }
 
 
-    private void handleJoinArticle(WebSocketSession session, Map<String, Object> msg) {
-        String articleId = msg.get("articleId").toString();
-        UserInfo userInfo = getUserInfo(session);
-        if (userInfo == null) {
-            return;
+    private void handleJoinArticle(WebSocketSession session, UserInfo user, String articleId) {
+        if (!canEnter(articleId, user)) return;
+        String previous;
+        synchronized (user) {
+            if (SESSIONS.get(session) != user) return;
+            previous = user.getCurrentArticleId();
+            if (previous != null && !articleId.equals(previous)) removeSessionFromArticle(session, previous);
+            ARTICLE_SESSIONS.compute(articleId, (id, members) -> {
+                Set<WebSocketSession> room = members == null ? new CopyOnWriteArraySet<>() : members;
+                room.add(session);
+                return room;
+            });
+            user.setCurrentArticleId(articleId);
         }
-        //更新用户所在文章
-        userInfo.setCurrentArticleId(articleId);
-        //添加用户到文章会话
-        ARTICLE_SESSIONS.computeIfAbsent(articleId, k -> new CopyOnWriteArraySet<>()).add( session);
-        //广播在线用户表更新
+        if (previous != null && !articleId.equals(previous)) broadcastUsersUpdate(previous);
         broadcastUsersUpdate(articleId);
     }
     /**
@@ -162,19 +226,21 @@ public class ArticleWebSocketHandler extends TextWebSocketHandler {
         try{Object r=session.getAttributes().get("authRegistration");if(r instanceof AutoCloseable registration)registration.close();}catch(Exception ignored){}
         //移除用户会话
         UserInfo userInfo = SESSIONS.remove(session);
-        if(userInfo!= null&&userInfo.getCurrentArticleId()!= null){
-            String articleId = userInfo.getCurrentArticleId();
-            if(!articleId.isEmpty()){
-                removeSessionFromArticle(session, articleId);
-            }
+        if (userInfo == null) return;
+        String articleId;
+        synchronized (userInfo) {
+            articleId = userInfo.getCurrentArticleId();
+            userInfo.setCurrentArticleId(null);
+            if (articleId != null) removeSessionFromArticle(session, articleId);
         }
+        if (articleId != null) broadcastUsersUpdate(articleId);
     }
     /**
      * 广播文章消息
      * @param articleId
      * @param jsonString
      */
-    private void broadcastToArticle(String articleId, String jsonString) {
+    void broadcastToArticle(String articleId, String jsonString) {
         Set<WebSocketSession> sessions = ARTICLE_SESSIONS.get(articleId);
         if(sessions== null){
             return;
@@ -188,64 +254,51 @@ public class ArticleWebSocketHandler extends TextWebSocketHandler {
      * @param articleId
      */
     private void removeSessionFromArticle(WebSocketSession session, String articleId) {
-        Set<WebSocketSession> sessions = ARTICLE_SESSIONS.get(articleId);
-        if (sessions == null) {
-            return;
-        }
-        sessions.remove(session);
-        if (sessions.isEmpty()) {
-            ARTICLE_SESSIONS.remove(articleId);
-        } else {
-            broadcastUsersUpdate(articleId);
-        }
+        ARTICLE_SESSIONS.computeIfPresent(articleId, (id, sessions) -> {
+            sessions.remove(session);
+            return sessions.isEmpty() ? null : sessions;
+        });
     }
     /**
      * 广播更新文章在线用户表
      * @param articleId
      */
-    private void broadcastUsersUpdate(String articleId) {
-        //获取文章会话
+    private List<Participant> localParticipants(String articleId) {
         Set<WebSocketSession> sessions = ARTICLE_SESSIONS.get(articleId);
-        if(sessions == null|| sessions.isEmpty()){
-            return;
-        }
-        //更新构建用户表（按userId去重，同一用户多个标签页只显示一次）
-        Map<String, Map<String, String>> userMap = new HashMap<>();
+        if (sessions == null) return List.of();
+        Map<String, Participant> members = new HashMap<>();
         for (WebSocketSession session : sessions) {
-            UserInfo userInfo = SESSIONS.get(session);
-            if (userInfo != null && !userMap.containsKey(userInfo.getUserId())) {
-                Map<String, String> user = new HashMap<>();
-                user.put("userId", userInfo.getUserId());
-                user.put("avatar", userInfo.getAvatar());
-                user.put("nickName", userInfo.getNickName());
-                userMap.put(userInfo.getUserId(), user);
-            }
+            UserInfo user = SESSIONS.get(session);
+            if (user != null) members.putIfAbsent(user.getUserId(),
+                    new Participant(user.getUserId(), user.getNickName(), user.getAvatar()));
         }
-        List<Map<String, String>> users = new ArrayList<>(userMap.values());
-        Map<String, Object> messageData = new HashMap<>();
-        messageData.put("type", "article_users_update");
-        messageData.put("articleId", articleId);
-        messageData.put("users", users);
-        //广播消息
-        broadcastArticle(articleId, JSON.toJSONString(messageData));
+        return members.values().stream().sorted(Comparator.comparing(Participant::userId)).toList();
     }
 
-    /**
-     * 广播文章消息
-     * @param articleId
-     * @param message
-     */
-    private void broadcastArticle(String articleId,String message){
-        Set<WebSocketSession> sessions = ARTICLE_SESSIONS.get(articleId);
-        if(sessions == null|| sessions.isEmpty()){
-            return;
-        }
-        TextMessage textMessage = new TextMessage(message);
-        sessions.forEach(session -> {
-            sendMessageSafe(session, textMessage);
+    private void broadcastUsersUpdate(String articleId) {
+        if (relay != null) relay.updatePresence(articleId, () -> localParticipants(articleId));
+        refreshPresence(articleId);
+    }
+
+    void renewPresence() {
+        if (relay == null) return;
+        ARTICLE_SESSIONS.keySet().forEach(articleId -> {
+            if (relay.updatePresence(articleId, () -> localParticipants(articleId))) refreshPresence(articleId);
         });
-
     }
+
+    void refreshPresence(String articleId) {
+        if (!ARTICLE_SESSIONS.containsKey(articleId)) return;
+        Map<String, Participant> members = new HashMap<>();
+        for (Participant participant : localParticipants(articleId)) members.put(participant.userId(), participant);
+        if (relay != null) {
+            for (Participant participant : relay.remoteParticipants(articleId))
+                members.putIfAbsent(participant.userId(), participant);
+        }
+        broadcastToArticle(articleId, JSON.toJSONString(Map.of(
+                "type", "article_users_update", "articleId", articleId, "users", members.values())));
+    }
+
     private void sendMessageSafe(WebSocketSession session, TextMessage message) {
         try {
             WebSocketWrites.send(session, message);

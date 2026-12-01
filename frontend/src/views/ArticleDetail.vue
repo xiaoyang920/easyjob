@@ -297,6 +297,7 @@
         <div class="chatroom-input">
           <input 
             v-model="chatroomInput"
+            maxlength="500"
             ref="chatroomInputRef"
             aria-label="聊天室消息"
             type="text" 
@@ -344,6 +345,8 @@
 </template>
 
 <script setup lang="ts">
+import { localDateTime as formatDate } from '@/utils/displayDate'
+import { articleCoverUrl, DEFAULT_ARTICLE_COVER } from '@/utils/image'
 import ShareArticleDialog from '@/components/ShareArticleDialog.vue'
 import ArticleCoinDialog, { type CoinResult } from '@/components/ArticleCoinDialog.vue'
 import { trackEffectiveReading } from '@/utils/effectiveReading'
@@ -351,14 +354,14 @@ import ReadingProgress from '@/components/ReadingProgress.vue'
 import { ReadingHeartbeatPump, readingDuration, type ReadingProgress as Progress } from '@/utils/readingGrowth'
 import { ref, shallowRef, onMounted, onBeforeUnmount, onUnmounted, nextTick, computed, watch, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { goBackOr, goBackUnless } from '../utils/navigation'
 import ArticleComment from '../components/ArticleComment.vue'
 import ArticleAnnotations from '@/components/ArticleAnnotations.vue'
 import LoginForm from '../components/LoginForm.vue'
 import RegisterForm from '../components/RegisterForm.vue'
 import request from '../utils/request'
-import { ensureAccessToken } from '../utils/authSession'
+import { useArticleChatSocket } from '@/composables/useArticleChatSocket'
 import { eventBus, EVENT_AUTH_EXPIRED } from '../utils/eventBus'
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
 import SpaceIcon from '@/components/SpaceIcon.vue'
@@ -524,12 +527,9 @@ const hasNewMessage = ref(false)  // 新消息提示
 const myNickName = ref(localStorage.getItem('nickName') || '')
 const myAvatar = ref(localStorage.getItem('avatar') || '')
 
-// WebSocket
-let articleWs: WebSocket | null = null
-let shouldReconnect = true
-let heartbeatTimer: number | null = null
-// 组件挂载时保存articleId，避免onUnmounted时route.params.id已变化
 const currentArticleId = route.params.id as string
+const { connect: connectArticleChat, disconnect: disconnectArticleChat, send: sendArticleChat } =
+  useArticleChatSocket(currentArticleId, handleArticleWsMessage)
 let detailDisposed = false
 
 // 判断是否是作者
@@ -576,7 +576,14 @@ async function startGrowth(articleId: string) {
     readingProgress.value = res.data
     pump = new ReadingHeartbeatPump(res.data.sessionId, activeAtStart, Date.now(), async beat => {
       const result = await request.post('/reading/heartbeat', beat); return result.data
-    }, progress => { readingProgress.value = progress }, error => {
+    }, progress => {
+      readingProgress.value = progress
+      const auto = progress.autoCheckin
+      if (auto && !auto.alreadyCheckedIn && auto.rewardCoins > 0) {
+        const bonusText = auto.streakBonus && auto.streakBonus > 0 ? `（含连签额外奖励 +${auto.streakBonus}）` : ''
+        ElMessage.success(`自动签到成功！获得 +${auto.rewardCoins} 硬币${bonusText}，已连续签到 ${auto.currentStreak} 天`)
+      }
+    }, error => {
       const message = error instanceof Error ? error.message : '网络暂不可用'
       readingStatus.value = message
       const terminal = /其他页面|等级|不存在|登录|账号/.test(message)
@@ -596,11 +603,9 @@ async function fetchArticle() {
   stopReading?.(); stopGrowth?.()
   try {
     const articleId = route.params.id
-    console.log('获取文章详情:', articleId)
     
     const res = await request.get(`/article/detail/${articleId}`, { signal: ticket.signal })
     if (!ticket.isCurrent() || detailDisposed || String(route.params.id) !== String(articleId)) return
-    console.log('文章详情响应:', res)
     
     if (res.code === 200 && res.data) {
       // 确保 hasLiked 和 hasCollected 有默认值
@@ -615,8 +620,6 @@ async function fetchArticle() {
       readingProgress.value = localStorage.getItem('token') ? res.data.readingProgress : undefined
       selectedReadingLevel.value = res.data.requiredLevel || 0
       stopGrowth?.()
-      console.log('文章数据:', article.value)
-      console.log('点赞状态:', article.value.hasLiked, '收藏状态:', article.value.hasCollected, '分享数:', shareCount.value)
       
       articleLoading.value = false
       // Wait until the loading state has yielded the actual article DOM.
@@ -665,7 +668,6 @@ function generateTOC() {
   })
   
   tocItems.value = items
-  console.log('生成目录:', items)
 }
 
 // 代码高亮
@@ -692,7 +694,6 @@ function bindImagePreview() {
       previewImage.value = (img as HTMLImageElement).src
     })
   })
-  console.log('图片预览绑定完成，共', images.length, '张图片')
 }
 
 // 标题与固定导航栏之间保留的间距
@@ -792,7 +793,7 @@ async function toggleLike() {
       article.value.hasLiked = res.data.active
       article.value.likeCount = res.data.count
     } else {
-      alert(res.message || '操作失败')
+      ElMessage.error(res.message || '操作失败')
     }
   } catch (error) {
     console.error('点赞失败:', error)
@@ -816,7 +817,7 @@ async function toggleCollect() {
       article.value.hasCollected = res.data.active
       article.value.collectCount = res.data.count
     } else {
-      alert(res.message || '操作失败')
+      ElMessage.error(res.message || '操作失败')
     }
   } catch (error) {
     console.error('收藏失败:', error)
@@ -899,22 +900,26 @@ function isPageOfArticle(path: string, articleId: string): boolean {
 
 // 删除文章
 async function deleteArticle() {
-  if (!confirm('确定要删除这篇文章吗？')) return
+  try {
+    await ElMessageBox.confirm('确定要删除这篇文章吗？', '确认删除', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+  } catch {
+    return
+  }
   
   const articleId = String(article.value.articleId || route.params.id)
   try {
     const res = await request.delete(`/article/${articleId}`)
     if (res.code === 200) {
-      alert('删除成功')
+      ElMessage.success('删除成功')
       // 回到进入文章前的页面（个人空间、搜索结果、首页等）；
       // 上一页是这篇文章的详情或编辑页时已失效，改回作者自己的个人空间
       goBackUnless(router, previous => isPageOfArticle(previous, articleId), '/user-space')
     } else {
-      alert(res.message || '删除失败')
+      ElMessage.error(res.message || '删除失败')
     }
   } catch (error) {
     console.error('删除失败:', error)
-    alert('删除失败')
+    ElMessage.error('删除失败')
   }
 }
 
@@ -947,7 +952,7 @@ function handleLoginSuccess() {
   // 重新获取文章详情（刷新点赞/收藏状态）
   fetchArticle()
   // 重新连接 WebSocket
-  initArticleWebSocket()
+  void connectArticleChat()
 }
 
 // 注册成功处理
@@ -967,49 +972,6 @@ function switchToRegister() {
 function switchToLogin() {
   showRegisterDialog.value = false
   showLoginDialog.value = true
-}
-
-// 初始化文章 WebSocket
-async function initArticleWebSocket() {
-  let token: string | null
-  try { token = await ensureAccessToken() } catch { return }
-  if (!token) return
-  if (articleWs && (articleWs.readyState === WebSocket.OPEN || articleWs.readyState === WebSocket.CONNECTING)) return
-  
-  shouldReconnect = true
-  
-  const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const wsHost = window.location.host
-  articleWs = new WebSocket(`${wsProtocol}//${wsHost}/ws/article?token=${token}`)
-  
-  articleWs.onopen = () => {
-    console.log('文章 WebSocket 连接成功')
-    startHeartbeat()
-    // 发送进入文章事件
-    articleWs?.send(JSON.stringify({
-      type: 'join_article',
-      articleId: currentArticleId
-    }))
-  }
-  
-  articleWs.onmessage = (event) => {
-    const data = JSON.parse(event.data)
-    handleArticleWsMessage(data)
-  }
-  
-  articleWs.onclose = () => {
-    console.log('文章 WebSocket 连接关闭')
-    stopHeartbeat()
-    if (shouldReconnect) {
-      setTimeout(() => {
-        initArticleWebSocket()
-      }, 3000)
-    }
-  }
-  
-  articleWs.onerror = (error) => {
-    console.error('文章 WebSocket 错误:', error)
-  }
 }
 
 // 处理 WebSocket 消息
@@ -1045,15 +1007,7 @@ function chatroomOpened() {
 // 发送聊天室消息
 function sendChatroomMessage() {
   const content = chatroomInput.value.trim()
-  if (!content || !articleWs) return
-  
-  const message = {
-    type: 'article_chat_message',
-    articleId: currentArticleId,
-    content: content
-  }
-  
-  articleWs.send(JSON.stringify(message))
+  if (!content || !sendArticleChat(content)) return
   chatroomInput.value = ''
   // 消息由后端广播统一返回，不需要手动添加
 }
@@ -1067,66 +1021,15 @@ function scrollChatroomToBottom() {
   })
 }
 
-// 离开文章
-function leaveArticle() {
-  stopHeartbeat()
-  if (articleWs && articleWs.readyState === WebSocket.OPEN) {
-    articleWs.send(JSON.stringify({
-      type: 'leave_article',
-      articleId: currentArticleId
-    }))
-    shouldReconnect = false
-    articleWs.close()
-    articleWs = null
-  }
-}
-
-// 心跳
-function startHeartbeat() {
-  heartbeatTimer = window.setInterval(() => {
-    if (articleWs && articleWs.readyState === WebSocket.OPEN) {
-      articleWs.send(JSON.stringify({ type: 'ping' }))
-    }
-  }, 30000)
-}
-
-function stopHeartbeat() {
-  if (heartbeatTimer) {
-    clearInterval(heartbeatTimer)
-    heartbeatTimer = null
-  }
-}
-
 // 格式化日期
-function formatDate(dateStr: string): string {
-  if (!dateStr) return ''
-  const date = new Date(dateStr)
-  return date.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
-}
 
-// 获取图片URL
-function getImageUrl(url: string | undefined): string {
-  if (!url) return '/images/default-cover.jpg'
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    if (url.includes('localhost:8080')) {
-      return url.replace(/https?:\/\/localhost:8080/, '')
-    }
-    return url
-  }
-  if (url.startsWith('/uploads')) return url
-  return url
-}
+
+const getImageUrl = (url?: string) => articleCoverUrl(url, DEFAULT_ARTICLE_COVER)
 
 // 封面加载失败
 function handleCoverError(e: Event) {
   const target = e.target as HTMLImageElement
-  target.src = '/images/default-cover.jpg'
+  target.src = DEFAULT_ARTICLE_COVER
 }
 
 // 增加浏览数（浏览15秒后调用）
@@ -1169,6 +1072,7 @@ function handleScroll() {
 
 // 登录过期处理
 function handleAuthExpired() {
+  disconnectArticleChat()
   pendingArticleSelections.value = []
   articleReferences.clear()
   showAiQuestion.value = false
@@ -1185,7 +1089,7 @@ onMounted(() => {
   
   
   // 初始化文章 WebSocket
-  initArticleWebSocket()
+  void connectArticleChat()
 })
 
 // 清理事件监听
@@ -1201,8 +1105,6 @@ onUnmounted(() => {
   // 清理计时器
   stopReading?.()
   stopGrowth?.()
-  // 离开文章
-  leaveArticle()
 })
 </script>
 
@@ -1212,1177 +1114,4 @@ html .article-chatroom-dialog .el-dialog__body { display:flex; flex:1; flex-dire
 html .article-chatroom-dialog .el-dialog__headerbtn { display:grid; place-items:center; padding:0; }
 html .article-chatroom-dialog .el-dialog__headerbtn .el-icon { font-size:20px; flex-shrink:0; }
 </style>
-<style scoped>
-.mobile-article-outline .toc-item a { display:block; white-space:normal; overflow-wrap:anywhere; color:var(--ej-muted); }
-.mobile-article-outline .toc-item.active a { background:var(--studio-lime-soft); color:var(--ej-on-color); border-left-color:var(--ej-ink); }
-.article-detail-page {
-  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-  min-height: 100vh;
-  position: relative;
-  /* clip 只裁剪横向溢出，不会像 hidden 那样形成滚动容器；否则左侧目录和右侧在线栏的 sticky 会失效 */
-  overflow-x: clip;
-}
-
-.article-detail-page::before {
-  content: '';
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: var(--ej-canvas);
-  z-index: -2;
-}
-
-/* 导航栏 */
-.navbar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 70px;
-  background: color-mix(in srgb, var(--ej-surface) 10%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border-bottom: 1px solid color-mix(in srgb, var(--ej-hairline) 20%, transparent);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0 50px;
-  z-index: 1000;
-  transform: translateZ(0);
-  backface-visibility: hidden;
-}
-
-.logo {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 28px;
-  font-weight: bold;
-  color: var(--ej-accent);
-  cursor: pointer;
-  transition: all 0.3s;
-}
-
-.logo-icon {
-  width: 32px;
-  height: 32px;
-  flex-shrink: 0;
-}
-
-.logo-text {
-  display: inline;
-}
-
-.logo:hover {
-  transform: scale(1.05);
-}
-
-.nav-right {
-  display: flex;
-  gap: 15px;
-  align-items: center;
-}
-
-.nav-btn {
-  background: transparent;
-  color: var(--ej-muted);
-  border: none;
-  padding: 10px 20px;
-  border-radius: 20px;
-  cursor: pointer;
-  font-size: 16px;
-  transition: all 0.3s;
-}
-
-.nav-btn:hover {
-  background: var(--ej-canvas);
-  transform: translateY(-2px);
-}
-
-.nav-btn.primary {
-  background: var(--ej-accent);
-  color: var(--ej-surface);
-}
-
-.nav-btn.danger {
-  background: #ff4d4f;
-  color: white;
-}
-
-/* 主容器 */
-.main-container {
-  position: relative;
-  z-index: 1;
-  max-width: 1400px;
-  margin: 100px auto 50px;
-  padding: 0 20px;
-  display: flex;
-  gap: 30px;
-  align-items: flex-start;
-}
-
-/* 左侧目录 */
-.toc-sidebar {
-  display: flex;
-  flex-direction: column;
-  position: sticky;
-  top: 100px;
-  width: 280px;
-  background: color-mix(in srgb, var(--ej-surface) 90%, transparent);
-  backdrop-filter: blur(10px);
-  border: 1px solid color-mix(in srgb, var(--ej-ink) 10%, transparent);
-  border-radius: 15px;
-  padding: 20px;
-  max-height: calc(100vh - 150px);
-  overflow: hidden;
-  flex-shrink: 0;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-}
-
-.toc-title {
-  flex-shrink: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ej-ink);
-  margin-bottom: 15px;
-  padding-bottom: 10px;
-  border-bottom: 2px solid var(--ej-hairline);
-}
-
-.toc-list {
-  list-style: none;
-}
-
-.toc-scroll {
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  scroll-padding-block: 8px;
-}
-
-.toc-item {
-  margin: 8px 0;
-  cursor: pointer;
-}
-
-.toc-item a {
-  display: block;
-  color: var(--ej-muted);
-  text-decoration: none;
-  padding: 6px 10px;
-  border-radius: 6px;
-  font-size: 14px;
-  line-height: 1.5;
-  transition: color .18s, background-color .18s, border-color .18s;
-  border-left: 3px solid transparent;
-}
-
-.toc-item a:hover {
-  background: color-mix(in srgb, var(--ej-ink) 10%, transparent);
-  color: var(--ej-accent);
-  border-left-color: var(--ej-accent);
-}
-
-.toc-item.active a {
-  background: color-mix(in srgb, var(--ej-ink) 15%, transparent);
-  color: var(--ej-accent);
-  border-left-color: var(--ej-accent);
-  font-weight: 600;
-}
-
-.toc-item.level-1 { padding-left: 0; }
-.toc-item.level-2 { padding-left: 8px; }
-.toc-item.level-3 { padding-left: 16px; }
-.toc-item.level-4 { padding-left: 24px; }
-.toc-item.level-5 { padding-left: 32px; }
-.toc-item.level-6 { padding-left: 40px; }
-
-.toc-empty {
-  color: var(--ej-muted);
-  font-size: 14px;
-  text-align: center;
-  padding: 20px 10px;
-}
-
-/* 主内容 */
-.main-content {
-  flex: 1;
-  min-width: 0;
-}
-
-/* 文章卡片 */
-.article-card {
-  background: var(--ej-surface);
-  border: 1px solid color-mix(in srgb, var(--ej-ink) 10%, transparent);
-  border-radius: 20px;
-  padding: 40px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
-  margin-bottom: 20px;
-}
-
-/* 文章头部 */
-.article-header {
-  margin-bottom: 30px;
-  border-bottom: 2px solid var(--ej-hairline);
-  padding-bottom: 25px;
-}
-
-.article-title {
-  font-size: 32px;
-  color: var(--ej-ink);
-  font-weight: 600;
-  margin-bottom: 20px;
-  line-height: 1.4;
-}
-
-/* 文章标签区域 */
-.article-tags-section {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 20px;
-}
-
-.category-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 16px;
-  background: linear-gradient(135deg, var(--ej-accent) 0%, #53664b 100%);
-  color: var(--ej-surface);
-  border-radius: 20px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.tag-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 6px 16px;
-  background: color-mix(in srgb, var(--ej-ink) 10%, transparent);
-  color: var(--ej-accent);
-  border-radius: 20px;
-  font-size: 13px;
-  font-weight: 500;
-  transition: all 0.2s;
-}
-
-.tag-badge:hover {
-  background: color-mix(in srgb, var(--ej-ink) 20%, transparent);
-  transform: translateY(-2px);
-}
-
-.article-meta {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  color: var(--ej-muted);
-  font-size: 14px;
-  flex-wrap: wrap;
-}
-
-.meta-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.author-avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--ej-ink) 30%, transparent);
-  cursor: pointer;
-  object-fit: cover;
-}
-
-.author-name {
-  color: var(--ej-accent);
-  cursor: pointer;
-  font-weight: 500;
-}
-
-.author-name:hover {
-  text-decoration: underline;
-}
-
-.original-badge {
-  background: linear-gradient(135deg, #ff6b6b, #feca57);
-  color: white;
-  padding: 4px 12px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-/* 封面图 */
-.article-cover {
-  width: 100%;
-  max-height: 400px;
-  object-fit: cover;
-  border-radius: 15px;
-  margin-bottom: 30px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-  cursor: zoom-in;
-  transition: transform 0.2s, box-shadow 0.2s;
-}
-
-.article-cover:hover {
-  transform: scale(1.01);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
-}
-
-/* 文章摘要 */
-.article-summary {
-  color: var(--ej-muted);
-  font-size: 16px;
-  line-height: 1.8;
-  margin-bottom: 30px;
-  padding: 20px;
-  background: var(--ej-canvas);
-  border-left: 4px solid var(--ej-accent);
-  border-radius: 5px;
-}
-
-/* 文章内容 */
-.article-content {
-  color: var(--ej-ink);
-  font-size: 16px;
-  line-height: 2;
-  word-wrap: break-word;
-}
-
-/* 正文各级标题的样式统一在 styles/theme.css 中定义，与编辑器共用 */
-
-.article-content :deep(p) {
-  margin-bottom: 16px;
-  text-align: justify;
-}
-
-.article-content :deep(img) {
-  max-width: 100%;
-  height: auto;
-  border-radius: 10px;
-  margin: 20px auto;
-  display: block;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-}
-
-/* 代码块与行内代码的样式统一在 styles/theme.css 中定义，与编辑器共用 */
-
-.article-content :deep(ul),
-.article-content :deep(ol) {
-  margin: 15px 0 15px 30px;
-  padding-left: 20px;
-}
-
-.article-content :deep(li) {
-  margin-bottom: 10px;
-  line-height: 1.8;
-}
-
-/* 互动区域 - B站风格 */
-.action-bar {
-  padding: 16px 0;
-  margin-bottom: 20px;
-  border-bottom: 1px solid var(--ej-hairline);
-}
-
-.action-btn-group {
-  display: flex;
-  gap: 28px;
-  align-items: center;
-}
-
-.action-btn {
-  --space-icon-size: 26px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 4px;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  font-size: 14px;
-  color: var(--ej-muted);
-  transition: color 0.2s;
-  white-space: nowrap;
-}
-
-.action-btn:hover {
-  color: var(--ej-accent);
-}
-
-/* 点赞 */
-.action-btn.like-btn:hover {
-  color: #ff6b8a;
-}
-.action-btn.like-btn.active {
-  color: #ff6b8a;
-}
-
-/* 收藏 */
-.action-btn.collect-btn:hover {
-  color: #ffd700;
-}
-.action-btn.collect-btn.active {
-  color: #ffd700;
-}
-
-/* 投币 */
-.action-btn.coin-btn:hover,
-.action-btn.coin-btn.active {
-  color: #daa520;
-}
-
-/* 分享 */
-.action-btn.share-btn:hover {
-  color: var(--ej-accent);
-}
-
-.action-btn.active .action-icon {
-  animation: heartbeat 0.6s ease-in-out;
-}
-
-@keyframes heartbeat {
-  0%, 100% { transform: scale(1); }
-  25% { transform: scale(1.2); }
-  50% { transform: scale(0.95); }
-  75% { transform: scale(1.1); }
-}
-
-.action-icon {
-  width: var(--space-icon-size);
-  height: var(--space-icon-size);
-  flex-shrink: 0;
-}
-
-.action-btn .count {
-  font-weight: 500;
-  color: inherit;
-}
-
-/* 移动端浮动按钮 */
-.mobile-float-btn {
-  display: none;
-  position: fixed;
-  bottom: 30px;
-  right: 20px;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  z-index: 999;
-}
-
-.float-btn {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: var(--ej-accent);
-  color: var(--ej-surface);
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 4px 12px rgba(17, 17, 15, 0.4);
-  transition: all 0.3s;
-  position: relative;
-}
-
-.float-btn:hover {
-  transform: scale(1.1);
-  box-shadow: 0 6px 16px rgba(17, 17, 15, 0.5);
-}
-
-.float-btn svg {
-  width: 26px;
-  height: 26px;
-}
-
-.float-new-dot {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 12px;
-  height: 12px;
-  background: #ff4d4f;
-  border-radius: 50%;
-  border: 2px solid var(--ej-hairline);
-  animation: pulse 1.5s infinite; color: var(--ej-on-color);
-}
-
-.float-online-count {
-  background: rgba(0, 0, 0, 0.7);
-  color: white;
-  padding: 4px 10px;
-  border-radius: 12px;
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-/* 响应式 */
-@media (max-width: 1200px) {
-  .toc-sidebar {
-    display: none;
-  }
-  
-  .online-sidebar {
-    display: none;
-  }
-  
-  /* 显示浮动按钮 */
-  .mobile-float-btn {
-    display: flex;
-  }
-}
-
-/* 平板适配 */
-@media (max-width: 768px) {
-  .navbar {
-    padding: 0 15px;
-    height: 55px;
-  }
-  
-  .logo {
-    font-size: 18px;
-  }
-  
-  .nav-right {
-    gap: 8px;
-  }
-  
-  .nav-btn {
-    padding: 6px 10px;
-    font-size: 12px;
-    white-space: nowrap;
-  }
-  
-  .toc-sidebar {
-    display: none !important;
-  }
-  
-  .online-sidebar {
-    display: none !important;
-  }
-  
-  .mobile-float-btn {
-    display: flex !important;
-  }
-  
-  .main-container {
-    margin: 70px auto 100px;
-    padding: 0 12px;
-    flex-direction: column;
-  }
-  
-  .main-content {
-    width: 100%;
-    max-width: none;
-  }
-  
-  .article-card {
-    padding: 20px 15px;
-    border-radius: 12px;
-  }
-  
-  .article-title {
-    font-size: 22px;
-  }
-  
-  .article-meta {
-    gap: 10px;
-    font-size: 12px;
-    flex-wrap: wrap;
-  }
-  
-  .author-avatar {
-    width: 30px;
-    height: 30px;
-  }
-  
-  .article-cover {
-    border-radius: 10px;
-    margin: 15px 0;
-  }
-  
-  .article-summary {
-    font-size: 14px;
-    padding: 12px;
-  }
-  
-  .action-btn-group {
-    gap: 16px;
-    flex-wrap: wrap;
-  }
-  
-  .action-btn {
-    padding: 6px 2px;
-    font-size: 13px;
-  }
-  
-}
-
-/* 手机适配 */
-@media (max-width: 480px) {
-  .navbar {
-    padding: 0 10px;
-    height: 50px;
-  }
-  
-  .logo {
-    font-size: 16px;
-    flex-shrink: 0;
-  }
-  
-  .logo-icon {
-    width: 28px;
-    height: 28px;
-  }
-  
-  .logo-text {
-    display: none;
-  }
-  
-  .nav-right {
-    gap: 5px;
-  }
-  
-  .nav-btn {
-    padding: 5px 8px;
-    font-size: 11px;
-    border-radius: 12px;
-    white-space: nowrap;
-  }
-  
-  .toc-sidebar {
-    display: none !important;
-  }
-  
-  .online-sidebar {
-    display: none !important;
-  }
-  
-  .mobile-float-btn {
-    display: flex !important;
-    bottom: 20px;
-    right: 12px;
-  }
-  
-  .main-container {
-    margin: 60px auto 90px;
-    padding: 0 8px;
-    flex-direction: column;
-  }
-  
-  .main-content {
-    width: 100%;
-  }
-  
-  .article-card {
-    padding: 15px 12px;
-    border-radius: 10px;
-  }
-  
-  .article-header {
-    margin-bottom: 15px;
-    padding-bottom: 12px;
-  }
-  
-  .article-title {
-    font-size: 18px;
-    margin-bottom: 12px;
-  }
-  
-  .article-meta {
-    gap: 8px;
-    font-size: 11px;
-    flex-wrap: wrap;
-  }
-  
-  .author-avatar {
-    width: 26px;
-    height: 26px;
-  }
-  
-  .article-cover {
-    border-radius: 10px;
-    margin-bottom: 20px;
-  }
-  
-  .article-summary {
-    padding: 15px;
-    font-size: 14px;
-    margin-bottom: 20px;
-  }
-  
-  .article-content {
-    font-size: 15px;
-    line-height: 1.8;
-  }
-  
-  .action-btn-group {
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-  
-  .action-btn {
-    padding: 4px 2px;
-    font-size: 12px;
-  }
-  
-  .action-btn { --space-icon-size: 22px; }
-
-  /* 聊天室弹窗手机适配 */
-  
-  .chatroom-notice {
-    padding: 8px 15px;
-    font-size: 11px;
-  }
-  
-  .chatroom-messages {
-    padding: 15px;
-  }
-  
-  .chatroom-msg-avatar {
-    width: 32px;
-    height: 32px;
-  }
-  
-  .chatroom-msg-bubble {
-    padding: 8px 12px;
-    font-size: 13px;
-  }
-  
-  .chatroom-input {
-    padding: 12px 15px;
-  }
-  
-  .chatroom-input input {
-    padding: 10px 12px;
-    font-size: 14px;
-  }
-  
-  .chatroom-send-btn {
-    padding: 10px 18px;
-    font-size: 13px;
-  }
-  
-  /* 浮动按钮手机位置 */
-  .mobile-float-btn {
-    bottom: 20px;
-    right: 15px;
-  }
-  
-  .float-btn {
-    width: 50px;
-    height: 50px;
-  }
-  
-  .float-btn svg {
-    width: 22px;
-    height: 22px;
-  }
-  
-  .float-online-count {
-    font-size: 10px;
-    padding: 2px 6px;
-  }
-}
-
-/* 右侧在线用户侧边栏 */
-.online-sidebar {
-  width: 260px;
-  background: var(--ej-surface);
-  border: 1px solid color-mix(in srgb, var(--ej-ink) 8%, transparent);
-  border-radius: 16px;
-  padding: 20px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
-  height: fit-content;
-  max-height: calc(100vh - 140px);
-  position: sticky;
-  top: 90px;
-  display: flex;
-  flex-direction: column;
-}
-
-.online-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 15px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--ej-hairline);
-}
-
-.online-header h3 {
-  margin: 0;
-  font-size: 16px;
-  color: var(--ej-ink);
-}
-
-.online-count {
-  background: var(--ej-accent);
-  color: var(--ej-surface);
-  padding: 2px 10px;
-  border-radius: 12px;
-  font-size: 12px;
-}
-
-.online-users {
-  flex: 1;
-  overflow-y: auto;
-  margin-bottom: 15px;
-}
-
-.online-user-item {
-  display: flex;
-  align-items: center;
-  padding: 10px;
-  border-radius: 8px;
-  margin-bottom: 8px;
-  transition: background 0.2s;
-  cursor: pointer;
-}
-
-.online-user-item:hover {
-  background: var(--ej-canvas);
-}
-
-.online-user-avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  object-fit: cover;
-  margin-right: 10px;
-  cursor: pointer;
-}
-
-.online-user-name {
-  font-size: 14px;
-  color: var(--ej-ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-
-.online-user-name:hover {
-  color: var(--ej-accent);
-}
-
-.online-empty {
-  text-align: center;
-  padding: 40px 0;
-  color: var(--ej-muted);
-  font-size: 13px;
-}
-
-.open-chatroom-btn {
-  width: 100%;
-  padding: 12px;
-  background: var(--ej-accent);
-  color: var(--ej-surface);
-  border: none;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  transition: background 0.3s;
-  position: relative;
-}
-
-.open-chatroom-btn:hover {
-  background: var(--ej-ink);
-}
-
-.chat-icon {
-  width: 18px;
-  height: 18px;
-}
-
-/* 新消息红点 */
-.new-msg-dot {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 10px;
-  height: 10px;
-  background: #ff4d4f;
-  border-radius: 50%;
-  animation: pulse 1.5s infinite; color: var(--ej-on-color);
-}
-
-@keyframes pulse {
-  0% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  50% {
-    transform: scale(1.2);
-    opacity: 0.7;
-  }
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-}
-
-/* 聊天室提示条 */
-.chatroom-notice {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 20px;
-  background: color-mix(in srgb, #fff7e6 var(--ej-tint), var(--ej-surface));
-  border-bottom: 1px solid #ffe7ba;
-  color: color-mix(in srgb, #d48806 var(--ej-shade), var(--ej-ink));
-  font-size: 12px;
-  flex-shrink:0;
-  border-radius:10px;
-}
-
-.notice-icon {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-
-.chatroom-messages {
-  flex: 1;
-  min-height:0;
-  overflow-y: auto;
-  padding: 20px;
-  background: var(--ej-canvas);
-  overscroll-behavior:contain;
-  border-radius:12px;
-  margin-top:12px;
-}
-.chatroom-empty { display:flex; min-height:100%; flex-direction:column; align-items:center; justify-content:center; gap:8px; text-align:center; color:var(--ej-muted); font-size:13px; line-height:1.7; }
-.chatroom-empty strong { color:var(--ej-ink); font-size:16px; }
-
-.chatroom-message {
-  display: flex;
-  align-items: flex-start;
-  margin-bottom: 15px;
-  gap: 10px;
-}
-
-.chatroom-message.self {
-  flex-direction: row-reverse;
-}
-
-.chatroom-msg-avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  object-fit: cover;
-  flex-shrink: 0;
-}
-
-.chatroom-msg-avatar.clickable {
-  cursor: pointer;
-  transition: transform 0.2s;
-}
-
-.chatroom-msg-avatar.clickable:hover {
-  transform: scale(1.1);
-}
-
-.chatroom-msg-content {
-  max-width: 70%;
-}
-
-.chatroom-msg-name {
-  font-size: 12px;
-  color: var(--ej-muted);
-  margin-bottom: 4px;
-}
-
-.chatroom-msg-name.clickable {
-  cursor: pointer;
-}
-
-.chatroom-msg-name.clickable:hover {
-  color: var(--ej-accent);
-}
-
-.chatroom-msg-bubble {
-  padding: 10px 15px;
-  border-radius: 12px;
-  background: var(--ej-surface);
-  font-size: 14px;
-  line-height: 1.5;
-  word-break: break-word;
-}
-
-.chatroom-message.self .chatroom-msg-bubble {
-  background: var(--ej-accent);
-  color: var(--ej-surface);
-}
-
-.chatroom-input {
-  display: flex;
-  gap: 10px;
-  padding: 16px 0 0;
-  flex-shrink:0;
-  background: var(--ej-surface);
-}
-
-.chatroom-input input {
-  flex: 1;
-  min-width:0;
-  padding: 10px 15px;
-  border: 1px solid var(--ej-line);
-  background:var(--ej-surface);
-  color:var(--ej-ink);
-  border-radius: 20px;
-  outline: none;
-  font-size: 14px;
-}
-
-.chatroom-input input:focus {
-  border-color: var(--ej-accent);
-}
-
-.chatroom-send-btn {
-  padding: 10px 24px;
-  background: var(--ej-ink);
-  color: var(--ej-surface);
-  border: 1px solid var(--ej-ink);
-  border-radius: 20px;
-  cursor: pointer;
-  font-size: 14px;
-  transition: background 0.3s;
-}
-
-.chatroom-send-btn:hover:not(:disabled) {
-  background: var(--studio-lime);
-  color:var(--ej-on-color);
-}
-
-.chatroom-send-btn:disabled {
-  opacity:.45;
-  cursor: not-allowed;
-}
-
-/* 图片预览弹窗 */
-.image-preview-modal {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.9);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 99999;
-  cursor: zoom-out;
-  animation: fadeIn 0.2s ease;
-}
-
-.image-preview-modal img {
-  max-width: 90vw;
-  max-height: 90vh;
-  object-fit: contain;
-  border-radius: 8px;
-  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.5);
-  cursor: default;
-}
-
-.preview-close-btn {
-  position: absolute;
-  top: 20px;
-  right: 30px;
-  width: 40px;
-  height: 40px;
-  background: color-mix(in srgb, var(--ej-surface) 20%, transparent);
-  color: var(--ej-surface);
-  border-radius: 50%;
-  font-size: 28px;
-  line-height: 40px;
-  text-align: center;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.preview-close-btn:hover {
-  background: color-mix(in srgb, var(--ej-surface) 40%, transparent);
-  transform: rotate(90deg);
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-/* 文章内容中的图片可点击 */
-.article-content :deep(img) {
-  cursor: zoom-in;
-  transition: transform 0.2s;
-}
-
-.article-content :deep(img):hover {
-  transform: scale(1.02);
-}
-
-/* 图片预览移动端适配 */
-@media (max-width: 768px) {
-  .image-preview-modal {
-    background: rgba(0, 0, 0, 0.95);
-  }
-  
-  .image-preview-modal img {
-    max-width: 100vw;
-    max-height: 85vh;
-    border-radius: 0;
-  }
-  
-  .preview-close-btn {
-    top: 15px;
-    right: 15px;
-    width: 36px;
-    height: 36px;
-    font-size: 24px;
-    line-height: 36px;
-    background: color-mix(in srgb, var(--ej-surface) 30%, transparent);
-  }
-  
-  /* 移动端取消悬停效果 */
-  .article-content :deep(img):hover {
-    transform: none;
-  }
-}
-.ask-article-ai-btn { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; margin-bottom: 10px; padding: 11px 14px; background: var(--ej-lime, #caff4d); border: 1px solid var(--ej-ink); border-radius: 999px; font-size: 14px; color: var(--ej-on-color); cursor: pointer; transition: transform .18s ease, box-shadow .18s ease; }
-.ask-article-ai-btn:hover { transform: translateY(-2px); box-shadow: 0 3px 0 #11110f1a; }
-.ask-article-ai-btn:disabled { opacity: .5; cursor: default; }
-.ask-ai-mark { font-size: 18px; }
-.ask-ai-arrow { margin-left: auto; }
-.article-ai-drawer { position: fixed; z-index: 2000; top: 96px; bottom: 20px; right: 20px; width: min(480px, calc(100% - 40px)); max-width:min(800px,calc(100% - 16px)); overflow: hidden; background: var(--ej-surface); border: 1.5px solid var(--ej-ink); border-radius: 20px; box-shadow: 0 5px 0 #11110f12; }
-.article-ai-backdrop { position: fixed; inset: 72px 0 0; z-index: 1900; background: color-mix(in srgb, var(--ej-ink) 13%, transparent); }
-.article-ai-reference-lines{position:absolute;left:0;top:0;width:100%;height:0;z-index:21;pointer-events:none}.article-ai-reference-lines span{position:absolute;height:2px;background:#8da623;border-radius:2px;box-shadow:0 1px 0 #cbff4680; color: var(--ej-on-color);}
-:global(#app .article-detail-page.ai-question-open .main-container) { z-index: auto; }
-:global(#app .article-detail-page .online-sidebar.ai-rail-reserved) { visibility: hidden; pointer-events: none; }
-@media(min-width:1201px){
-  :global(#app .article-detail-page.ai-question-open){padding-right:calc(var(--article-ai-width,480px) + 24px)}
-  :global(#app .article-detail-page.ai-question-open .online-sidebar.ai-rail-reserved){display:none}
-}
-.article-ai-enter-active, .article-ai-leave-active { transition: opacity .22s ease, transform .22s ease; }
-.article-ai-enter-from, .article-ai-leave-to { opacity: 0; transform: translateX(14px); }
-@media (max-width: 1050px) {
-  .article-ai-drawer { position: fixed; z-index: 2000; top: 84px; bottom: 14px; right: 14px; width: min(480px, calc(100% - 28px)); height: auto; }
-  .article-ai-backdrop { display: block; position: fixed; inset: 70px 0 0; z-index: 1900; background: color-mix(in srgb, var(--ej-ink) 13%, transparent); }
-}
-@media (max-width: 480px) {
-  .article-ai-drawer { top: 78px; right: 8px; bottom: 8px; width: calc(100% - 16px); border-radius: 18px; }
-}
-@media (prefers-reduced-motion: reduce) { .article-ai-enter-active, .article-ai-leave-active, .ask-article-ai-btn { transition: none; } }
-</style>
+<style scoped src="./ArticleDetail.scoped.css"></style>

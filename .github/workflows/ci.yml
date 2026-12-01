@@ -12,7 +12,7 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: mvn -B -f services/gateway/pom.xml verify
+      - run: mvn -B -pl services/gateway -am verify
   java:
     runs-on: ubuntu-latest
     env:
@@ -28,15 +28,14 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: mvn -B -ntp -f services/blog-service/pom.xml '-Dtest=!EasyjobApplicationTests' test
-      - run: mvn -B -ntp -f services/search-index-service/pom.xml verify
-      - run: mvn -B -ntp -f services/auth-service/pom.xml test
-      - run: mvn -B -ntp -f services/excel-service/pom.xml test
+      - run: mvn -B -ntp -pl services/blog-service,services/search-index-service,services/auth-service,services/excel-service -am '-Dtest=!EasyjobApplicationTests' -Dsurefire.failIfNoSpecifiedTests=false verify
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: java-test-reports
-          path: services/*/target/surefire-reports/
+          path: |
+            services/*/target/surefire-reports/
+            *-common/target/surefire-reports/
           retention-days: 7
   frontend:
     runs-on: ubuntu-latest
@@ -51,8 +50,21 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - run: npm run lint
       - run: npm test
       - run: npm run build
+  browser-extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend
+      - run: npm exec --prefix frontend -- playwright install --with-deps chromium
+      - run: node --test browser-extension/tests/browser.spec.mjs
   agent:
     runs-on: ubuntu-latest
     services:
@@ -80,7 +92,15 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: services/python-agent/requirements.txt
+      - name: Verify Agent dependency locks
+        run: |
+          python -m pip install uv==0.11.7
+          uv pip compile --python-version 3.12 --universal requirements.in -o requirements.txt
+          uv pip compile --python-version 3.12 --universal requirements-gemini.in -o requirements-gemini.txt
+          git diff --exit-code -- requirements.txt requirements-gemini.txt
       - run: pip install -r requirements.txt
+      - run: pip install ruff==0.15.7
+      - run: ruff check app tests
       - name: Verify shared Protobuf contracts
         run: python ../../scripts/generate-rpc.py --check
       - name: Validate dependency metadata and MCP imports

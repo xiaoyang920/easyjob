@@ -5,6 +5,9 @@
 .agents
 .aws
 target
+auth-common/target
+search-index-common/target
+service-discovery-common/target
 services/blog-service/target
 services/gateway/target
 services/auth-service/target

@@ -10,11 +10,11 @@ param(
     [switch]$Reindex,
     [ValidateRange(30,900)][int]$TimeoutSeconds = 180,
     [string]$MySqlService = 'MySQL',
-    [string]$JavaHome = 'D:\jdk',
-    [string]$Maven = 'D:\IntelliJ IDEA Community Edition 2025.1.3\plugins\maven\lib\maven3\bin\mvn.cmd',
-    [string]$Node = 'D:\applications\nodejs\node.exe',
-    [string]$ElasticsearchHome = 'D:\applications\ES\elasticsearch-9.2.4-windows-x86_64\elasticsearch-9.2.4',
-    [string]$RabbitHome = 'D:\applications\rabbitmq\rabbitmq_server-4.1.8',
+    [string]$JavaHome = $env:EASYJOB_JAVA_HOME,
+    [string]$Maven = $env:EASYJOB_MAVEN,
+    [string]$Node = $env:EASYJOB_NODE,
+    [string]$ElasticsearchHome = $env:EASYJOB_ES_HOME,
+    [string]$RabbitHome = $env:EASYJOB_RABBIT_HOME,
     [switch]$SkipExcel,
     [switch]$BlogVirtualThreads
 )
@@ -24,6 +24,12 @@ if ($Excel -and $SkipExcel) { throw 'Use -Excel or -SkipExcel, not both.' }
 # Keep explicit -Excel and -Excel:$false compatible with existing PowerShell callers.
 $startExcel = !$SkipExcel -and (!$PSBoundParameters.ContainsKey('Excel') -or $Excel.IsPresent)
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'local-toolchain.ps1')
+$JavaHome = Resolve-EasyJobJavaHome $JavaHome
+if (!$SkipBuild) { $Maven = Resolve-EasyJobExecutable $Maven 'mvn.cmd' }
+$Node = Resolve-EasyJobExecutable $Node 'node.exe'
+$ElasticsearchHome = Resolve-EasyJobApplicationHome $ElasticsearchHome 'ES' 'bin/elasticsearch.bat'
+$RabbitHome = Resolve-EasyJobApplicationHome $RabbitHome 'rabbitmq' 'sbin/rabbitmq-server.bat'
 . (Join-Path $PSScriptRoot 'java-tracing.ps1')
 [string[]]$authTracingArguments = @(Get-JavaTracingArguments -ProjectRoot $root -ServiceName 'easyjob-auth')
 [string[]]$blogTracingArguments = @(Get-JavaTracingArguments -ProjectRoot $root -ServiceName 'easyjob-blog')
@@ -46,7 +52,6 @@ $excelRuntime = Join-Path $root 'temp\excel-runtime.yml'
 $indexRoot = Join-Path $root 'services/search-index-service'
 $indexJar = Join-Path $indexRoot 'target\easyjob-search-index-0.0.1-SNAPSHOT.jar'
 $indexContract = Join-Path $root 'search-index-common\src\main'
-$consulImage = 'hashicorp/consul@sha256:200471c74bc0965cd20c81eacc31a209873d5d9e599fe637ceb856b0cbbc518d'
 
 function Write-Step([string]$Message) { Write-Host ('[{0:HH:mm:ss}] {1}' -f (Get-Date), $Message) }
 
@@ -135,16 +140,18 @@ function Test-Gateway {
     try { return (Invoke-RestMethod 'http://127.0.0.1:8090/api/article/list?page=1&size=1' -TimeoutSec 3).code -eq 200 }
     catch { return $false }
 }
-function Test-Consul {
-    try { return [bool](Invoke-RestMethod 'http://127.0.0.1:8500/v1/status/leader' -TimeoutSec 3) }
-    catch { return $false }
+function Get-NacosBuildInputs {
+    Get-Item -LiteralPath (Join-Path $root 'service-discovery-common/pom.xml')
+    Get-ChildItem -LiteralPath (Join-Path $root 'service-discovery-common/src/main') -File -Recurse
 }
 function Test-GatewayJarFresh {
     if (!(Test-Path -LiteralPath $gatewayJar -PathType Leaf)) { return $false }
     $modified=(Get-Item -LiteralPath $gatewayJar).LastWriteTimeUtc
     $files=@(Get-ChildItem -LiteralPath (Join-Path $root 'services\gateway\src') -File -Recurse)
     $files+=Get-Item -LiteralPath (Join-Path $root 'services\gateway\pom.xml')
+    $files+=Get-Item -LiteralPath (Join-Path $root 'pom.xml'),(Join-Path $root 'auth-common\pom.xml')
     $files+=Get-ChildItem -LiteralPath (Join-Path $root 'auth-common\src\main') -File -Recurse
+    $files+=Get-NacosBuildInputs
     return @($files | Where-Object { $_.LastWriteTimeUtc -gt $modified }).Count -eq 0
 }
 function Test-AuthJarFresh {
@@ -154,6 +161,8 @@ function Test-AuthJarFresh {
     $files=@(Get-ChildItem -LiteralPath (Join-Path $root 'services\auth-service\src\main') -File -Recurse)
     $files+=Get-ChildItem -LiteralPath (Join-Path $root 'auth-common\src\main') -File -Recurse
     $files+=Get-Item -LiteralPath (Join-Path $root 'services\auth-service\pom.xml')
+    $files+=Get-Item -LiteralPath (Join-Path $root 'pom.xml'),(Join-Path $root 'auth-common\pom.xml')
+    $files+=Get-NacosBuildInputs
     return @($files|Where-Object {$_.LastWriteTimeUtc -gt $modified}).Count -eq 0
 }
 function Test-ExcelJarFresh {
@@ -161,6 +170,7 @@ function Test-ExcelJarFresh {
     $modified = (Get-Item -LiteralPath $excelJar).LastWriteTimeUtc
     $files = @(Get-ChildItem -LiteralPath (Join-Path $excelRoot 'src\main') -File -Recurse)
     $files += Get-Item -LiteralPath (Join-Path $excelRoot 'pom.xml')
+    $files += Get-Item -LiteralPath (Join-Path $root 'pom.xml')
     return @($files | Where-Object { $_.LastWriteTimeUtc -gt $modified }).Count -eq 0
 }
 
@@ -169,6 +179,8 @@ function Test-IndexJarFresh {
     $modified = (Get-Item -LiteralPath $indexJar).LastWriteTimeUtc
     $files = @(Get-ChildItem -LiteralPath (Join-Path $indexRoot 'src\main'),$indexContract -File -Recurse)
     $files += Get-Item -LiteralPath (Join-Path $indexRoot 'pom.xml')
+    $files += Get-Item -LiteralPath (Join-Path $root 'pom.xml'),(Join-Path $root 'search-index-common\pom.xml')
+    $files += Get-NacosBuildInputs
     return @($files | Where-Object { $_.LastWriteTimeUtc -gt $modified }).Count -eq 0
 }
 
@@ -197,9 +209,11 @@ function Test-JarFresh {
     $modified = (Get-Item -LiteralPath $jar).LastWriteTimeUtc
     $sources = @(Get-ChildItem -LiteralPath (Join-Path $blogRoot 'src\main') -Recurse -File)
     $sources += Get-Item -LiteralPath (Join-Path $blogRoot 'pom.xml')
+    $sources += Get-Item -LiteralPath (Join-Path $root 'pom.xml'),(Join-Path $root 'auth-common\pom.xml'),(Join-Path $root 'search-index-common\pom.xml')
     $sources += Get-ChildItem -LiteralPath (Join-Path $root 'contracts') -Recurse -File
     $sources += Get-ChildItem -LiteralPath (Join-Path $root 'auth-common\src\main') -Recurse -File
     $sources += Get-ChildItem -LiteralPath $indexContract -Recurse -File
+    $sources += Get-NacosBuildInputs
     return @($sources | Where-Object { $_.LastWriteTimeUtc -gt $modified }).Count -eq 0
 }
 
@@ -209,7 +223,7 @@ function Check-Prerequisites {
         (Join-Path $blogRoot 'src\main\resources\application.yml'), (Join-Path $root 'services\python-agent\.env'),
         (Join-Path $root 'frontend\node_modules\vite\bin\vite.js'))
     if (!$SkipBuild) { $required += $Maven }
-    if (!(Test-Port 6379) -or !(Test-Port 6380) -or !(Test-Port 8500)) { $required += @($docker,$desktop) }
+    if (!(Test-Port 6379) -or !(Test-Port 6380) -or !(Test-Port 9848)) { $required += @($docker,$desktop) }
     foreach ($path in $required) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing prerequisite: $path. See docs/architecture/project-overview.md (Windows launcher)." }
     }
@@ -233,7 +247,7 @@ try {
     Check-Prerequisites
     if ($Check) {
         Write-Host 'Prerequisites found. Check mode does not start services, build, or change database/configuration.'
-        foreach ($port in @(3306,6379,6380,5672,9200,8500,8090,8080,8083,8084,8000,20881,50051,3000)) { Write-Host (':{0} listening={1}' -f $port,(Test-Port $port)) }
+        foreach ($port in @(3306,6379,6380,5672,9200,8848,9848,8090,8080,8083,8084,8000,20881,50051,3000)) { Write-Host (':{0} listening={1}' -f $port,(Test-Port $port)) }
         Write-Host ('Java build needed when stopped: ' + !(Test-JarFresh))
         if ($PSBoundParameters.ContainsKey('BlogVirtualThreads')) {
             Write-Host "Blog HTTP virtual threads override: $BlogVirtualThreads"
@@ -252,9 +266,8 @@ try {
     $env:PYTHONIOENCODING = 'utf-8'
     . (Join-Path $PSScriptRoot 'python-tracing.ps1')
     Set-PythonTracingEnvironment
-    $env:SERVICE_DISCOVERY_ENABLED = 'true'
     Write-Step 'Java OpenTelemetry tracing enabled for auth, blog, gateway and search index.'
-    Invoke-Logged 'python-dependencies' $python @('-c','import uvicorn, yaml, redis, httpx, databases, grpc, langgraph.checkpoint.redis; from app.services import tracing') (Join-Path $root 'services/python-agent')
+    Invoke-Logged 'python-dependencies' $python @('-c','import uvicorn, yaml, redis, httpx, databases, grpc, langgraph.checkpoint.redis; from v2.nacos import NacosNamingService; from app.services import tracing') (Join-Path $root 'services/python-agent')
 
     Write-Step '1/7 Checking MySQL.'
     if (!(Test-Port 3306)) {
@@ -284,18 +297,17 @@ try {
         Start-RedisContainer 'easyjob-checkpoint-redis' 6380 'easyjob-checkpoint-data' -Checkpoint
     }
     Invoke-Logged 'dependency-health' $python @('scripts\local-dependency-health.py') $root
-    Write-Step 'Starting Consul service catalog.'
-    if (!(Test-Port 8500)) {
-        if (!(Test-Docker)) {
-            Start-Process -FilePath $desktop -WindowStyle Hidden | Out-Null
-            Wait-Ready 'Docker' { Test-Docker }
-        }
-        $containers=@(& $docker ps -a --format '{{.Names}}')
-        if ($containers -contains 'easyjob-consul') { & $docker start easyjob-consul | Out-Null }
-        else { & $docker run -d --name easyjob-consul --restart unless-stopped -p 127.0.0.1:8500:8500 -v easyjob-consul-data:/consul/data $consulImage agent -server '-bootstrap-expect=1' -ui '-client=0.0.0.0' | Out-Null }
-        if ($LASTEXITCODE -ne 0) { throw 'Consul failed to start.' }
+    Write-Step 'Starting and verifying authenticated Nacos.'
+    if (!(Test-Docker)) {
+        Start-Process -FilePath $desktop -WindowStyle Hidden | Out-Null
+        Wait-Ready 'Docker' { Test-Docker }
     }
-    Wait-Ready 'consul' { Test-Consul }
+    Invoke-Logged 'prepare-nacos' $python @('scripts\prepare-local.py','--nacos') $root
+    . (Join-Path $PSScriptRoot 'local-nacos.ps1')
+    Set-LocalNacosEnvironment $root
+    $nacosCompose = @('compose','--env-file','temp/.env.nacos-local','-p','easyjob-local-nacos','-f','deploy/nacos.yml','-f','deploy/nacos-local.yml')
+    Invoke-Logged 'nacos-start' $docker ($nacosCompose + @('up','-d','--wait','--wait-timeout','120','nacos')) $root
+    Invoke-Logged 'nacos-login' $docker ($nacosCompose + @('run','--rm','nacos-init')) $root
     if ($Tracing) {
         Write-Step 'Starting OpenTelemetry Collector and Jaeger.'
         if (!(Test-Docker)) {
@@ -344,7 +356,7 @@ try {
     Write-Step 'Starting independent authentication service.'
     $authJar=Join-Path $root 'services\auth-service\target\easyjob-auth-0.0.1-SNAPSHOT.jar'
     if (!(Test-Port 8081)) {
-        if ($Build -or (!$SkipBuild -and !(Test-AuthJarFresh))) {Invoke-Logged 'auth-package' $Maven @('-q','-DskipTests','package') (Join-Path $root 'services/auth-service')}
+        if ($Build -or (!$SkipBuild -and !(Test-AuthJarFresh))) {Invoke-Logged 'auth-package' $Maven @('-q','-pl','services/auth-service','-am','-DskipTests','package') $root}
         if(!(Test-Path -LiteralPath $authJar)){throw 'Auth JAR missing; build services/auth-service/pom.xml first.'}
         $authArguments = ($authTracingArguments -join ' ') + ' -jar services\auth-service\target\easyjob-auth-0.0.1-SNAPSHOT.jar --spring.profiles.include=tracing --spring.config.additional-location=file:./temp/auth-runtime.yml'
         $authProcess=Start-Hidden 'auth' "$JavaHome\bin\java.exe" $authArguments $root
@@ -359,7 +371,7 @@ try {
             Write-Step 'Building updated Java sources. Progress: logs/maven-package.log.'
             # Protocol/source deletions leave obsolete generated sources and classes
             # behind during incremental package. Clean only this launcher's output.
-            Invoke-Logged 'maven-package' $Maven @('-q','-DskipTests','-Deasyjob.build.directory=target/local-launcher','clean','package') $blogRoot
+            Invoke-Logged 'maven-package' $Maven @('-q','-pl','services/blog-service','-am','-DskipTests','-Deasyjob.build.directory=target/local-launcher','clean','package') $root
             Copy-Item -LiteralPath (Join-Path $blogRoot 'target\local-launcher\easyjob-0.0.1-SNAPSHOT.jar') -Destination $jar -Force
         }
         $arguments = ($blogTracingArguments -join ' ') + ' -jar services\blog-service\target\easyjob-0.0.1-SNAPSHOT.jar --server.address=127.0.0.1 --spring.profiles.include=tracing --spring.config.additional-location=file:./temp/application-runtime.yml,file:./temp/search-index-blog.yml'
@@ -378,7 +390,7 @@ try {
     $indexProcess = $null
     if (!(Test-Port 8084)) {
         if ($Build -or (!$SkipBuild -and !(Test-IndexJarFresh))) {
-            Invoke-Logged 'search-index-package' $Maven @('-q','-DskipTests','package') $indexRoot
+            Invoke-Logged 'search-index-package' $Maven @('-q','-pl','services/search-index-service','-am','-DskipTests','package') $root
         }
         if (!(Test-Path -LiteralPath $indexJar -PathType Leaf)) { throw 'Search index JAR missing. Run without -SkipBuild first.' }
         $indexArguments = ($indexTracingArguments -join ' ') + ' -jar services\search-index-service\target\easyjob-search-index-0.0.1-SNAPSHOT.jar --spring.config.additional-location=file:./temp/search-index-blog.yml,file:./temp/search-index-runtime.yml'
@@ -398,7 +410,7 @@ try {
         $excelProcess = $null
         if (!(Test-Port 8083)) {
             if ($Build -or (!$SkipBuild -and !(Test-ExcelJarFresh))) {
-                Invoke-Logged 'excel-package' $Maven @('-q','-DskipTests','package') $excelRoot
+                Invoke-Logged 'excel-package' $Maven @('-q','-pl','services/excel-service','-am','-DskipTests','package') $root
             }
             if (!(Test-Path -LiteralPath $excelJar)) { throw 'Excel JAR missing. Run without -SkipBuild first.' }
             $excelArguments = ($excelTracingArguments -join ' ') + ' -jar services\excel-service\target\easyjob-excel-0.0.1-SNAPSHOT.jar --server.port=8083 --server.address=127.0.0.1 --spring.config.additional-location=file:./temp/excel-runtime.yml'
@@ -433,7 +445,7 @@ try {
     $gatewayProcess=$null
     if (!(Test-Port 8090)) {
         if (!$SkipBuild -and !(Test-GatewayJarFresh)) {
-            Invoke-Logged 'gateway-package' $Maven @('-B','-DskipTests','package') (Join-Path $root 'services/gateway')
+            Invoke-Logged 'gateway-package' $Maven @('-B','-pl','services/gateway','-am','-DskipTests','package') $root
         }
         if (!(Test-Path -LiteralPath $gatewayJar)) { throw 'Gateway JAR missing; build services/gateway/pom.xml first.' }
         $gatewayArguments = ($gatewayTracingArguments -join ' ') + ' -jar services\gateway\target\easyjob-gateway-0.0.1-SNAPSHOT.jar --spring.profiles.include=tracing --spring.config.additional-location=file:./temp/gateway-runtime.yml'
@@ -449,7 +461,7 @@ try {
     Wait-Ready 'frontend' { Test-Frontend } $frontendProcess
     Write-Host ''
     Write-Host 'READY: http://127.0.0.1:3000' -ForegroundColor Green
-    Write-Host 'Gateway: :8090   Consul: :8500   Java: :8080   Agent: :8000   RPC: :20881 / :50051   Logs: logs/'
+    Write-Host 'Gateway: :8090   Nacos: :8848 / :9848   Java: :8080   Agent: :8000   RPC: :20881 / :50051   Logs: logs/'
     if ($startExcel) { Write-Host 'Excel: :8083   Logs: logs/excel.*.log' }
     Write-Host 'Search index: :8084   Logs: logs/search-index.*.log'
     if ($Tracing) { Write-Host 'Jaeger: http://127.0.0.1:16686   OTLP/HTTP: :14318' }

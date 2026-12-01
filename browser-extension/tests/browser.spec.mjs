@@ -40,7 +40,7 @@ before(async () => {
   artifacts = await mkdtemp(join(root, 'temp/browser-acceptance-'))
   const extension = join(artifacts, 'extension')
   await mkdir(extension)
-  for (const file of ['worker.js', 'options.js', 'options.html']) {
+  for (const file of ['worker.js', 'page-actions.js', 'options.js', 'options.html']) {
     await copyFile(join(root, 'browser-extension', file), join(extension, file))
   }
   const manifest = JSON.parse(await readFile(join(root, 'browser-extension/manifest.json'), 'utf8'))
@@ -48,7 +48,13 @@ before(async () => {
   // the user's extension/profile or the production authorization manifest.
   manifest.host_permissions = ['<all_urls>']
   await writeFile(join(extension, 'manifest.json'), JSON.stringify(manifest))
-  server = createServer((req, res) => {
+  server = createServer(async (req, res) => {
+    if (req.url === '/other-origin') {
+      res.writeHead(302, { Location: `http://localhost:${server.address().port}/chat` })
+      res.end()
+      return
+    }
+    if (req.url === '/slow-task') await sleep(850)
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     res.end(req.url.startsWith('/chat') ? '<title>对话页</title><main>问题已收到</main>' : html)
   })
@@ -69,7 +75,8 @@ beforeEach(async () => {
   await worker.evaluate(async origin => {
     const tab = (await chrome.tabs.query({})).find(tab => tab.url === origin + '/')
     active = { site: 'https://easyjob.test', tabId: tab.id, origin, documentId: null,
-      shot: null, controlId: crypto.randomUUID(), ready: false, expires: Date.now() + 60000, tabs: new Set() }
+      shot: null, controlId: crypto.randomUUID(), ready: false, expires: Date.now() + 60000,
+      tabs: new Map(), navigationOrigins: new Map([[tab.id, origin]]) }
   }, origin)
 })
 
@@ -96,6 +103,23 @@ async function visual(selector) {
   return action({ kind: 'click_at', shotId: shot.shotId, ...await point(selector) })
 }
 
+test('new tab cannot be observed or selected after redirect to another origin', async () => {
+  const result = await action({ kind: 'open', url: origin + '/other-origin' })
+  assert.equal(result.status, 'denied')
+  const observed = await action({ kind: 'observe' })
+  assert.equal(observed.status, 'ok')
+  const tabs = await action({ kind: 'tabs' })
+  assert.equal(tabs.snapshot.tabs.some(tab => tab.origin.startsWith('http://localhost:')), false)
+  assert.equal(tabs.snapshot.tabs.find(tab => tab.selected).id, observed.snapshot.tabId)
+
+  await worker.evaluate(() => {
+    active.runId = 'navigation-check'
+    return receive(active, JSON.stringify({ type: 'run_finished', runId: active.runId }))
+  })
+  const fresh = await action({ kind: 'tabs' })
+  assert.equal(fresh.snapshot.tabs.some(tab => tab.origin.startsWith('http://localhost:')), true)
+})
+
 test('background open, switch, screenshot and click preserve the user tab and input focus', async () => {
   const userPage = page
   const userField = userPage.locator('#name')
@@ -121,6 +145,82 @@ test('background open, switch, screenshot and click preserve the user tab and in
   assert.equal((await worker.evaluate(() => chrome.tabs.query({ active: true })))[0].url, origin + '/')
   assert.equal(await userPage.locator('[data-easyjob-ai-cursor]').count(), 0)
   assert.equal(await page.locator('[data-easyjob-ai-cursor]').count(), 1)
+})
+
+test('scoped tasks reuse their own tab, preserve user focus and require authorization after a redirect', async () => {
+  const permission = await page.evaluate(extensionId => new Promise(resolve => {
+    chrome.runtime.sendMessage(extensionId, { type: 'easyjob-browser-permission' }, resolve)
+  }), new URL(worker.url()).hostname)
+  assert.equal(permission.accepted, true)
+  const userField = page.locator('#name')
+  await page.bringToFront()
+  await userField.focus()
+  const userTab = await worker.evaluate(() => active.tabId)
+  await worker.evaluate(() => {
+    active.scoped = true
+    active.allowedOrigins = new Set()
+    active.targets = new Map()
+    active.navigationOrigins.clear()
+    active.tabId = null
+  })
+  assert.equal((await action({ kind: 'open', url: origin })).status, 'denied')
+  const opened = context.waitForEvent('page')
+  assert.equal((await action({ kind: 'grant_target', origin, url: origin + '/slow-task' })).status, 'ok')
+  const firstObservation = action({ kind: 'observe' })
+  const task = await opened
+  await page.keyboard.type('用户继续输入')
+  assert.equal(await userField.inputValue(), '用户继续输入')
+  const observed = await firstObservation
+  assert.equal(observed.status, 'ok')
+  assert.equal(observed.snapshot.path, '/slow-task')
+  const tabs = await action({ kind: 'tabs' })
+  assert.equal(tabs.snapshot.tabs.some(tab => tab.id === userTab), false)
+  assert.equal(tabs.snapshot.tabs.length, 1)
+  const taskTabId = tabs.snapshot.tabs[0].id
+  assert.equal((await action({ kind: 'switch', tabId: userTab })).status, 'denied')
+  assert.equal((await action({ kind: 'grant_target', origin, url: origin })).status, 'ok')
+  assert.equal(await worker.evaluate(() => active.tabId), taskTabId)
+
+  await task.goto(origin + '/other-origin')
+  const targetOrigin = origin.replace('127.0.0.1', 'localhost')
+  assert.deepEqual(await action({ kind: 'observe' }), { status: 'origin_confirmation', targetOrigin })
+  assert.equal((await action({ kind: 'tabs' })).snapshot.tabs.length, 0)
+  assert.equal((await action({ kind: 'grant_target', origin: targetOrigin, url: targetOrigin })).status, 'ok')
+  assert.equal(await worker.evaluate(() => active.tabId), taskTabId)
+  assert.match((await action({ kind: 'observe' })).snapshot.text, /问题已收到/)
+  assert.equal((await worker.evaluate(() => chrome.tabs.query({ active: true })))[0].id, userTab)
+})
+
+test('a scoped grant reuses a task tab only when its current URL matches the requested page', async () => {
+  await worker.evaluate(() => {
+    active.scoped = true
+    active.allowedOrigins = new Set()
+    active.targets = new Map()
+    active.navigationOrigins.clear()
+    active.tabId = null
+  })
+  const url = origin + '/guide?page=2#details'
+  const grant = () => action({ kind: 'grant_target', origin, url })
+  assert.equal((await grant()).status, 'ok')
+  const original = await action({ kind: 'observe' })
+  assert.equal(original.status, 'ok')
+  const task = context.pages().find(tab => tab.url() === url)
+  assert.ok(task)
+
+  await task.goto(origin + '/guide?page=3#details')
+  assert.equal((await grant()).status, 'ok')
+  const reopened = await action({ kind: 'observe' })
+  assert.equal(reopened.status, 'ok')
+  assert.notEqual(reopened.snapshot.tabId, original.snapshot.tabId)
+  assert.equal(task.url(), origin + '/guide?page=3#details')
+  const urls = await worker.evaluate(async () => ({
+    task: (await chrome.tabs.get(active.tabId)).url,
+    foreground: (await chrome.tabs.query({ active: true }))[0].url,
+  }))
+  assert.deepEqual(urls, { task: url, foreground: page.url() })
+
+  assert.equal((await grant()).status, 'ok')
+  assert.equal(await worker.evaluate(() => active.tabId), reopened.snapshot.tabId)
 })
 
 test('trusted interaction on the task page hands control to the user and invalidates the screenshot', async () => {
@@ -582,6 +682,48 @@ test('clears the EasyJob AI tab group across child tabs and disconnects', async 
   })
   const afterStop = await worker.evaluate(() => chrome.tabGroups.query({ title: CONTROL_GROUP_TITLE, color: 'purple' }))
   assert.equal(afterStop.length, 0)
+})
+
+test('detects rich chat editors without aria-label, fills controlled editors, and refreshes stale fill snapshots', async () => {
+  await page.evaluate(() => {
+    document.body.innerHTML = `<main>
+      <div class="chat-box">
+        <div id="child-ph" contenteditable="true" style="min-height:40px;width:320px"><p data-placeholder="发消息或创建任务..."></p></div>
+      </div>
+      <div class="sibling-box">
+        <div id="sibling-ph" contenteditable="true" style="min-height:40px;width:320px"></div>
+        <div class="editor-placeholder">输入工作指令</div>
+      </div>
+      <div id="bare-editor" contenteditable="true" style="min-height:40px;width:320px"></div>
+      <div id="tiny-trap" contenteditable="true" style="width:1px;height:1px;overflow:hidden"></div>
+    </main>`
+    const controlled = document.querySelector('#child-ph')
+    controlled.addEventListener('beforeinput', event => {
+      event.preventDefault()
+      controlled.innerHTML = `<p>${event.data || ''}\u200B</p>`
+    })
+  })
+  const observed = await action({ kind: 'observe' })
+  assert.equal(observed.status, 'ok')
+  const labels = observed.snapshot.fields.map(field => field.label)
+  assert.ok(labels.includes('发消息或创建任务...'))
+  assert.ok(labels.includes('输入工作指令'))
+  assert.ok(labels.includes('文本输入框'))
+  assert.equal(observed.snapshot.fields.length, 3)
+
+  const editor = observed.snapshot.fields.find(field => field.label === '发消息或创建任务...')
+  await page.evaluate(() => { history.replaceState(null, '', '/chat/session-2') })
+  const stale = await action({ kind: 'fill', snapshotId: observed.snapshot.id,
+    fields: [{ elementId: editor.id, text: '齐鲁工业和山东科技大学哪个好' }] })
+  assert.equal(stale.status, 'stale_snapshot')
+  assert.ok(stale.snapshot)
+  assert.equal(stale.snapshot.path, '/chat/session-2')
+
+  const refreshedEditor = stale.snapshot.fields.find(field => field.label === '发消息或创建任务...')
+  const filled = await action({ kind: 'fill', snapshotId: stale.snapshot.id,
+    fields: [{ elementId: refreshedEditor.id, text: '齐鲁工业和山东科技大学哪个好' }] })
+  assert.equal(filled.status, 'ok')
+  assert.equal((await page.locator('#child-ph').textContent()).replace(/\u200B/g, ''), '齐鲁工业和山东科技大学哪个好')
 })
 
 test('live model locates a dropdown, chooses its option, and submits into a new tab', {

@@ -8,11 +8,17 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.web.MockMultipartFile;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import static org.junit.jupiter.api.Assertions.*;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.Map;
+import java.util.zip.CRC32;
 
 class FileStorageTests {
     private static final ImageRule PENDANT = DecorationSpec.SPEC.imageRule("avatarPendant", "image");
@@ -57,12 +63,129 @@ class FileStorageTests {
     }
     @Test void thumbnailAddressOnlyReturnedForAnExistingImage() throws Exception {
         Map<String, String> result = service(20000000).upload(png("cover.png", 100, 60), "covers", 7L);
-        if (result.containsKey("thumbUrl")) {
-            Path thumb = root.resolve(result.get("thumbUrl").substring("/uploads/".length()));
-            assertTrue(Files.size(thumb) > 0); assertNotNull(ImageIO.read(thumb.toFile()));
-            service(20000000).delete(result.get("url"), 7L);
-            assertFalse(Files.exists(thumb));
-        } else assertTrue(Files.exists(root.resolve(result.get("path"))));
+        assertNotNull(result.get("thumbUrl"));
+        Path thumb = root.resolve(result.get("thumbUrl").substring("/uploads/".length()));
+        assertTrue(Files.size(thumb) > 0);
+        BufferedImage pixels = ImageIO.read(thumb.toFile());
+        assertEquals(100, pixels.getWidth());
+        assertEquals(60, pixels.getHeight());
+        service(20000000).delete(result.get("url"), 7L);
+        assertFalse(Files.exists(thumb));
+    }
+
+    @Test void portraitJpegIsOrientedBeforeReencodingForPhotoVisionAndBanner() throws Exception {
+        ByteArrayOutputStream photo = new ByteArrayOutputStream();
+        BufferedImage landscape = new BufferedImage(80, 50, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < 50; y++) {
+            for (int x = 0; x < 80; x++) landscape.setRGB(x, y, y < 25 ? 0xff0000 : 0x0000ff);
+        }
+        assertTrue(ImageIO.write(landscape, "jpeg", photo));
+        byte[] exif = {'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8,
+                0, 1, 1, 18, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0};
+        byte[] original = photo.toByteArray();
+        ByteArrayOutputStream input = new ByteArrayOutputStream();
+        input.write(original, 0, 2);
+        input.writeBytes(new byte[]{(byte) 0xff, (byte) 0xe1, 0, (byte) (exif.length + 2)});
+        input.writeBytes(exif);
+        input.write(original, 2, original.length - 2);
+        MockMultipartFile file = new MockMultipartFile("file", "portrait.jpg", "image/jpeg", input.toByteArray());
+
+        FileStorageService files = service(20_000_000);
+        for (String category : new String[]{"articles", "ai-chat", "space-banners"}) {
+            byte[] saved = category.equals("space-banners") ? files.prepareSpaceBanner(file)
+                    : Files.readAllBytes(root.resolve(files.upload(file, category, 7L).get("path")));
+            BufferedImage oriented = ImageIO.read(new ByteArrayInputStream(saved));
+            assertEquals(50, oriented.getWidth(), category);
+            assertEquals(80, oriented.getHeight(), category);
+            assertTrue((oriented.getRGB(5, 10) & 255) > 180, category);
+            assertTrue((oriented.getRGB(44, 10) >>> 16 & 255) > 180, category);
+            assertFalse(new String(saved, StandardCharsets.ISO_8859_1).contains("Exif"), category);
+        }
+    }
+
+    @Test void staticUploadsPreserveAlphaAndUseCategorySpecificSizeLimits() throws Exception {
+        BufferedImage artwork = new BufferedImage(600, 300, BufferedImage.TYPE_INT_ARGB);
+        artwork.setRGB(50, 60, 0x90204060);
+        FileStorageService files = service(20_000_000);
+        for (String format : new String[]{"png", "webp"}) {
+            ByteArrayOutputStream file = new ByteArrayOutputStream();
+            assertTrue(ImageIO.write(artwork, format, file));
+            BufferedImage source = ImageIO.read(new ByteArrayInputStream(file.toByteArray()));
+            MockMultipartFile upload = new MockMultipartFile("file", "art." + format, "image/" + format, file.toByteArray());
+            Map<String, String> article = files.upload(upload, "articles", 7L);
+            assertTrue(article.get("url").endsWith("." + format));
+            BufferedImage stored = ImageIO.read(root.resolve(article.get("path")).toFile());
+            assertEquals(source.getRGB(50, 60), stored.getRGB(50, 60));
+            assertEquals(0, stored.getRGB(0, 0) >>> 24);
+            Map<String, String> avatar = files.upload(upload, "avatars", 7L);
+            BufferedImage scaled = ImageIO.read(root.resolve(avatar.get("path")).toFile());
+            assertEquals(512, scaled.getWidth());
+            assertEquals(256, scaled.getHeight());
+            assertEquals(0, scaled.getRGB(0, 0) >>> 24);
+        }
+        assertEquals(1600, ImageIO.read(root.resolve(files.upload(png("cover.png", 1800, 10),
+                "covers", 7L).get("path")).toFile()).getWidth());
+        assertEquals(2048, ImageIO.read(root.resolve(files.upload(png("article.png", 2200, 10),
+                "articles", 7L).get("path")).toFile()).getWidth());
+    }
+
+    @Test void keepsGifApngAndWebpFramesWhileRemovingPrivateMetadata() throws Exception {
+        FileStorageService files = service(20_000_000);
+        for (String format : ANIMATIONS.keySet()) {
+            byte[] original = animation(format);
+            Map<String, String> upload = files.upload(new MockMultipartFile("file", "animation." + format,
+                    "image/" + format, original), "covers", 7L);
+            assertTrue(upload.get("url").endsWith("." + format));
+            assertFalse(upload.containsKey("thumbUrl"));
+            byte[] saved = Files.readAllBytes(root.resolve(upload.get("path")));
+            assertFalse(new String(saved, StandardCharsets.ISO_8859_1).contains("fixture-private-metadata"));
+            if (format.equals("gif")) {
+                var reader = ImageIO.getImageReadersByFormatName("gif").next();
+                try (var stream = ImageIO.createImageInputStream(new ByteArrayInputStream(saved))) {
+                    reader.setInput(stream);
+                    assertEquals(2, reader.getNumImages(true));
+                    assertEquals(0xffff0000, reader.read(0).getRGB(0, 0));
+                    assertEquals(0xff00ff00, reader.read(1).getRGB(0, 0));
+                } finally { reader.dispose(); }
+            } else {
+                String marker = format.equals("png") ? "fcTL" : "ANMF";
+                assertEquals(2, new String(saved, StandardCharsets.ISO_8859_1).split(marker, -1).length - 1);
+            }
+        }
+    }
+
+    @Test void rejectsBrokenAnimationBlocksAndExcessiveFrameCounts() {
+        FileStorageService files = service(20_000_000);
+        for (String format : ANIMATIONS.keySet()) {
+            byte[] original = animation(format);
+            byte[] truncated = Arrays.copyOf(original, original.length - 2);
+            if (format.equals("gif")) truncated[truncated.length - 1] = 0x3b; // A stored trailer alone is insufficient.
+            assertThrows(BusinessException.class, () -> files.upload(new MockMultipartFile("file", "broken." + format,
+                    "image/" + format, truncated), "comments", 7L));
+        }
+        byte[] manyFrames = animation("png");
+        int type = new String(manyFrames, StandardCharsets.ISO_8859_1).indexOf("acTL");
+        ByteBuffer.wrap(manyFrames).putInt(type + 4, 241);
+        CRC32 crc = new CRC32();
+        crc.update(manyFrames, type, 12);
+        ByteBuffer.wrap(manyFrames).putInt(type + 12, (int) crc.getValue());
+        assertTrue(assertThrows(BusinessException.class, () -> files.upload(new MockMultipartFile("file", "large.png",
+                "image/png", manyFrames), "comments", 7L)).getMessage().contains("帧数"));
+    }
+
+    // Two 6×8 frames, red then green, with metadata and loop information.
+    private static final Map<String, String> ANIMATIONS = Map.of(
+            "gif", "R0lGODlhBgAIAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwECAAAh/hhmaXh0dXJlLXByaXZhdGUtbWV0YWRhdGEA"
+                    + "IfkEAAgAAAAsAAAAAAYACAAACA4AAQgcSLCgwYMIEw4MCAAh+QQBFAABACwAAAAABgAIAIEA/wAAAAAAAAAAAAAIDgABCBxIsKDBgwgTDgwIADs=",
+            "png", "iVBORw0KGgoAAAANSUhEUgAAAAYAAAAICAYAAADaxo44AAAAIHRFWHRDb21tZW50AGZpeHR1cmUtcHJpdmF0ZS1tZXRhZGF0YXYPUMQAAAAI"
+                    + "YWNUTAAAAAIAAAACHYPyXAAAABpmY1RMAAAAAAAAAAYAAAAIAAAAAAAAAAAAUAPoAADbk+GvAAAAFUlEQVR4nGP8z8DwnwELYMImOHglAJCM"
+                    + "Ag5UHEIqAAAAGmZjVEwAAAABAAAABgAAAAgAAAAAAAAAAADIA+gAAKGWZ6oAAAAZZmRBVAAAAAJ4nGNk+M/wnwELYMImOHglAI+NAg6pvsQWAAAAAElFTkSuQmCC",
+            "webp", "UklGRsYAAABXRUJQVlA4WAoAAAAKAAAABQAABwAAQU5JTQYAAAAAAAAAAgBBTk1GKAAAAAAAAAAAAAUAAAcAAFAAAAJWUDhMDwAAAC8F"
+                    + "wAEABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAUAAAcAAMgAAABWUDhMDwAAAC8FwAEAB9D/iP4HIqL/AQBFWElGOgAAAEV4aWYAAE1NACoA"
+                    + "AAAIAAEBDgACAAAAGQAAABoAAAAAZml4dHVyZS1wcml2YXRlLW1ldGFkYXRhAAA=");
+
+    private static byte[] animation(String format) {
+        return Base64.getDecoder().decode(ANIMATIONS.get(format));
     }
     @Test void authenticationIsRequiredForStorageOperations() throws Exception {
         MockMultipartFile file = png("x.png",10,10);

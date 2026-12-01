@@ -15,13 +15,5 @@ public interface ArticleTagRelationMapper extends BaseMapper<ArticleTagRelation>
      */
     void deleteByArticleId(@Param("articleId") Long articleId);
     
-    /**
-     * 批量插入文章-标签关联
-     */
-    void batchInsert(@Param("relations") List<ArticleTagRelation> relations);
-    
-    /**
-     * 根据文章ID获取关联的标签ID列表
-     */
-    List<Long> getTagIdsByArticleId(@Param("articleId") Long articleId);
+    void insertByTagNames(@Param("articleId") Long articleId, @Param("names") List<String> names);
 }

@@ -1,22 +1,23 @@
 name: easyjob-container
+include: [nacos.yml]
+x-registry-env: &registry-env
+  SERVICE_DISCOVERY_ENABLED: "true"
+  EASYJOB_NACOS_SERVER_ADDR: nacos:8848
+  EASYJOB_NACOS_NAMESPACE: ${EASYJOB_NACOS_NAMESPACE:-public}
+  EASYJOB_NACOS_GROUP: ${EASYJOB_NACOS_GROUP:-EASYJOB}
+  EASYJOB_NACOS_USERNAME: ${EASYJOB_NACOS_USERNAME:-nacos}
+  EASYJOB_NACOS_PASSWORD: ${EASYJOB_NACOS_PASSWORD:?Set EASYJOB_NACOS_PASSWORD for Nacos}
 x-app-env: &app-env
+  <<: *registry-env
   TZ: Asia/Shanghai
   MYSQL_HOST: mysql
   MYSQL_PORT: 3306
   MYSQL_DB: easyjob
-  MYSQL_USER: easyjob
-  MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run deploy.py init-env and configure deploy/.env}
   REDIS_HOST: redis
   REDIS_STACK_HOST: redis-stack
   ES_HOST: elasticsearch
   ES_PORT: 9200
-  CONSUL_URL: http://consul:8500
-  SERVICE_DISCOVERY_ENABLED: "true"
   AGENT_SERVICE_KEY: ${AGENT_SERVICE_KEY:?Set AGENT_SERVICE_KEY}
-  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?Set DEEPSEEK_API_KEY}
-  ZHIPUAI_API_KEY: ${ZHIPUAI_API_KEY:?Set ZHIPUAI_API_KEY}
-  DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
-  DEEPSEEK_TOOLS_BASE_URL: ${DEEPSEEK_TOOLS_BASE_URL:-https://api.deepseek.com/v1}
   FILE_UPLOAD_PATH: /uploads
   LANGFUSE_TRACING_ENABLED: "false"
 
@@ -25,9 +26,8 @@ services:
     image: mysql:8.4
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
+      MYSQL_ROOT_HOST: localhost
       MYSQL_DATABASE: easyjob
-      MYSQL_USER: easyjob
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
       TZ: Asia/Shanghai
     volumes: [mysql-data:/var/lib/mysql, mysql-socket:/var/run/mysqld]
     healthcheck:
@@ -38,12 +38,16 @@ services:
     restart: unless-stopped
   redis:
     image: redis:7.4
+    command: [redis-server, --requirepass, '${REDIS_PASSWORD:-}']
+    environment: {REDISCLI_AUTH: '${REDIS_PASSWORD:-}'}
     volumes: [redis-data:/data]
     healthcheck: {test: [CMD, redis-cli, ping], interval: 5s, timeout: 3s, retries: 20}
     restart: unless-stopped
   redis-stack:
     image: redis/redis-stack-server:7.4.0-v8
-    environment: {REDIS_ARGS: '--save 60 1 --appendonly no'}
+    environment:
+      REDIS_ARGS: '--save 60 1 --appendonly no ${REDIS_STACK_PASSWORD:+--requirepass ${REDIS_STACK_PASSWORD}}'
+      REDISCLI_AUTH: ${REDIS_STACK_PASSWORD:-}
     volumes: [checkpoint-data:/data]
     healthcheck: {test: [CMD, redis-cli, ping], interval: 5s, timeout: 3s, retries: 20}
     restart: unless-stopped
@@ -55,13 +59,8 @@ services:
     volumes: [rabbit-data:/var/lib/rabbitmq]
     healthcheck: {test: [CMD, rabbitmq-diagnostics, -q, ping], interval: 10s, timeout: 5s, retries: 20}
     restart: unless-stopped
-  consul:
-    image: hashicorp/consul:1.20.6
-    command: agent -dev -client=0.0.0.0
-    healthcheck: {test: [CMD, consul, members], interval: 5s, timeout: 3s, retries: 20}
-    restart: unless-stopped
   elasticsearch:
-    build: {context: .., dockerfile: tests/integration/elasticsearch/Dockerfile}
+    build: {context: .., dockerfile: deploy/Dockerfile.elasticsearch}
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
@@ -70,16 +69,26 @@ services:
     volumes: [es-data:/usr/share/elasticsearch/data, es-snapshots:/snapshots]
     depends_on: {upload-init: {condition: service_completed_successfully}}
     healthcheck:
-      test: [CMD-SHELL, 'curl -fsS "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=1s" | grep -qE ''"status":"(yellow|green)"''']
+      test: [CMD-SHELL, 'set --; if [ -n "$$ELASTIC_PASSWORD" ]; then set -- -u "elastic:$$ELASTIC_PASSWORD"; fi; curl -fsS "$$@" "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=1s" | grep -qE ''"status":"(yellow|green)"''']
       interval: 10s
       timeout: 5s
       retries: 30
     restart: unless-stopped
   migrate:
-    build: {context: .., dockerfile: deploy/Dockerfile.agent}
-    environment: *app-env
+    image: &agent-image '${COMPOSE_PROJECT_NAME}-agent:local'
+    pull_policy: never
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.agent
+      args: {AGENT_REQUIREMENTS: requirements-gemini.txt}
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
+      MYSQL_DB: easyjob
+      MYSQL_UNIX_SOCKET: /var/run/mysqld/mysqld.sock
     command: [python, bootstrap.py]
-    volumes: [./mysql/schema.sql:/app/schema.sql:ro]
+    volumes: [./mysql/schema.sql:/app/schema.sql:ro, mysql-socket:/var/run/mysqld:ro]
     depends_on: {mysql: {condition: service_healthy}}
     restart: "no"
   upload-init:
@@ -88,7 +97,8 @@ services:
     volumes: [uploads:/uploads, es-snapshots:/snapshots]
     restart: "no"
   database-permissions:
-    build: {context: .., dockerfile: deploy/Dockerfile.agent}
+    image: *agent-image
+    pull_policy: never
     command: [python, database_permissions.py]
     environment:
       MYSQL_DB: easyjob
@@ -105,6 +115,8 @@ services:
     build: {context: .., dockerfile: deploy/Dockerfile.java, target: blog}
     environment:
       <<: *app-env
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?Set DEEPSEEK_API_KEY}
       EASYJOB_BLOG_HTTP_VIRTUAL_ENABLED: ${EASYJOB_BLOG_HTTP_VIRTUAL_ENABLED:-true}
       MYSQL_USER: ej_blog_runtime
       MYSQL_PASSWORD: ${BLOG_DB_PASSWORD}
@@ -117,6 +129,7 @@ services:
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY}
       EASYJOB_AUTH_ENABLED: "true"
+      EASYJOB_WEBSOCKET_ALLOWED_ORIGINS: ${EASYJOB_WEBSOCKET_ALLOWED_ORIGINS:-http://localhost:${WEB_PORT:-8088},http://127.0.0.1:${WEB_PORT:-8088}}
       EASYJOB_AUTH_BASE_URL: http://auth:8081
       EASYJOB_EXCEL_URL: http://excel:8083
       EASYJOB_EXCEL_SERVICE_KEY: ${EASYJOB_EXCEL_SERVICE_KEY:?Set EASYJOB_EXCEL_SERVICE_KEY}
@@ -138,13 +151,14 @@ services:
       redis: {condition: service_healthy}
       rabbitmq: {condition: service_healthy}
       elasticsearch: {condition: service_healthy}
-      consul: {condition: service_healthy}
+      nacos-init: {condition: service_completed_successfully}
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8080/actuator/health'], interval: 10s, timeout: 5s, retries: 30, start_period: 60s}
     restart: unless-stopped
     stop_grace_period: 330s
   search-index:
     build: {context: .., dockerfile: deploy/Dockerfile.java, target: search-index}
     environment:
+      <<: *registry-env
       TZ: Asia/Shanghai
       SEARCH_INDEX_BIND: 0.0.0.0
       SEARCH_INDEX_BLOG_URL: http://blog:8080
@@ -154,11 +168,13 @@ services:
       SEARCH_INDEX_LOCK_PASSWORD: ${INDEX_DB_PASSWORD}
       SPRING_ELASTICSEARCH_URIS: http://elasticsearch:9200
       REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USERNAME: easyjob
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
       ZHIPUAI_API_KEY: ${ZHIPUAI_API_KEY}
     depends_on:
+      nacos-init: {condition: service_completed_successfully}
       database-permissions: {condition: service_completed_successfully}
       blog: {condition: service_healthy}
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8084/actuator/health'], interval: 10s, timeout: 5s, retries: 20, start_period: 30s}
@@ -167,6 +183,7 @@ services:
   excel:
     build: {context: .., dockerfile: deploy/Dockerfile.java, target: excel}
     environment:
+      TZ: Asia/Shanghai
       EXCEL_BIND_ADDRESS: 0.0.0.0
       EXCEL_DB_URL: jdbc:mysql://mysql:3306/easyjob?serverTimezone=UTC&useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true
       EXCEL_DB_USER: ej_excel_runtime
@@ -182,12 +199,16 @@ services:
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8083/actuator/health'], interval: 10s, timeout: 5s, retries: 15, start_period: 30s}
     restart: unless-stopped
   agent:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.agent
-      args: {AGENT_REQUIREMENTS: requirements-gemini.txt}
+    image: *agent-image
+    pull_policy: never
     environment:
       <<: *app-env
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_STACK_PASSWORD: ${REDIS_STACK_PASSWORD:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?Set DEEPSEEK_API_KEY}
+      ZHIPUAI_API_KEY: ${ZHIPUAI_API_KEY:?Set ZHIPUAI_API_KEY}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      DEEPSEEK_TOOLS_BASE_URL: ${DEEPSEEK_TOOLS_BASE_URL:-https://api.deepseek.com/v1}
       MYSQL_USER: ej_agent_runtime
       MYSQL_PASSWORD: ${AGENT_DB_PASSWORD}
       AGENT_RPC_ENABLED: "true"
@@ -203,6 +224,7 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-hydrogen}
       GEMINI_THINKING_LEVEL: ${GEMINI_THINKING_LEVEL:-LOW}
+      GEMINI_NEON_ENABLED: ${GEMINI_NEON_ENABLED:-false}
       AGENT_CHECKPOINT_SUCCESS_RETENTION_DAYS: ${AGENT_CHECKPOINT_SUCCESS_RETENTION_DAYS:-1}
       BROWSER_EXTENSION_ID: ${BROWSER_EXTENSION_ID:-}
       AGENT_BROWSER_MAX_STEPS: ${AGENT_BROWSER_MAX_STEPS:-24}
@@ -218,7 +240,7 @@ services:
       redis: {condition: service_healthy}
       redis-stack: {condition: service_healthy}
       elasticsearch: {condition: service_healthy}
-      consul: {condition: service_healthy}
+      nacos-init: {condition: service_completed_successfully}
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready',timeout=4)"]
       interval: 10s
@@ -236,12 +258,12 @@ services:
       AUTH_BIND: 0.0.0.0
       MYSQL_URL: jdbc:mysql://mysql:3306/easyjob?serverTimezone=GMT%2B8&useUnicode=true&characterEncoding=utf8&useSSL=false
       REDIS_DB: 0
-      CONSUL_HOST: consul
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       SERVICE_ADVERTISE_HOST: auth
       AUTH_PRIVATE_KEY_FILE: /run/auth-keys/auth-private.json
       GATEWAY_PUBLIC_KEY_FILE: /run/auth-keys/gateway-public.json
       AUTH_SERVICE_KEY: ${AUTH_SERVICE_KEY:?Set AUTH_SERVICE_KEY}
-      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USERNAME: easyjob
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
@@ -249,12 +271,13 @@ services:
       MAIL_USERNAME: ${MAIL_USERNAME:-}
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}
     volumes: ['./secrets/auth-private.json:/run/auth-keys/auth-private.json:ro', './secrets/gateway-public.json:/run/auth-keys/gateway-public.json:ro']
-    depends_on: {database-permissions: {condition: service_completed_successfully}, consul: {condition: service_healthy}, redis: {condition: service_healthy}, rabbitmq: {condition: service_healthy}}
+    depends_on: {database-permissions: {condition: service_completed_successfully}, nacos-init: {condition: service_completed_successfully}, redis: {condition: service_healthy}, rabbitmq: {condition: service_healthy}}
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8081/actuator/health'], interval: 10s, timeout: 5s, retries: 30, start_period: 30s}
     restart: unless-stopped
   gateway:
     build: {context: .., dockerfile: deploy/Dockerfile.java, target: gateway}
     environment:
+      <<: *registry-env
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       EASYJOB_AUTH_ENABLED: "true"
       EASYJOB_AUTH_BASE_URL: http://auth:8081
@@ -263,23 +286,23 @@ services:
       EASYJOB_AUTH_SERVICE_KEY: ${AUTH_SERVICE_KEY:?Set AUTH_SERVICE_KEY}
       EASYJOB_AUTH_GATEWAY_PRIVATE_KEY_FILE: /run/auth-keys/gateway-private.json
       REDIS_HOST: redis
-      CONSUL_HOST: consul
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       GATEWAY_BIND: 0.0.0.0
       GATEWAY_TRUSTED_CLIENT_IP_PROXIES: ${EASYJOB_EDGE_WEB_IP:-172.29.253.2}
       GATEWAY_IP_LOCATION_DB_DIR: /run/ip-location
-    volumes: ['./secrets/gateway-private.json:/run/auth-keys/gateway-private.json:ro', '../temp/ip-location:/run/ip-location:ro']
+    volumes: ['./secrets/gateway-private.json:/run/auth-keys/gateway-private.json:ro', '${EASYJOB_IP_LOCATION_DATA_DIR:-../temp/ip-location}:/run/ip-location:ro']
     networks: [default, web-ingress]
-    depends_on: {auth: {condition: service_healthy}, blog: {condition: service_healthy}, consul: {condition: service_healthy}, redis: {condition: service_healthy}}
+    depends_on: {auth: {condition: service_healthy}, blog: {condition: service_healthy}, nacos-init: {condition: service_completed_successfully}, redis: {condition: service_healthy}}
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8090/actuator/health'], interval: 10s, timeout: 5s, retries: 30, start_period: 30s}
     restart: unless-stopped
   web:
     build: {context: .., dockerfile: deploy/Dockerfile.web}
-    ports: ['127.0.0.1:${WEB_PORT:-8088}:80']
+    ports: ['127.0.0.1:${WEB_PORT:-8088}:8080']
     networks:
       web-ingress:
         ipv4_address: ${EASYJOB_EDGE_WEB_IP:-172.29.253.2}
     depends_on: {gateway: {condition: service_healthy}}
-    healthcheck: {test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1/health'], interval: 10s, timeout: 3s, retries: 10}
+    healthcheck: {test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8080/health'], interval: 10s, timeout: 3s, retries: 10}
     restart: unless-stopped
   backup:
     image: alpine:3.21
@@ -291,6 +314,7 @@ networks:
     ipam:
       config:
         - subnet: ${EASYJOB_EDGE_SUBNET:-172.29.253.0/29}
+          ip_range: ${EASYJOB_EDGE_DYNAMIC_RANGE:-172.29.253.4/30}
 volumes:
   mysql-data:
   mysql-socket:

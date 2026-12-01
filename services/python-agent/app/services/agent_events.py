@@ -33,7 +33,7 @@ async def node_activity(state, node, status):
         "approve_draft": "等待确认草稿", "save_draft": "保存草稿", "synthesizer": "整理最终回答",
         "reject_draft": "放弃草稿保存", "main_delegate": "执行委派任务",
         "prepare_draft": "准备草稿资料", "collect_draft": "完成草稿处理",
-        "final_gate": "核对引用与来源"}
+        "browser_authorization": "确认浏览器访问", "final_gate": "核对引用与来源"}
     if node not in labels:
         return
     if node == 'final_gate' and state.get('browser_session_id'):

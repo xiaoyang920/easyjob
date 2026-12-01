@@ -2,8 +2,12 @@ param([switch]$KeepAlive, [switch]$Build, [string]$ValidatedJar, [switch]$BlogVi
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'java-tracing.ps1')
+. (Join-Path $PSScriptRoot 'local-toolchain.ps1')
+. (Join-Path $PSScriptRoot 'local-nacos.ps1')
+Set-LocalNacosEnvironment $root
+$resolvedJavaHome = Resolve-EasyJobJavaHome $env:EASYJOB_JAVA_HOME
 [string[]]$javaTracingArguments = @(Get-JavaTracingArguments -ProjectRoot $root -ServiceName 'easyjob-blog')
-$java = 'D:\jdk\bin\java.exe'
+$java = Join-Path $resolvedJavaHome 'bin/java.exe'
 $jar = 'services\blog-service\target\easyjob-0.0.1-SNAPSHOT.jar'
 $runtimeArgument = '--spring.config.additional-location=file:./temp/application-runtime.yml'
 if (Test-Path -LiteralPath (Join-Path $root 'temp\search-index-blog.yml')) {
@@ -34,10 +38,10 @@ if ($ValidatedJar) {
     Copy-Item -LiteralPath $validatedPath -Destination (Join-Path $root $jar) -Force
 }
 if ($Build) {
-    $env:JAVA_HOME = 'D:\jdk'
-    Push-Location -LiteralPath (Join-Path $root 'services/blog-service')
+    $env:JAVA_HOME = $resolvedJavaHome
+    Push-Location -LiteralPath $root
     try {
-        & 'D:\IntelliJ IDEA Community Edition 2025.1.3\plugins\maven\lib\maven3\bin\mvn.cmd' -q -DskipTests package
+        & (Resolve-EasyJobExecutable $env:EASYJOB_MAVEN 'mvn.cmd') -q -pl services/blog-service -am -DskipTests package
         if ($LASTEXITCODE -ne 0) { throw 'Java package failed; service not restarted.' }
     } finally { Pop-Location }
 }

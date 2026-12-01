@@ -80,7 +80,7 @@
             <div class="cover-upload" @click="triggerCoverUpload">
               <img 
                 v-if="article.coverImage" 
-                :src="getImageUrl(article.coverImage)" 
+                :src="articleCoverUrl(article.coverImage)"
                 alt="封面预览"
                 class="cover-preview"
               >
@@ -221,6 +221,7 @@
 </template>
 
 <script setup lang="ts">
+import { articleCoverUrl } from '@/utils/image'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import AdminCategoryCreator from '@/components/AdminCategoryCreator.vue'
@@ -458,7 +459,7 @@ function hideTagSuggestions() {
 // 添加热门标签
 function addHotTag(tagName: string) {
   if (tagList.value.length >= 5) {
-    alert('最多添加5个标签')
+    ElMessage.warning('最多添加5个标签')
     return
   }
   if (tagList.value.includes(tagName)) {
@@ -514,7 +515,7 @@ async function fetchArticle() {
     }
   } catch (error: any) {
     recoveryPending.value=readRecovery(localStorage,cacheKey())
-    alert(error.message || '获取文章失败，请刷新后重试')
+    ElMessage.error(error.message || '获取文章失败，请刷新后重试')
   }
 }
 
@@ -527,12 +528,12 @@ async function persistDraft(automatic:boolean) {
   persistLocal()
   if(automatic && !navigator.onLine){autosaveMessage.value=localSaveSucceeded?'网络不可用，已暂存本机':'网络不可用，本机暂存失败，请复制正文';return}
   if (!article.value.title.trim()) {
-    if(automatic){autosaveMessage.value=localSaveSucceeded?'已暂存本机，点击补齐标题以保存到服务端':'本机暂存失败，请补齐标题并手动保存';return}alert('请输入文章标题')
+    if(automatic){autosaveMessage.value=localSaveSucceeded?'已暂存本机，点击补齐标题以保存到服务端':'本机暂存失败，请补齐标题并手动保存';return}ElMessage.warning('请输入文章标题')
     return
   }
   
   if (!article.value.categoryId) {
-    if(automatic){autosaveMessage.value=localSaveSucceeded?'已暂存本机，点击选择分类以保存到服务端':'本机暂存失败，请选择分类并手动保存';return}alert('请选择文章分类')
+    if(automatic){autosaveMessage.value=localSaveSucceeded?'已暂存本机，点击选择分类以保存到服务端':'本机暂存失败，请选择分类并手动保存';return}ElMessage.warning('请选择文章分类')
     focusCategorySelect()
     return
   }
@@ -578,7 +579,7 @@ async function persistDraft(automatic:boolean) {
     autosaveRetries++
     autosaveConflict.value=error.code===409 || /变化|版本|冲突|审核中/.test(error.message||'')
     autosaveMessage.value=!localSaveSucceeded?'保存失败，本机暂存也失败，请复制正文':autosaveConflict.value?'保存冲突，自动保存已暂停':autosaveRetries>=3?'自动保存已暂停，内容已暂存本机，请手动重试':'保存失败，内容已暂存本机，稍后重试'
-    if(!automatic)alert(error.message || '保存失败')
+    if(!automatic)ElMessage.error(error.message || '保存失败')
   } finally {
     saving.value = false
     if(autosaveRetries<3 && editorSignature()!==savedSignature.value && !autosaveConflict.value && navigator.onLine)scheduleAutosave(Math.min(60000,5000*3**autosaveRetries))
@@ -589,17 +590,17 @@ async function persistDraft(automatic:boolean) {
 async function publishArticle() {
   if (!articleReady.value || saving.value) return
   if (!article.value.title.trim()) {
-    alert('请输入文章标题')
+    ElMessage.warning('请输入文章标题')
     return
   }
   
   if (!valueHtml.value.trim() || valueHtml.value === '<p><br></p>') {
-    alert('请输入文章内容')
+    ElMessage.warning('请输入文章内容')
     return
   }
   
   if (!article.value.categoryId) {
-    alert('请选择文章分类')
+    ElMessage.warning('请选择文章分类')
     focusCategorySelect()
     return
   }
@@ -631,11 +632,11 @@ async function publishArticle() {
       article.value.revisionState=1
       returnTo(router, '/draft-box')
     } else {
-      alert(res.message || '发布失败')
+      ElMessage.error(res.message || '发布失败')
     }
   } catch (error: any) {
     console.error('发布失败:', error)
-    alert(error.message || '保存失败')
+    ElMessage.error(error.message || '保存失败')
   } finally {
     saving.value = false;publishing.value=false
   }
@@ -648,7 +649,7 @@ async function withdrawReview() {
   } catch { return }
   saving.value=true
   try { await request.post(`/article/${article.value.articleId}/revisions/${article.value.revisionId}/withdraw`);await fetchArticle() }
-  catch(error:any){alert(error.message || '撤回失败，请刷新')}
+  catch(error:any){ElMessage.error(error.message || '撤回失败，请刷新')}
   finally{saving.value=false}
 }
 
@@ -678,11 +679,11 @@ async function uploadCover(event: Event) {
     if (res.code === 200 && res.data?.url) {
       article.value.coverImage = res.data.url
     } else {
-      alert(res.message || '上传失败')
+      ElMessage.error(res.message || '上传失败')
     }
   } catch (error: any) {
     console.error('上传失败:', error)
-    alert(error.message || '上传失败')
+    ElMessage.error(error.message || '上传失败')
   } finally {
     coverUploading.value = false
     coverProgress.value = 0
@@ -701,12 +702,12 @@ function addTag() {
   if (!tag) return
   
   if (tagList.value.length >= 5) {
-    alert('最多添加5个标签')
+    ElMessage.warning('最多添加5个标签')
     return
   }
   
   if (tagList.value.includes(tag)) {
-    alert('标签已存在')
+    ElMessage.warning('标签已存在')
     return
   }
   
@@ -726,12 +727,7 @@ function goBack() {
   goBackOr(router, '/user-space')
 }
 
-function getImageUrl(url: string | undefined): string {
-  if (!url) return ''
-  if (url.startsWith('http://') || url.startsWith('https://')) return url
-  if (url.startsWith('/uploads')) return url
-  return url
-}
+
 
 // 快捷键
 function handleKeydown(e: KeyboardEvent) {

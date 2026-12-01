@@ -17,6 +17,10 @@ import java.util.Optional;
 /** Server elapsed time, a single active session per user, and permanent earned levels. */
 @Service
 public class ReadingGrowthService {
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+
+    public record HeartbeatResult(Map<String, Object> progress, LocalDate readDay) {}
+
     private final ReadingGrowthMapper store;
     private final Clock clock;
     @Autowired public ReadingGrowthService(ReadingGrowthMapper store) { this(store, Clock.systemUTC()); }
@@ -90,7 +94,7 @@ public class ReadingGrowthService {
         // A closed/disconnected tab cannot claim the entire unattended interval.
         return wasActive && elapsed>0 && elapsed<=45000 ? Math.min(elapsed,30000) : 0;
     }
-    @Transactional public Map<String,Object> heartbeat(Long uid,String sid,long sequence,boolean active) {
+    @Transactional public HeartbeatResult heartbeat(Long uid,String sid,long sequence,boolean active) {
         if(sid==null || !sid.matches("[a-f0-9-]{36}") || sequence<1) throw new BusinessException(400,"阅读心跳无效");
         Map<String, Object> p=lockProgress(uid);
         if(!sid.equals(p.get("active_session"))) throw new BusinessException(409,"阅读计时已转移到其他页面");
@@ -98,21 +102,26 @@ public class ReadingGrowthService {
         if(rows.isEmpty()) throw new BusinessException(404,"阅读会话不存在");
         Map<String, Object> session=rows.getFirst(); long millis=((Number)p.get("total_millis")).longValue();
         int earned=((Number)p.get("earned_level")).intValue();
+        Instant previous = ((Timestamp)session.get("last_heartbeat")).toInstant();
         if(sequence<=((Number)session.get("last_sequence")).longValue()) {
-            Map<String, Object> result=summary(millis,earned,purchased(p)); result.put("creditedSeconds",0); return result;
+            Map<String, Object> result = summary(millis, earned, purchased(p));
+            result.put("creditedSeconds", 0);
+            return new HeartbeatResult(result, previous.atZone(SHANGHAI).toLocalDate());
         }
         int level=levelFor((millis+purchased(p))/1000,earned,rules());
         assertReadable(((Number)session.get("article_id")).longValue(),uid,level);
         Instant now=clock.instant();
         Object previousActive=session.get("active");
-        long credit=creditMillis(((Timestamp)session.get("last_heartbeat")).toInstant(),now,
+        long credit=creditMillis(previous,now,
                 previousActive instanceof Boolean b?b:((Number)previousActive).intValue()==1);
         // Attribute an interval to its ending Shanghai day; totals remain exact across midnight.
-        LocalDate day=now.atZone(ZoneId.of("Asia/Shanghai")).toLocalDate();
+        LocalDate day=now.atZone(SHANGHAI).toLocalDate();
         millis+=credit; earned=levelFor((millis+purchased(p))/1000,earned,rules());
         store.heartbeatSession(sequence,Timestamp.from(now),active,credit,sid);
         store.updateProgress(millis,earned,Timestamp.from(now),uid);
         if(credit>0) store.creditDay(uid,day,credit,credit);
-        Map<String, Object> result=summary(millis,earned,purchased(p)); result.put("creditedSeconds",credit/1000); return result;
+        Map<String, Object> result = summary(millis, earned, purchased(p));
+        result.put("creditedSeconds", credit / 1000);
+        return new HeartbeatResult(result, day);
     }
 }

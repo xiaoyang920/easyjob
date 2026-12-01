@@ -120,9 +120,22 @@ public class GrowthWorkers {
         } finally { span.end(); }
     }
     @Scheduled(fixedDelay=1000,scheduler="growthScheduler")
-    public void closeExpired(){
-        try{for(Map<String, Object> o:store.expiredOrders())service.expire(o.get("order_id").toString());}
-        catch(Exception e){log.warn("growth_expiry_retry error={}",e.getClass().getSimpleName());}
+    public void closeExpired() {
+        List<Map<String, Object>> orders;
+        try {
+            orders = store.expiredOrders();
+        } catch (RuntimeException error) {
+            log.warn("growth_expiry_scan_failed error={}", error.getClass().getSimpleName());
+            return;
+        }
+        for (Map<String, Object> order : orders) {
+            String id = order.get("order_id").toString();
+            try {
+                service.expire(id);
+            } catch (RuntimeException error) {
+                log.warn("growth_expiry_retry order={} error={}", id, error.getClass().getSimpleName());
+            }
+        }
     }
     @RabbitListener(queues=EXPIRE,containerFactory="growthListenerFactory")
     public void expired(String id,Message message,Channel channel)throws Exception{
@@ -133,7 +146,10 @@ public class GrowthWorkers {
             channel.basicAck(message.getMessageProperties().getDeliveryTag(), false);
         } catch (Exception error) {
             TraceSupport.failure(span, error);
-            channel.basicNack(message.getMessageProperties().getDeliveryTag(), false, true);
+            // The periodic sweep retries overdue orders from the database.
+            // Requeueing immediately here would spin on the same failed order.
+            log.warn("growth_expiry_deferred order={} error={}", id, error.getClass().getSimpleName());
+            channel.basicAck(message.getMessageProperties().getDeliveryTag(), false);
         } finally { span.end(); }
     }
     @Scheduled(fixedDelay=500,scheduler="growthScheduler")

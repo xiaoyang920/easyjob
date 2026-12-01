@@ -35,7 +35,7 @@ Python 尚未订阅 RabbitMQ 账号变更事件，因此密码修改/封禁等�
 
 1. 先部署 Python 新接口。配置 `GATEWAY_IDENTITY_PUBLIC_KEY_FILE`、`AUTH_SERVICE_BASE_URL`、`AUTH_SERVICE_CHECK_KEY`。只能挂载网关公钥，Python 不持有网关私钥。原 Blog 委托公钥与服务凭证继续保留。
 2. 本地 `scripts/prepare-auth.py` 随 `prepare-local.py` 生成上述配置；已有运行配置需要补齐后重启 Python。网关公钥在启动时加载并缓存，轮换需协调接收方部署与重启。
-3. 再发布网关：`agent-api` 路由放在 `/api/**` 通用 Blog 路由前，以 `lb://easyjob-agent` 使用 Consul 注册的 HTTP 端口。
+3. 再发布网关。将 `agent-api` 路由放在 `/api/**` 通用 Blog 路由前，以 `lb://easyjob-agent` 使用 Nacos 注册的 HTTP 端口。
 4. Compose 已配置公钥只读挂载和 Auth 地址/凭证。容器配置校验不等于真实容器部署验证。
 
 ## 验证

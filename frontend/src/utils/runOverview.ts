@@ -37,7 +37,7 @@ export function runLabel(item?: RunNotice): string {
   if (!item) return ''
   if (item.status === 'running') return '正在生成'
   if (item.status === 'awaiting_approval') return '等待确认'
-  if (item.status === 'awaiting_browser_resume') return '等待交还浏览器'
+  if (item.status === 'awaiting_browser_resume') return '等待浏览器确认'
   if (!item.unread) return ''
   return item.status === 'succeeded' ? '有新回复' : item.status === 'cancelled' ? '已停止' : '生成中断'
 }

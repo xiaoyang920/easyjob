@@ -1,4 +1,5 @@
 package com.easyjob.gateway;
+import com.easyjob.security.SocketCredentials;
 
 import com.easyjob.security.*;
 import com.easyjob.security.IdentityTokens.Principal;
@@ -27,7 +28,7 @@ import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 
 /** External credential validation, online session admission and signed identity propagation. */
-@Component @ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="true")
+@Component @ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="true",matchIfMissing=true)
 public class UnifiedIdentityFilter implements GlobalFilter,Ordered {
     private static final DefaultRedisScript<Long> LIMIT=new DefaultRedisScript<>("local n=redis.call('INCR',KEYS[1]);if n==1 then redis.call('EXPIRE',KEYS[1],60) end;if n>tonumber(ARGV[1]) then return 0 end;return 1",Long.class);
     private final ReactiveJwtDecoder access;private final JwtEncoder signing;private final String kid,serviceKey;private final WebClient auth;private final ReactiveStringRedisTemplate redis;
@@ -50,6 +51,9 @@ public class UnifiedIdentityFilter implements GlobalFilter,Ordered {
         String path=original.getRequest().getPath().value(),method=original.getRequest().getMethod().name(),trace=UUID.randomUUID().toString();
         if(RoutePolicy.access(method,path)==RoutePolicy.Access.INTERNAL)return EdgeFilter.reject(original,HttpStatus.NOT_FOUND,"接口不存在");
         ServerHttpRequest clean=original.getRequest().mutate().headers(headers->{headers.keySet().removeIf(n->{String lower=n.toLowerCase(Locale.ROOT);return lower.startsWith("x-agent-")||lower.startsWith("x-easyjob-")||lower.startsWith("x-auth-")||lower.startsWith("x-forwarded-")||Set.of("x-user-id","x-service-key","x-gateway-user","forwarded").contains(lower);});
+            if (SocketCredentials.blogSocket(path)
+                    && SocketCredentials.bearer(original.getRequest().getHeaders().getOrEmpty(SocketCredentials.HEADER)) != null)
+                headers.set(SocketCredentials.HEADER, SocketCredentials.PROTOCOL);
             // Only this CSRF marker is part of the public browser protocol.
             if("1".equals(original.getRequest().getHeaders().getFirst("X-Auth-Refresh")))headers.set("X-Auth-Refresh","1");headers.set("X-Request-Id",trace);
         }).build();
@@ -87,7 +91,8 @@ public class UnifiedIdentityFilter implements GlobalFilter,Ordered {
         Access policy=RoutePolicy.access(method,path);if(policy==RoutePolicy.Access.PUBLIC)return Mono.just(Principal.guest());
         List<String> values=exchange.getRequest().getHeaders().getOrEmpty("Authorization");if(values.size()>1)return Mono.error(new Rejected(HttpStatus.UNAUTHORIZED));
         String token=values.isEmpty()?null:values.getFirst();if(token!=null){if(!token.startsWith("Bearer "))return Mono.error(new Rejected(HttpStatus.UNAUTHORIZED));token=token.substring(7);}
-        if(token==null&&(path.startsWith("/ws")||path.startsWith("/api/agent/")||path.equals("/api/notification/stream")))token=exchange.getRequest().getQueryParams().getFirst("token");
+        if (token == null && SocketCredentials.blogSocket(path))
+            token = SocketCredentials.bearer(exchange.getRequest().getHeaders().getOrEmpty(SocketCredentials.HEADER));
         if(token==null)return policy==RoutePolicy.Access.OPTIONAL?Mono.just(Principal.guest()):Mono.error(new Rejected(HttpStatus.UNAUTHORIZED));
         return access.decode(token).onErrorMap(error->new Rejected(error instanceof BadJwtException?HttpStatus.UNAUTHORIZED:HttpStatus.SERVICE_UNAVAILABLE)).map(IdentityTokens::principal).flatMap(this::session);
     }

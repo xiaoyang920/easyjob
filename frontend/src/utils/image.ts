@@ -2,6 +2,12 @@
  * 图片工具函数
  */
 
+export const DEFAULT_ARTICLE_COVER = '/images/default-cover.jpg'
+
+export function articleCoverUrl(url?: string | null, fallback = ''): string {
+  return url ? url.replace(/^https?:\/\/localhost:8080(?=\/)/, '') : fallback
+}
+
 /**
  * 获取缩略图URL（WebP格式）
  * 将原图路径转换为缩略图路径：/uploads/covers/... → /uploads/thumbnails/covers/...webp

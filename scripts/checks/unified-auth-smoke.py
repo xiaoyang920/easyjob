@@ -61,7 +61,8 @@ async def main():
                 response=await direct.post('http://127.0.0.1:8081/internal/auth/session/check',json={'userId':str(ids[1]),'sid':'a'*64,'version':0});expect('internal_auth_requires_service_identity',response.status_code==401)
             # Real socket revocation checks the active connection, not only a new request.
             import websockets
-            async with websockets.connect('ws://127.0.0.1:8090/ws/chat?token='+b,open_timeout=10) as socket:
+            async with websockets.connect('ws://127.0.0.1:8090/ws/chat',
+                                          additional_headers={'Authorization': f'Bearer {b}'}, open_timeout=10) as socket:
                 await asyncio.wait_for(socket.recv(),5)
                 response=await user.post('/api/auth/logout',headers={'X-Auth-Refresh':'1'});expect('logout_success',response.status_code==200)
                 try:

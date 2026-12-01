@@ -2,6 +2,7 @@
 
 Run with services/python-agent/.venv/Scripts/python.exe. Does not migrate the database.
 """
+import base64
 import secrets
 import os
 import sys
@@ -15,6 +16,25 @@ from dotenv import dotenv_values, set_key
 
 root = Path(__file__).resolve().parent.parent
 excel_output = root / "temp/excel-runtime.yml"
+
+if sys.argv[1:] == ["--nacos"]:
+    registry = root / 'temp/.env.nacos-local'
+    registry.parent.mkdir(exist_ok=True)
+    if not registry.exists():
+        credentials = {
+            'NACOS_AUTH_TOKEN': base64.b64encode(secrets.token_bytes(48)).decode(),
+            'NACOS_AUTH_IDENTITY_KEY': 'easyjob-' + secrets.token_hex(8),
+            'NACOS_AUTH_IDENTITY_VALUE': secrets.token_urlsafe(32),
+            'EASYJOB_NACOS_USERNAME': 'nacos',
+            'EASYJOB_NACOS_PASSWORD': secrets.token_urlsafe(32),
+        }
+        with registry.open('x', encoding='utf-8') as stream:
+            stream.writelines(f'{name}={value}\n' for name, value in credentials.items())
+        try:
+            registry.chmod(0o600)
+        except OSError:
+            pass
+    sys.exit(0)
 
 
 def excel_http_status(port, path, key):
@@ -145,7 +165,7 @@ for name, value in {
     "AGENT_SERVICE_KEY": key,
     "REDIS_HOST": "localhost", "REDIS_PORT": "6379", "REDIS_DB": "3", "REDIS_PASSWORD": "",
     "REDIS_STACK_HOST": "localhost", "REDIS_STACK_PORT": "6380", "REDIS_STACK_DB": "0", "REDIS_STACK_PASSWORD": "",
-    "SERVICE_DISCOVERY_ENABLED": "true", "CONSUL_URL": "http://127.0.0.1:8500",
+    "SERVICE_DISCOVERY_ENABLED": "true",
 }.items():
     set_key(str(runtime_env), name, value)
 host, port, database = values.get("MYSQL_HOST", "localhost"), values.get("MYSQL_PORT", "3306"), values.get("MYSQL_DB", "easyjob")

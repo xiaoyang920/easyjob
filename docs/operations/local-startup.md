@@ -50,70 +50,32 @@ Blog 的 Tomcat 请求默认使用 JDK 21 虚拟线程。需要临时切回平�
 
 Blog 需要重建时，启动器会在 `services/blog-service/` 执行 `clean package`，使用专用构建目录 `services/blog-service/target/local-launcher`，再复制生成的 JAR。删除 RPC 协议消息或 Java 源文件后，普通增量 `package` 可能保留旧的生成代码和类文件，导致编译错误或把已删除的类打入 JAR；清理专用构建目录可避免这类残留。
 
-## 可选的 Nacos 服务发现
+## Nacos 服务发现
 
-Blog 就绪后，以 `easyjob-blog` 注册自身的 HTTP 地址。它每 5 秒续约一次，正常关闭时注销。搜索索引服务按服务名选择健康且已启用的实例，实例列表缓存 3 秒。请求仍使用原有的 `SEARCH_INDEX_SERVICE_KEY`。网关和 Agent 的现有发现链路继续使用 Consul。
+Windows 启动器会启动 Nacos 3.3 并验证登录。首次启动生成的凭证保存在 Git 忽略的 `temp/.env.nacos-local`。已有 Nacos 数据卷时，沿用原来的服务密钥和管理员密码。登录失败时检查该文件与现有数据卷，业务服务会在验证成功后启动。
 
-### Windows 本地启动
-
-在项目根目录的 PowerShell 中启动单独的 Nacos。下面三个随机值用于首次启动，后续重建容器时沿用原值。也可以把值写入 Git 忽略的 `deploy/.env`，启动时传入 `--env-file deploy/.env`。
+Nacos 控制台、HTTP API 和客户端 gRPC 分别绑定本机回环端口 18848、8848 和 9848。只启动注册中心时可在根目录运行以下命令。
 
 ```powershell
-$env:NACOS_AUTH_TOKEN = python -c "import base64, secrets; print(base64.b64encode(secrets.token_bytes(48)).decode())"
-$env:NACOS_AUTH_IDENTITY_KEY = python -c "import secrets; print('easyjob-' + secrets.token_hex(8))"
-$env:NACOS_AUTH_IDENTITY_VALUE = python -c "import secrets; print(secrets.token_urlsafe(32))"
-docker compose -p easyjob-local-nacos -f deploy/compose.nacos.yml up -d --wait
+.\services\python-agent\.venv\Scripts\python.exe scripts/prepare-local.py --nacos
+docker compose --env-file temp/.env.nacos-local -p easyjob-local-nacos -f deploy/nacos.yml -f deploy/nacos-local.yml up -d --wait nacos
+docker compose --env-file temp/.env.nacos-local -p easyjob-local-nacos -f deploy/nacos.yml -f deploy/nacos-local.yml run --rm nacos-init
 ```
 
-打开 [Nacos 控制台](http://127.0.0.1:18848)，首次使用时初始化 `nacos` 管理员密码。确认旧版 Blog 和搜索索引进程已停止，在同一个 PowerShell 窗口执行以下命令。
+启动器将 `SERVICE_DISCOVERY_ENABLED` 设置为 `true`，并将本机服务注册地址设置为 `127.0.0.1`。手动运行服务时，使用同一个 Nacos 地址、命名空间和分组。默认是 `127.0.0.1:8848`、`public` 和 `EASYJOB`。 [部署与验收](../architecture/service-boundaries.md#注册发现与部署)
+
+Windows 更新 Python Agent 后，先在项目虚拟环境用 `python -m pip install -r requirements.txt` 同步依赖。容器部署由主 Compose 启动 Nacos，凭证设置见容器部署文档。 [容器部署](deployment.md)
+
+## 更新 Agent 依赖
+
+基础版和 Gemini 版各有一份 Python 3.12 锁文件，Windows、Linux 和容器沿用相同的安装入口。修改 `requirements.in`、`requirements-gemini.in` 或 `requirements-tracing.txt` 后，在 `services/python-agent/` 下用 uv 0.11.7 重新生成两份锁文件，并与依赖声明一起提交。
 
 ```powershell
-$env:EASYJOB_NACOS_ENABLED = 'true'
-$env:EASYJOB_NACOS_USERNAME = 'nacos'
-$secret = Read-Host 'Nacos 密码' -AsSecureString
-$env:EASYJOB_NACOS_PASSWORD = [System.Net.NetworkCredential]::new('', $secret).Password
-.\启动项目.cmd -Build
+uv pip compile --python-version 3.12 --universal requirements.in -o requirements.txt
+uv pip compile --python-version 3.12 --universal requirements-gemini.in -o requirements-gemini.txt
 ```
 
-如果本机的 Nacos 已用 `temp/.env.nacos-local` 完成初始化，可用下面的方式重启容器，并直接读取本机已有的密码。
-
-```powershell
-docker compose --env-file temp/.env.nacos-local -p easyjob-local-nacos -f deploy/compose.nacos.yml up -d --wait
-$env:EASYJOB_NACOS_ENABLED = 'true'
-$env:EASYJOB_NACOS_USERNAME = 'nacos'
-$entry = Get-Content temp/.env.nacos-local | Where-Object { $_.StartsWith('EASYJOB_NACOS_PASSWORD=') }
-$env:EASYJOB_NACOS_PASSWORD = ($entry -split '=', 2)[1]
-.\启动项目.cmd -Build
-```
-
-本地默认访问 `http://127.0.0.1:8848`，注册地址默认为 `127.0.0.1`，命名空间为 `public`，分组为 `EASYJOB`。接入已有 Nacos 时，可分别设置 `EASYJOB_NACOS_SERVER_URL`、`EASYJOB_NACOS_ADVERTISE_HOST`、`EASYJOB_NACOS_NAMESPACE` 和 `EASYJOB_NACOS_GROUP`。多个环境共用注册中心时，各环境用独立命名空间。服务账号需要对应分组的服务读写权限。
-
-### Compose 部署
-
-新环境用 `python scripts/deploy.py init-env` 生成部署密钥。已有环境在 `deploy/.env` 中补上三个 `NACOS_AUTH_*` 值。先启动 Nacos，初始化管理员密码，再在 `deploy/.env` 填写应用访问 Nacos 的账号和密码。
-
-```powershell
-docker compose --env-file deploy/.env -f deploy/compose.yml -f deploy/compose.nacos.yml up -d --wait nacos
-docker compose --env-file deploy/.env -f deploy/compose.yml -f deploy/compose.nacos.yml -f deploy/compose.nacos-discovery.yml up -d --build
-```
-
-Nacos 数据保存在 `nacos-data` 卷中。容器内用自己的 IP 注册。控制台和注册 API 只映射到宿主机回环地址。
-
-### 验收和切回直连
-
-在控制台的服务列表中选择 `public`，确认 `EASYJOB@@easyjob-blog` 有健康实例。Windows 本地可运行以下命令核对实例和索引服务状态，然后发布、修改、下架一篇测试文章，检查站内搜索结果。
-
-```powershell
-$login = Invoke-RestMethod 'http://127.0.0.1:8848/nacos/v3/auth/user/login' -Method Post -Body @{
-    username = $env:EASYJOB_NACOS_USERNAME
-    password = $env:EASYJOB_NACOS_PASSWORD
-}
-Invoke-RestMethod 'http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?namespaceId=public&groupName=EASYJOB&serviceName=easyjob-blog' -Headers @{ accessToken = $login.accessToken } |
-    Select-Object -ExpandProperty data
-Invoke-RestMethod 'http://127.0.0.1:8084/actuator/health'
-```
-
-切回直连时，Windows 本地将 `EASYJOB_NACOS_ENABLED` 设为 `false` 后重启 Blog 和索引服务。Compose 使用原来的 `deploy/compose.yml` 重建这两个容器。
+锁文件会保留仍兼容的版本。要升级特定包，在生成命令中加 `--upgrade-package 包名`。切换依赖配置时建议使用新的虚拟环境，避免保留另一配置独有的包。
 
 ## 可选的 Gemini 主模型
 
@@ -126,6 +88,8 @@ Python Agent 默认使用 DeepSeek。本地启用 Gemini 4 Hydrogen 时，在仓
 在已被 Git 忽略的 `services/python-agent/.env.runtime.local` 中设置 `GEMINI_API_KEY`，再运行 `scripts/restart-agent.ps1`。聊天输入框会列出当前服务已配置的模型，选择对下一轮新消息生效。`LLM_PROVIDER` 决定页面的初始默认项。此接入使用 Gemini Developer API。可用 `GEMINI_MODEL` 和 `GEMINI_THINKING_LEVEL` 覆盖模型和推理档位，Hydrogen 默认使用 `LOW`。
 
 切回时设置 `LLM_PROVIDER=deepseek` 并重启。网页搜索与抓取仍用 DeepSeek Tools 的配置。Embedding、重排和浏览器截图定位保留各自的配置。
+
+在同一个文件中设置 `GEMINI_NEON_ENABLED=true` 可额外启用 Gemini 4 Neon。它使用同一个 `GEMINI_API_KEY`，默认采用低思考档，聊天输入框可切换档位。可用 `LLM_PROVIDER=gemini-neon` 将 Neon 设为初始默认模型。容器部署时在 `deploy/.env` 设置相同的变量。
 
 ## 本次数据库升级
 

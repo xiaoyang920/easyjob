@@ -24,7 +24,7 @@ import java.util.Map;
 import com.easyjob.service.AuthSessionService.Session;
 
 @RestController
-@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="false",matchIfMissing=true)
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="false")
 @RequestMapping("/api/auth")
 public class AuthController {
 

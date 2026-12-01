@@ -137,8 +137,6 @@ class IndexReconciliation:
             await self.db.execute("""UPDATE maintenance_cursor SET next_at=TIMESTAMPADD(SECOND,60,UTC_TIMESTAMP(6)),last_error=:e,lease_until=NULL,lease_token=NULL
                 WHERE kind=:k AND lease_token=:t AND lease_until>UTC_TIMESTAMP(6)""",{'e':type(error).__name__[:64],'k':task['kind'],'t':task['token']})
             log.warning('索引对账待重试: kind=%s error=%s',task['kind'],type(error).__name__)
-        finally:
-            if not self.es:await client.close()
         return True
 
 index_reconciliation=IndexReconciliation()

@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
+from time import monotonic
 from uuid import uuid4
 
 import httpx
@@ -11,11 +12,13 @@ from fastapi import HTTPException
 from app.config import settings
 
 log = logging.getLogger(__name__)
+RECHECK_GRACE_SECONDS = 30
 
 
 class StreamSessions:
     def __init__(self):
         self.entries = {}
+        self.unavailable_since = {}
         self.tasks = []
         self.client = None
 
@@ -54,17 +57,25 @@ class StreamSessions:
             yield revoked
         finally:
             self.entries.pop(key, None)
+            self.unavailable_since.pop(key, None)
 
     async def check(self):
-        entries = list(self.entries.values())
-        unique = {p['sid']: p for p, _ in entries}
+        entries = list(self.entries.items())
+        unique = {identity['sid']: identity for _, (identity, _) in entries}
         values = list(unique.values())
         for offset in range(0, len(values), 50):
             batch = values[offset:offset + 50]
-            valid = await self.valid(batch) or {}
+            valid = await self.valid(batch)
             ids = {p['sid'] for p in batch}
-            for p, event in entries:
-                if p['sid'] in ids and valid.get(p['sid']) is not True:
+            now = monotonic()
+            for key, (identity, event) in entries:
+                sid = identity['sid']
+                if sid not in ids or key not in self.entries or event.is_set():
+                    continue
+                status = valid.get(sid) if valid is not None else None
+                if status is True:
+                    self.unavailable_since.pop(key, None)
+                elif status is False or now - self.unavailable_since.setdefault(key, now) >= RECHECK_GRACE_SECONDS:
                     event.set()
 
     async def poll(self):

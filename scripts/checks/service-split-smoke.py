@@ -1,50 +1,76 @@
 """Read-only loopback checks of the gateway, discovery and both real RPC directions."""
 import asyncio
 import json
+import os
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 import httpx
 import grpc
+import jwt
 import websockets
+from dotenv import load_dotenv
+from v2.nacos import NacosNamingService
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'services/python-agent'))
+load_dotenv(ROOT/'temp/.env.nacos-local')
+os.environ.setdefault('SERVICE_DISCOVERY_ENABLED', 'true')
 from app.clients.mysql_client import db
 from app.config import settings
 from app.rpc import blog_client
 from app.rpc.codec import decode
 from app.rpc.discovery import catalog
 from app.rpc.generated import easyjob_rpc_pb2 as pb,easyjob_rpc_pb2_grpc as api
-from evaluation.local_samples import local_token
+from app.rpc.nacos_discovery import naming_config, query_instances, rpc_targets
+
+
+async def check_registry(results):
+    group = os.getenv('EASYJOB_NACOS_GROUP', 'EASYJOB')
+    config = naming_config()
+    assert config.server_list and all(
+        urlsplit(f'//{server}').hostname in ('127.0.0.1', 'localhost', '::1')
+        for server in config.server_list
+    ), 'Only a loopback Nacos server is allowed'
+    client = await NacosNamingService.create_naming_service(config)
+    try:
+        blog = await query_instances(client, 'easyjob-blog', group)
+        agent = await query_instances(client, 'easyjob-agent', group)
+        assert blog and agent, 'Nacos must report both Blog and Agent'
+        results['easyjob-blog_discovered'] = len(blog)
+        results['easyjob-agent_discovered'] = len(agent)
+        # Read through the same routing pool without registering another Agent on the live RPC port.
+        targets = rpc_targets(blog)
+        assert targets, 'Nacos Blog records must include RPC metadata'
+        await catalog.publish(targets)
+    finally:
+        await client.shutdown()
 
 async def main():
     assert settings.MYSQL_HOST in ('localhost','127.0.0.1','::1'),'Only local fixture databases are allowed'
+    assert catalog.enabled, 'Enable SERVICE_DISCOVERY_ENABLED for the service-split smoke'
+    token = os.getenv('EASYJOB_TEST_ACCESS_TOKEN')
+    if not token:
+        raise SystemExit('Supply an active local Auth access token in EASYJOB_TEST_ACCESS_TOKEN.')
     results={}
     await db.connect()
     try:
-        uid=await db.fetch_val('SELECT user_id FROM user_info WHERE status=1 ORDER BY user_id LIMIT 1')
-        assert uid,'A local test user is required'
-        token=local_token(uid)
+        uid = int(jwt.decode(token, options={'verify_signature': False})['sub'])
         async with httpx.AsyncClient(timeout=25,trust_env=False) as client:
             for name,port in [('gateway',8090),('frontend_proxy',3000)]:
                 r=await client.get(f'http://127.0.0.1:{port}/api/article/list')
                 assert r.status_code==200 and r.json()['code']==200,(name,r.status_code)
                 results[name]=True
-            for service in ('easyjob-blog','easyjob-agent'):
-                r=await client.get(f'http://127.0.0.1:8500/v1/health/service/{service}?passing=true')
-                assert r.json(),service
-                results[service+'_discovered']=len(r.json())
             headers={'Authorization':'Bearer '+token}
             for path in ('/agent/conversations','/agent/run-overview','/agent/memory'):
                 r=await client.get('http://127.0.0.1:8090/api'+path,headers=headers)
                 assert r.status_code==200 and r.json().get('code')==200,(path,r.status_code,r.text[:150])
                 results[path]=True
-            admin=await db.fetch_val("SELECT user_id FROM user_info WHERE role=2 AND status=1 ORDER BY user_id LIMIT 1")
+            admin=await db.fetch_val('SELECT user_id FROM user_info WHERE user_id=:uid AND role=2 AND status=1',{'uid':uid})
             if admin:
-                admin_headers={'Authorization':'Bearer '+local_token(admin)}
                 for path in ('/admin/agent-metrics?source=all','/admin/operations'):
-                    r=await client.get('http://127.0.0.1:8090/api'+path,headers=admin_headers)
+                    r=await client.get('http://127.0.0.1:8090/api'+path,headers=headers)
                     assert r.status_code==200 and r.json().get('code')==200,(path,r.status_code,r.text[:150])
                     results[path]=True
             r=await client.get('http://127.0.0.1:8090/api/article/list',headers={'Authorization':'Bearer invalid'})
@@ -62,10 +88,11 @@ async def main():
                 results['real_run_sse_frames']=len(frames)
                 results['sse_seconds']=round(time.monotonic()-start,3)
             # Never send a chat message: only open and close the authenticated socket.
-            async with websockets.connect('ws://127.0.0.1:8090/ws/chat?token='+token,
+            async with websockets.connect('ws://127.0.0.1:8090/ws/chat', additional_headers={'Authorization': f'Bearer {token}'},
                     origin='http://127.0.0.1:3000',open_timeout=8):
                 results['websocket_handshake']=True
         aid=await db.fetch_val('SELECT article_id FROM article_info WHERE status=1 AND deleted=0 AND required_level=0 ORDER BY article_id LIMIT 1')
+        await check_registry(results)
         rows=await blog_client.public_read('published',ids=[aid])
         assert len(rows)==1 and int(rows[0]['article_id'])==aid
         results['python_to_java_public_read']=True

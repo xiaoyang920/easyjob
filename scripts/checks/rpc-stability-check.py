@@ -1,23 +1,25 @@
-"""Isolated loopback gRPC/Consul fault and sustained-load probe; no database or model calls."""
+"""Isolated loopback gRPC and Nacos snapshot fault probe; no database or model calls."""
 import argparse
 import asyncio
 import json
 import os
 import sys
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'services/python-agent'))
 os.environ['LANGFUSE_TRACING_ENABLED'] = 'false'
 import grpc
 from app.rpc.discovery import Catalog
+from app.rpc.nacos_discovery import NacosPeerDiscovery
 from app.rpc.peer_pool import PeerPool
 from app.rpc.generated import easyjob_rpc_pb2 as pb, easyjob_rpc_pb2_grpc as api
 from app.rpc.codec import encode, decode
 from evaluation.metrics import percentile
+from v2.nacos import Instance
+from v2.nacos.naming.model.service import Service
 
 
 def rss_bytes():
@@ -66,21 +68,18 @@ class Backend(api.BlogRpcServicer):
 
 async def run(args):
     state = {'targets': [], 'delay': 0, 'queries': 0}
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            state['queries'] += 1
-            time.sleep(state['delay'])
-            body = json.dumps([{'Service': {'Address': target.split(':')[0], 'Meta': {'rpc_port': target.split(':')[1]}}}
-                for target in state['targets']]).encode()
-            try:
-                self.send_response(200);self.send_header('Content-Length', str(len(body)));self.end_headers();self.wfile.write(body)
-            except (ConnectionError, OSError):
-                pass
-        def log_message(self, *args): pass
-    http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-    threading.Thread(target=http.serve_forever, daemon=True).start()
-    catalog = Catalog();catalog.base = f'http://127.0.0.1:{http.server_port}'
-    catalog.client = None
+    async def query_instances(service, group, clusters, healthy_only):
+        assert (service, group, clusters, healthy_only) == ('easyjob-blog', discovery.group, '', True)
+        state['queries'] += 1
+        await asyncio.sleep(state['delay'])
+        hosts = [Instance(ip=host, port=int(port), metadata={'rpc_port': port})
+                 for host, port in (target.rsplit(':', 1) for target in state['targets'])]
+        return Service(name=service, groupName=group, hosts=hosts)
+
+    catalog = Catalog()
+    catalog.nacos = discovery = NacosPeerDiscovery(catalog)
+    discovery.open = discovery.subscribed = True
+    discovery.client = SimpleNamespace(grpc_client_proxy=SimpleNamespace(query_instance_of_service=query_instances))
     servers, closed = [], []
     created = 0
     def factory(target):
@@ -198,9 +197,6 @@ async def run(args):
         await pool.close()
         for server in servers:
             await server.stop(0)
-        if catalog.client:
-            await catalog.client.aclose()
-        await asyncio.to_thread(http.shutdown);http.server_close()
     checks['all_channels_closed'] = created == len(closed)
     phases = {}
     for phase in sorted({r['phase'] for r in records}):
@@ -208,7 +204,7 @@ async def run(args):
         phases[phase] = {'requests': len(subset), 'unexpected_errors': sum(bool(r['error_type']) for r in subset),
             'p50_ms': percentile([r['duration_ms'] for r in subset], 50),
             'p95_ms': percentile([r['duration_ms'] for r in subset], 95)}
-    result = {'scope': 'real_loopback_grpc_with_fake_business_and_fake_consul; not_production_qps',
+    result = {'scope': 'real_loopback_grpc_with_fake_business_and_fake_nacos_replies; not_production_qps',
         'users': args.users, 'load_seconds': args.seconds, 'endpoint_replacements': args.churn,
         'channels_created': created, 'channels_closed': len(closed), 'llm_calls': 0,
         'memory_samples': memory, 'memory_scope': 'whole test process including growing measurement records; not an automatic leak verdict',

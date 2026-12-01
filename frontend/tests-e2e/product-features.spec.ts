@@ -3,6 +3,37 @@ async function identity(page:Page){
  await page.addInitScript(()=>{localStorage.setItem('token',`qa.${btoa(JSON.stringify({sub:'7',exp:Math.floor(Date.now()/1000)+3600}))}.test`);localStorage.setItem('userId','7')})
  page.on('dialog',d=>void d.accept())
 }
+
+test('the home tab updates navigation and notifications when another tab signs in or out', async ({ page, context }) => {
+  let notificationConnections = 0
+  await context.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/notification/stream')) {
+      notificationConnections++
+      await route.fulfill({ contentType: 'text/event-stream', body: 'data:ok\n\n' })
+      return
+    }
+    const data = path.endsWith('/user/space/7') ? { role: 1, status: 1, nickName: '测试用户' } : []
+    await route.fulfill({ json: { code: 200, data } })
+  })
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible()
+  const other = await context.newPage()
+  await other.goto('/favicon.svg')
+  await other.evaluate(() => {
+    localStorage.setItem('userId', '7')
+    localStorage.setItem('token', `qa.${btoa(JSON.stringify({ sub: '7', exp: Math.floor(Date.now() / 1000) + 3600 }))}.test`)
+  })
+  await expect(page.getByRole('button', { name: '账户菜单' })).toBeVisible()
+  await expect.poll(() => notificationConnections).toBeGreaterThan(0)
+
+  await other.evaluate(() => {
+    localStorage.removeItem('token')
+    localStorage.removeItem('userId')
+  })
+  await expect(page.getByRole('button', { name: '账户菜单' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible()
+})
 async function editor(page:Page,save:(r:any)=>Promise<void>){
  await identity(page)
  await page.route('**/api/**',async r=>{

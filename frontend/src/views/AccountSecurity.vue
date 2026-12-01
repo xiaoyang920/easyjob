@@ -4,7 +4,7 @@
 <section class="security-card"><div class="security-heading"><h2>登录设备</h2><button :disabled="busy || loading" @click="load">刷新</button><button :disabled="busy || loading" @click="revokeOthers">退出其他设备</button></div><p v-if="loading">正在读取…</p><p v-if="loadError" role="alert">{{ loadError }}</p><p v-else-if="!loading && !devices.length">暂无设备记录。重新登录后会显示当前设备。</p><article v-for="device in devices" :key="device.id" class="device-row"><div><strong>{{ browser(device.userAgent) }} <span v-if="device.current">· 当前设备</span></strong><p>登录于 {{ time(device.createdAt) }} · 最近续签 {{ time(device.lastSeen) }}</p><details><summary>浏览器信息</summary><p>{{ device.userAgent }}</p></details></div><button :disabled="busy" @click="revoke(device)">退出</button></article></section><p role="status">{{ message }}</p></main></div>
 </template>
 <script setup lang="ts">
-import {ref,onMounted} from 'vue';import {useRouter} from 'vue-router';import AppNavigation from '@/components/AppNavigation.vue';import request from '@/utils/request';import {signOutSession} from '@/utils/authSession';import {confirmAction} from '@/utils/feedback'
+import {ref,onMounted} from 'vue';import {useRouter} from 'vue-router';import request from '@/utils/request';import {signOutSession} from '@/utils/authSession';import {confirmAction} from '@/utils/feedback'
 const router=useRouter(),devices=ref<any[]>([]),loading=ref(false),busy=ref(false),message=ref(''),loadError=ref(''),current=ref(''),password=ref(''),repeat=ref('')
 const time=(v:number)=>v?new Date(v).toLocaleString('zh-CN',{hour12:false}):'未知'
 function browser(ua:string){return /Edg\//.test(ua)?'Microsoft Edge':/Chrome\//.test(ua)?'Chrome':/Firefox\//.test(ua)?'Firefox':/Safari\//.test(ua)?'Safari':ua||'未知浏览器'}

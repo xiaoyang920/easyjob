@@ -143,9 +143,9 @@ class RunRepository:
                     await self.release_admission(active._mapping['run_id'])
             run_id, token = str(uuid4()), str(uuid4())
             await self.db.execute("""INSERT INTO agent_run
-                (run_id,conversation_id,user_id,request_id,input_hash,execution_token,status,deadline,executor_lease_until,data_source)
+                (run_id,conversation_id,user_id,request_id,input_hash,execution_token,status,deadline,executor_lease_until,data_source,updated_at)
                 VALUES (:rid,:cid,:uid,:req,:hash,:token,'running',
-                        TIMESTAMPADD(SECOND,:ttl,UTC_TIMESTAMP(6)),TIMESTAMPADD(SECOND,:lease,UTC_TIMESTAMP(6)),:source)""",
+                        TIMESTAMPADD(SECOND,:ttl,UTC_TIMESTAMP(6)),TIMESTAMPADD(SECOND,:lease,UTC_TIMESTAMP(6)),:source,UTC_TIMESTAMP(6))""",
                 {"rid": run_id, "cid": cid, "uid": uid, "req": request_id,
                  "hash": input_hash, "token": token, "ttl": settings.RUN_TIMEOUT_SECONDS, "lease": settings.EXECUTOR_LEASE_SECONDS, "source":source})
             await self.bind_auth(run_id,uid)
@@ -307,12 +307,14 @@ class RunRepository:
             await self.db.execute("""UPDATE agent_run SET status=:status,result_json=:result,draft_hash=COALESCE(:hash,draft_hash),
                 executor_lease_until=NULL,
                 deadline=CASE WHEN :status='awaiting_approval' THEN TIMESTAMPADD(SECOND,:ttl,UTC_TIMESTAMP(6))
+                    WHEN :status='awaiting_browser_resume' AND :browser_auth THEN TIMESTAMPADD(SECOND,:ttl,UTC_TIMESTAMP(6))
                     WHEN :status='awaiting_browser_resume' THEN TIMESTAMPADD(MICROSECOND,:browser_us,'1970-01-01 00:00:00')
                     ELSE deadline END,
                 updated_at=UTC_TIMESTAMP(6) WHERE run_id=:rid""",
                 {"rid": run_id, "status": status, "result": json.dumps(result, ensure_ascii=False),
                  "hash": (result.get("interrupted") or {}).get("draftHash"),
                  "browser_us": (result.get("interrupted") or {}).get('expiresAt', 0) * 1000,
+                 "browser_auth": (result.get("interrupted") or {}).get('kind') == 'browser_authorization',
                  "ttl": settings.APPROVAL_TIMEOUT_SECONDS})
             if status == 'awaiting_browser_resume':
                 await self.release_admission(run_id)

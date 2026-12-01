@@ -23,10 +23,6 @@ public class UserFocusServiceImpl extends ServiceImpl<UserFocusMapper, UserFocus
        Page<UserFollowVO> userFocusPage = new Page<>(page,size);
         IPage<UserFollowVO> userFollowers = userFocusMapper.getUserFollowers(userId, UserContext.getUserId(), userFocusPage);
         List<UserFollowVO> records = userFollowers.getRecords();
-        records.stream().map(record->{
-            record.setUserId(String.valueOf(record.getUserId()));
-            return records;
-        });
         PageVO pageVO=new PageVO<>(records,userFollowers.getTotal(),userFollowers.getSize(),userFollowers.getCurrent(),userFollowers.getPages());
         return pageVO;
     }
@@ -36,11 +32,6 @@ public class UserFocusServiceImpl extends ServiceImpl<UserFocusMapper, UserFocus
         Page<UserFollowVO>  userFollowVOPage= new Page<>(page,size);
         IPage<UserFollowVO> userFollowing = userFocusMapper.getUserFollowing(userId, UserContext.getUserId(), userFollowVOPage);
         List<UserFollowVO> records = userFollowing.getRecords();
-        records.stream().map(record->{
-            record.setUserId(String.valueOf(record.getUserId()));
-            record.setIsFollowing(true);
-            return records;
-        });
         PageVO pageVO=new PageVO<>(records,userFollowing.getTotal(),userFollowing.getSize(),userFollowing.getCurrent(),userFollowing.getPages());
         return pageVO;
     }

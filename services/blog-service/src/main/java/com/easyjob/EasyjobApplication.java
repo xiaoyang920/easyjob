@@ -2,13 +2,17 @@ package com.easyjob;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.elasticsearch.ReactiveElasticsearchClientAutoConfiguration;
+import org.springframework.context.annotation.PropertySource;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 import java.util.TimeZone;
 
 @EnableTransactionManagement
-@SpringBootApplication
+// Search and Actuator share the REST client used with the deployed Elasticsearch version.
+@SpringBootApplication(exclude = ReactiveElasticsearchClientAutoConfiguration.class)
+@PropertySource({"classpath:easyjob-nacos-defaults.properties", "classpath:easyjob-blog-nacos.properties"})
 @EnableScheduling
 public class EasyjobApplication {
 

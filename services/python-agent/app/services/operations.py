@@ -4,7 +4,7 @@ import json
 import math
 from time import monotonic
 from redis.asyncio import Redis
-from elasticsearch import AsyncElasticsearch
+from app.clients.es_client import connect_es
 from app.clients.mysql_client import db
 from app.clients.redis_client import RedisClient
 from app.config import settings
@@ -45,7 +45,7 @@ class Operations:
         finally: await client.aclose()
 
     async def probe_es(self):
-        client = AsyncElasticsearch(f'http://{settings.ES_HOST}:{settings.ES_PORT}', request_timeout=2, max_retries=0)
+        client = connect_es(request_timeout=2, max_retries=0)
         try:
             if not await client.ping(): raise ConnectionError('unavailable')
         finally: await client.close()

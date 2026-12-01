@@ -6,7 +6,7 @@ import re
 
 from fastapi import HTTPException
 
-from app.config import available_chat_models, settings, use_llm_provider
+from app.config import GEMINI_PROVIDERS, available_chat_models, settings, use_llm_provider
 from app.graph.state_factory import create_initial_state
 from app.services.multimodal import validate_current_images
 from app.services.run_repository import run_repository, digest
@@ -76,7 +76,7 @@ class RunService:
         if run['status'] == 'awaiting_approval':
             raise HTTPException(409, '上次任务正在等待草稿确认，请使用确认或拒绝按钮。')
         if run['status'] == 'awaiting_browser_resume':
-            raise HTTPException(409, '上次任务正在等待交还浏览器，请使用任务卡片。')
+            raise HTTPException(409, '上次浏览器任务正在等待确认，请使用任务卡片。')
         return run if run['status'] in ('running', 'failed', 'expired', 'cancelled') else None
 
     async def prepare_chat(self, request, graph, admission_ticket=None):
@@ -85,7 +85,7 @@ class RunService:
             raise HTTPException(422, '所选模型暂不可用，请切换模型后重试。')
         provider = requested_provider or settings.LLM_PROVIDER
         requested_thinking = getattr(request, 'thinking_level', None)
-        thinking_level = requested_thinking if provider == 'gemini' else None
+        thinking_level = requested_thinking if provider in GEMINI_PROVIDERS else None
         for image in request.image_paths or []:
             normalized = image.replace("\\", "/")
             if not normalized.startswith(f"ai-chat/{request.user_id}/") or ".." in normalized.split("/"):
@@ -133,6 +133,10 @@ class RunService:
         browser_session = getattr(request, 'browser_session_id', None)
         if browser_session:
             inputs['browser_session_id'] = browser_session
+        from app.services.browser_control import extension_id
+        browser_on_demand = bool(getattr(request, 'browser_on_demand', False) and not browser_session)
+        if browser_on_demand:
+            inputs['browser_on_demand'] = True
         input_hash = digest(inputs)
         previous = await self.repository.find_request(request.user_id, request_id)
         if previous:
@@ -197,6 +201,8 @@ class RunService:
             state['approximate_location'] = location
         if browser_session:
             state['browser_session_id'] = browser_session
+        state.update(browser_on_demand=browser_on_demand and bool(extension_id()),
+                     browser_request=None, browser_authorization={}, browser_denied_origins=[])
         state['previous_run'] = {**previous_run, 'reusable_results': reusable} if previous_run else {}
         if origin is not None and article is None:
             state["article_context"] = {"article_id": str(origin), "availability": "unavailable",
@@ -349,11 +355,76 @@ class RunService:
         if not identity or run.get('auth_sid') != identity['sid']:
             return run
         payload = json.loads(run.get('result_json') or '{}').get('interrupted') or {}
+        if payload.get('kind') != 'browser_takeover':
+            return run
         link = browser.owned(identity)
         if payload.get('pauseId') and (not link or link.id != payload.get('browserSessionId')):
             await self.repository.expire_browser_pause(run['conversation_id'], run['user_id'], run['run_id'], payload['pauseId'])
             return await self.repository.get(run['run_id'])
         return run
+
+    async def _pending_browser_authorization(self, request, identity):
+        cid, uid, rid = request.conversation_id, identity['user_id'], str(request.run_id)
+        await self.conversations.require_owner(cid, uid)
+        run = await self.repository.get(rid)
+        if not run or run['conversation_id'] != cid or run['user_id'] != uid:
+            raise HTTPException(404, '运行不存在')
+        if run.get('auth_sid') != identity['sid']:
+            raise HTTPException(409, '请回到发起任务的登录会话继续')
+        payload = json.loads(run.get('result_json') or '{}').get('interrupted') or {}
+        if (run['status'] != 'awaiting_browser_resume' or payload.get('kind') != 'browser_authorization'
+                or payload.get('runId') != rid or payload.get('pauseId') != str(request.pause_id)):
+            raise HTTPException(409, '这次浏览器请求已处理')
+        return run, payload
+
+    async def browser_authorization_ticket(self, request, identity):
+        import time
+        from app.services.browser_control import browser, extension_id
+        run, payload = await self._pending_browser_authorization(request, identity)
+        if not extension_id():
+            raise HTTPException(404, '当前站点尚未启用浏览器扩展')
+        if payload['expiresAt'] <= time.time() * 1000:
+            raise HTTPException(409, '浏览器授权已过期，请用已有资料继续')
+        return browser.prepare(identity, run['conversation_id'],
+                               authorization=(run['run_id'], payload['pauseId']),
+                               authorization_expires_at=payload['expiresAt'])
+
+    async def prepare_browser_authorization(self, request, identity, graph, ticket):
+        import time
+        from app.services.browser_control import browser
+        current, saved = await self._pending_browser_authorization(request, identity)
+        rid, cid, uid = current['run_id'], current['conversation_id'], current['user_id']
+        pause_id = saved['pauseId']
+        snapshot = await graph.aget_state(self.config(current))
+        payload = interrupt_payload(snapshot) or {}
+        if payload != saved:
+            raise HTTPException(409, '运行断点已失效')
+        link = browser.owned(identity)
+        if request.decision == 'allow':
+            if saved['expiresAt'] <= time.time() * 1000:
+                raise HTTPException(409, '浏览器授权已过期，请用已有资料继续')
+            if (not link or not link.scoped or not link.socket or link.conversation != cid or link.paused or link.busy
+                    or link.run not in (None, rid)
+                    or link.pending_authorization not in (None, pause_id)):
+                raise HTTPException(409, '浏览器尚未连接，请重试或用已有资料继续')
+        run = await self.repository.claim_browser_resume(cid, uid, rid, pause_id)
+        token = run['execution_token']
+        try:
+            await self.repository.bind_admission(rid, token, ticket)
+            await self.repository.assert_executor(rid, token)
+        except BaseException:
+            await asyncio.shield(self.repository.fail(rid, token))
+            raise
+        if link and link.pending_authorization == pause_id:
+            if request.decision == 'allow':
+                link.pending_authorization = None
+            else:
+                link.close()
+        config = self.config(run, repository=self.repository)
+        config['configurable'].update(admission_ticket=token, llm_provider=snapshot.values.get('llm_provider'),
+            thinking_level=snapshot.values.get('thinking_level'), browser_session_id=link.id if link else None,
+            browser_authorization_pause_id=pause_id, browser_authorization_decision=request.decision)
+        return config
 
     async def prepare_browser_resume(self, request, identity, graph, ticket):
         from app.services.browser_control import browser, send_action, BROWSER_RESUME_EXPIRED
@@ -368,7 +439,7 @@ class RunService:
         if current.get('auth_sid') and current['auth_sid'] != identity['sid']:
             raise HTTPException(409, '请回到接手浏览器的登录会话继续')
         saved = json.loads(current.get('result_json') or '{}').get('interrupted') or {}
-        if saved.get('pauseId') != pause_id:
+        if saved.get('kind') != 'browser_takeover' or saved.get('pauseId') != pause_id:
             raise HTTPException(409, '这次浏览器暂停已处理')
         snapshot = await graph.aget_state(self.config(current))
         payload = interrupt_payload(snapshot) or {}
@@ -388,7 +459,7 @@ class RunService:
             await self.repository.bind_admission(rid, token, ticket)
             await self.repository.assert_executor(rid, token)
             ack = await send_action(link, {'kind': 'resume', 'pauseId': pause_id})
-            if ack.status != 'ok' or not link.live():
+            if ack.status not in ('ok', 'origin_confirmation') or not link.live():
                 raise ConnectionError()
             await self.repository.assert_executor(rid, token)
             link.clear_observations()
@@ -423,7 +494,7 @@ class RunService:
         if result["interrupted"] is not None or result["cancelled"]:
             if config and result["interrupted"] is not None:
                 cfg = config["configurable"]
-                status = ('awaiting_browser_resume' if result['interrupted'].get('kind') == 'browser_takeover'
+                status = ('awaiting_browser_resume' if result['interrupted'].get('kind') in ('browser_takeover', 'browser_authorization')
                           else 'awaiting_approval')
                 await self.repository.settle(conv_id, user_id, cfg["run_id"], cfg["execution_token"], status, result)
                 if status == 'awaiting_browser_resume':

@@ -156,13 +156,16 @@ class HistoryQueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), 3)
         sql, params = calls[0].args
         self.assertIn("r.status IN ('succeeded','failed','expired','cancelled')", sql)
-        self.assertIn("CONVERT_TZ(r.created_at,@@session.time_zone,'+00:00') AS created_at", sql)
+        self.assertIn('UNIX_TIMESTAMP(r.created_at) * 1000000', sql)
+        self.assertIn("AS DATETIME(6))) AS created_at", sql)
+        self.assertNotIn('CONVERT_TZ', sql)
         self.assertIn('IN (:t0)', sql)
         self.assertEqual(params, {'cid': 11, 'uid': 7, 't0': '1'})
         for call in calls[1:]:
             self.assertIn('r.user_id=:uid', call.args[0])
             self.assertIn('e.run_id IN (:r0)', call.args[0])
-            self.assertIn("CONVERT_TZ(e.created_at,@@session.time_zone,'+00:00') AS created_at", call.args[0])
+            self.assertIn('UNIX_TIMESTAMP(e.created_at) * 1000000', call.args[0])
+            self.assertNotIn('CONVERT_TZ', call.args[0])
             self.assertEqual(call.args[1], {'cid': 11, 'uid': 7, 'r0': RID})
 
     async def test_history_query_keeps_safe_failure_notice_and_completion_metadata(self):

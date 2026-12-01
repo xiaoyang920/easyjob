@@ -1,0 +1,58 @@
+services:
+  mysql: {cpus: 2, mem_limit: 2g}
+  rabbitmq: {cpus: 1, mem_limit: 768m}
+  redis:
+    cpus: 1
+    mem_limit: 768m
+    command: [redis-server, --requirepass, '${REDIS_PASSWORD:?Set REDIS_PASSWORD}']
+  redis-stack:
+    cpus: 1
+    mem_limit: 1g
+    environment:
+      REDIS_ARGS: '--save 60 1 --appendonly no --requirepass ${REDIS_STACK_PASSWORD:?Set REDIS_STACK_PASSWORD}'
+  elasticsearch:
+    cpus: 2
+    mem_limit: 2g
+    environment:
+      xpack.security.enabled: "true"
+      xpack.security.autoconfiguration.enabled: "false"
+      xpack.security.http.ssl.enabled: "false"
+      ELASTIC_PASSWORD: ${ES_PASSWORD:?Set ES_PASSWORD}
+  blog:
+    cpus: 2
+    mem_limit: 2g
+    environment:
+      ES_USERNAME: elastic
+      ES_PASSWORD: ${ES_PASSWORD:?Set ES_PASSWORD}
+      EASYJOB_WEBSOCKET_ALLOWED_ORIGINS: ${EASYJOB_PUBLIC_ORIGIN:?Set EASYJOB_PUBLIC_ORIGIN to the HTTPS origin}
+  search-index:
+    cpus: 1
+    mem_limit: 1g
+    environment:
+      ES_USERNAME: elastic
+      ES_PASSWORD: ${ES_PASSWORD:?Set ES_PASSWORD}
+  agent:
+    cpus: 2
+    mem_limit: 2g
+    environment:
+      ES_USERNAME: elastic
+      ES_PASSWORD: ${ES_PASSWORD:?Set ES_PASSWORD}
+      AGENT_SNOWFLAKE_WORKER_ID: ${AGENT_SNOWFLAKE_WORKER_ID:-2}
+  auth:
+    cpus: 1
+    mem_limit: 768m
+    environment:
+      AUTH_COOKIE_SECURE: "true"
+  excel: {cpus: 1, mem_limit: 1g}
+  gateway:
+    cpus: 1
+    mem_limit: 768m
+    volumes:
+      - '${EASYJOB_IP_LOCATION_DATA_DIR:-./data/ip-location}:/run/ip-location:ro'
+  web:
+    cpus: 0.5
+    mem_limit: 128m
+    ports: !override ['${EASYJOB_HTTPS_BIND:-0.0.0.0}:${EASYJOB_HTTPS_PORT:-443}:8443']
+    volumes:
+      - './nginx-tls.conf:/etc/nginx/listeners/tls.conf:ro'
+      - '${EASYJOB_TLS_DIR:?Set EASYJOB_TLS_DIR}:/run/easyjob-tls:ro'

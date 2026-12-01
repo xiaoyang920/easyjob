@@ -141,7 +141,7 @@ async def main():
     generate(work / 'keys')
     auth_config = yaml.safe_load((ROOT / 'temp/auth-runtime.yml').read_text(encoding='utf-8'))
     auth_config['server'] = {'port': auth_port, 'address': '127.0.0.1'}
-    auth_config['spring']['cloud'] = {'consul': {'enabled': False}}
+    auth_config['spring']['cloud'] = {'nacos': {'discovery': {'enabled': False}}}
     auth_config['spring']['data']['redis']['port'] = auth_redis.port
     auth_config['auth']['private-key-file'] = str(work / 'keys/auth-private.json')
     auth_config['auth']['cookie-secure'] = False
@@ -151,10 +151,10 @@ async def main():
     spring = gateway_config.setdefault('spring', {})
     spring.setdefault('data', {}).setdefault('redis', {})['port'] = gateway_redis.port
     cloud = spring.setdefault('cloud', {})
-    cloud['consul'] = {'enabled': False}
-    cloud['gateway'] = {'routes': [
+    cloud['nacos'] = {'discovery': {'enabled': False}}
+    cloud.setdefault('gateway', {}).setdefault('server', {}).setdefault('webflux', {})['routes'] = [
         {'id': 'auth-test', 'uri': f'http://127.0.0.1:{proxy.port}', 'predicates': ['Path=/api/auth/**,/api/account/**']},
-        {'id': 'blog-test', 'uri': 'http://127.0.0.1:8080', 'predicates': ['Path=/api/**']}]}
+        {'id': 'blog-test', 'uri': 'http://127.0.0.1:8080', 'predicates': ['Path=/api/**']}]
     gateway_config['easyjob']['auth']['base-url'] = f'http://127.0.0.1:{proxy.port}'
     gateway_config['easyjob']['auth']['jwks-uri'] = f'http://127.0.0.1:{proxy.port}/api/auth/jwks'
     (work / 'gateway.yml').write_text(yaml.safe_dump(gateway_config), encoding='utf-8')

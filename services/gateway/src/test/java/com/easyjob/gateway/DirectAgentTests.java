@@ -47,7 +47,13 @@ class DirectAgentTests {
             Principal p=new IdentityTokens.Principal("7","a".repeat(64),2,List.of());
             String access=IdentityTokens.issue(IdentityTokens.encoder(authKey),authKey.getKeyID(),"easyjob-auth","easyjob-api",IdentityTokens.ACCESS,p,60,null,null,null);
             NimbusJwtDecoder decoder=IdentityTokens.decoder(gatewayKey.toPublicJWK(),"easyjob-gateway","easyjob-agent",IdentityTokens.INTERNAL);
-            MockServerWebExchange exchange=MockServerWebExchange.from(MockServerHttpRequest.post("/api/agent/chat/stream?token="+access)
+            MockServerWebExchange queryOnly = MockServerWebExchange.from(
+                    MockServerHttpRequest.post("/api/agent/chat/stream?token=" + access));
+            filter.filter(queryOnly, ignored -> Mono.error(new AssertionError("Query bearer accepted")))
+                    .block(Duration.ofSeconds(10));
+            assertEquals(org.springframework.http.HttpStatus.UNAUTHORIZED, queryOnly.getResponse().getStatusCode());
+            MockServerWebExchange exchange=MockServerWebExchange.from(MockServerHttpRequest.post("/api/agent/chat/stream?token=discard")
+                .header("Authorization", "Bearer " + access)
                 .header("X-Agent-Key","forged").header("X-Agent-User","8").header("X-Easyjob-Identity","forged")
                 .header(ClientLocation.CLIENT_IP_HEADER, "1.2.3.4"));
             filter.filter(exchange,next->{
@@ -63,14 +69,33 @@ class DirectAgentTests {
                         .getClaimAsString("approximate_location"));
                 return Mono.empty();
             }).block(Duration.ofSeconds(10));
-            assertEquals(1,checks.get());
+            String bearer = java.util.Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString(access.getBytes(StandardCharsets.US_ASCII));
+            MockServerWebExchange socket = MockServerWebExchange.from(MockServerHttpRequest.get("/ws/article")
+                    .header("Upgrade", "websocket")
+                    .header("Sec-WebSocket-Protocol", "easyjob-v1", "easyjob-bearer." + bearer));
+            filter.filter(socket, next -> {
+                ServerHttpRequest request = next.getRequest();
+                assertEquals("easyjob-v1", request.getHeaders().getFirst("Sec-WebSocket-Protocol"));
+                assertNull(request.getHeaders().getFirst("Authorization"));
+                NimbusJwtDecoder blog = IdentityTokens.decoder(gatewayKey.toPublicJWK(),
+                        "easyjob-gateway", "easyjob-blog", IdentityTokens.INTERNAL);
+                assertEquals("7", IdentityTokens.forRequest(blog, request.getHeaders().getFirst(IdentityTokens.HEADER),
+                        "GET", "/ws/article").userId());
+                return Mono.empty();
+            }).block(Duration.ofSeconds(10));
+            assertEquals(2,checks.get());
         } finally {server.stop(0);}
     }
 
     @Test void agentRoutePrecedesCatchAllAndKeepsPublicPath() {
         Map document=new org.yaml.snakeyaml.Yaml().loadAs(getClass().getResourceAsStream("/application.yml"),Map.class);
-        Map<?, ?> spring=(Map<?,?>)document.get("spring");Map<?, ?> cloud=(Map<?,?>)spring.get("cloud");Map<?, ?> gateway=(Map<?,?>)cloud.get("gateway");
-        List<Map<String, Object>> routes=(List<Map<String,Object>>)gateway.get("routes");
+        Map<?, ?> spring = (Map<?, ?>) document.get("spring");
+        Map<?, ?> cloud = (Map<?, ?>) spring.get("cloud");
+        Map<?, ?> gateway = (Map<?, ?>) cloud.get("gateway");
+        Map<?, ?> server = (Map<?, ?>) gateway.get("server");
+        Map<?, ?> webflux = (Map<?, ?>) server.get("webflux");
+        List<Map<String, Object>> routes = (List<Map<String, Object>>) webflux.get("routes");
         int agent=-1,blog=-1,browserSocket=-1;
         for(int i=0;i<routes.size();i++) {
             Map<String, Object> route=routes.get(i);

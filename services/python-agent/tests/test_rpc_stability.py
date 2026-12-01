@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from app.rpc.peer_pool import PeerPool
 from app.rpc.discovery import Catalog
+from app.rpc.nacos_discovery import NacosPeerDiscovery
+from v2.nacos.naming.model.service import Service
 
 
 class RpcStabilityTests(unittest.IsolatedAsyncioTestCase):
@@ -52,10 +54,13 @@ class RpcStabilityTests(unittest.IsolatedAsyncioTestCase):
         import time
         catalog.refreshed = time.monotonic()
         started, release = asyncio.Event(), asyncio.Event()
-        async def slow(*args):
+        async def slow(service, group, clusters, healthy_only):
+            self.assertEqual((service, group, clusters, healthy_only), ('easyjob-blog', discovery.group, '', True))
             started.set();await release.wait()
-            return SimpleNamespace(json=lambda: [])
-        catalog.http = slow
+            return Service(name=service, groupName=group, hosts=[])
+        catalog.nacos = discovery = NacosPeerDiscovery(catalog)
+        discovery.open = discovery.subscribed = True
+        discovery.client = SimpleNamespace(grpc_client_proxy=SimpleNamespace(query_instance_of_service=slow))
         task = asyncio.create_task(catalog.refresh());await started.wait()
         try:
             results = await asyncio.wait_for(asyncio.gather(*(catalog.target(i) for i in range(1000))), 1)

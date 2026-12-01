@@ -11,10 +11,7 @@ import java.util.List;
 @Mapper
 public interface ArticleTagMapper extends BaseMapper<ArticleTag> {
     
-    /**
-     * 根据标签名查询标签
-     */
-    ArticleTag selectByTagName(@Param("tagName") String tagName);
+    void ensureTags(@Param("names") List<String> names);
     
     /**
      * 搜索标签（用于联想）
@@ -31,13 +28,5 @@ public interface ArticleTagMapper extends BaseMapper<ArticleTag> {
      */
     List<TagVO> getTagsByArticleId(@Param("articleId") Long articleId);
     
-    /**
-     * 增加标签使用次数
-     */
-    void increaseUseCount(@Param("tagId") Long tagId);
-    
-    /**
-     * 减少标签使用次数
-     */
-    void decreaseUseCount(@Param("tagId") Long tagId);
+    void changeArticleTagCounts(@Param("articleId") Long articleId, @Param("delta") int delta);
 }

@@ -7,6 +7,7 @@ on:
       - 'pom.xml'
       - 'auth-common/**'
       - 'search-index-common/**'
+      - 'service-discovery-common/**'
       - 'contracts/**'
       - 'services/**'
       - 'frontend/**'
@@ -43,13 +44,11 @@ jobs:
       rabbit:
         image: rabbitmq:4.1
         ports: ['5672:5672']
-      consul:
-        image: hashicorp/consul:1.20.6
-        ports: ['8500:8500']
     env:
       EASYJOB_CI: '1'
       EASYJOB_TEST_API: http://127.0.0.1:8090
       EASYJOB_TEST_UNIFIED_AUTH: '1'
+      EASYJOB_WEBSOCKET_ALLOWED_ORIGINS: http://127.0.0.1:3100
       TZ: Asia/Shanghai
       MYSQL_HOST: 127.0.0.1
       MYSQL_USER: root
@@ -67,6 +66,7 @@ jobs:
       MANAGEMENT_HEALTH_MAIL_ENABLED: 'false'
       LANGFUSE_TRACING_ENABLED: 'false'
       SERVICE_DISCOVERY_ENABLED: 'true'
+      EASYJOB_NACOS_ADVERTISE_IP: 127.0.0.1
       SEARCH_INDEX_SERVICE_KEY: ci-local-only-search-index-key-32-bytes
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +78,7 @@ jobs:
         with: {node-version: '24', cache: npm, cache-dependency-path: frontend/package-lock.json}
       - name: Start Elasticsearch with IK analysis
         run: |
-          docker build -f tests/integration/elasticsearch/Dockerfile -t easyjob-ci-elasticsearch .
+          docker build -f deploy/Dockerfile.elasticsearch -t easyjob-ci-elasticsearch .
           docker run -d --name easyjob-ci-elasticsearch --memory=1536m \
             -p 127.0.0.1:9200:9200 \
             -e discovery.type=single-node -e xpack.security.enabled=false \
@@ -112,7 +112,7 @@ jobs:
       - name: Real MySQL interaction concurrency and rollback checks
         env:
           EASYJOB_INTERACTION_DB_TEST: '1'
-        run: mvn -B -f services/blog-service/pom.xml -Dtest=ArticleInteractionMysqlTests test
+        run: mvn -B -pl services/blog-service -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=ArticleInteractionMysqlTests test
       - name: Configure the isolated Auth and Excel services
         run: |
           python scripts/generate-auth-keys.py temp/ci-auth-keys
@@ -152,24 +152,32 @@ jobs:
               for name, value in values.items():
                   env.write(f'{name}={value}\n')
           PY
-      - name: Start Agent-owned query service without model calls or workers
-        run: |
-          mkdir -p logs
-          python tests/integration/agent-query-peer.py > logs/integration-agent.log 2>&1 &
-      - name: Start authenticated Nacos for the index discovery test
+      - name: Start authenticated Nacos for the platform
         run: |
           export NACOS_AUTH_TOKEN="$(python -c 'import base64,secrets; print(base64.b64encode(secrets.token_bytes(48)).decode())')"
           export NACOS_AUTH_IDENTITY_KEY="easyjob-ci"
           export NACOS_AUTH_IDENTITY_VALUE="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-          docker compose -p easyjob-ci-nacos -f deploy/compose.nacos.yml up -d --wait --wait-timeout 90
           password="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "::add-mask::$NACOS_AUTH_TOKEN"
+          echo "::add-mask::$NACOS_AUTH_IDENTITY_VALUE"
           echo "::add-mask::$password"
-          curl -fsS --max-time 10 --data-urlencode "password=$password" \
-            http://127.0.0.1:8848/nacos/v3/auth/user/admin >/dev/null
+          export EASYJOB_NACOS_PASSWORD="$password"
+          docker compose -p easyjob-ci-nacos -f deploy/nacos.yml -f deploy/nacos-local.yml up -d --wait --wait-timeout 120 nacos
+          docker compose -p easyjob-ci-nacos -f deploy/nacos.yml -f deploy/nacos-local.yml run --rm nacos-init
           {
-            echo 'EASYJOB_NACOS_ENABLED=true'
             echo "EASYJOB_NACOS_PASSWORD=$password"
           } >> "$GITHUB_ENV"
+      - name: Verify real Nacos pushes in Java and Python
+        env:
+          EASYJOB_NACOS_LIVE_TEST: '1'
+        run: |
+          mvn -B -pl services/blog-service -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=NacosPeerDiscoveryTests test
+          cd services/python-agent
+          python -m unittest discover -s tests -p test_nacos_discovery.py
+      - name: Start Agent-owned query service without model calls or workers
+        run: |
+          mkdir -p logs
+          python tests/integration/agent-query-peer.py > logs/integration-agent.log 2>&1 &
       - name: Start Blog, Auth, Excel and Gateway with production routing
         run: |
           mkdir -p temp logs
@@ -298,7 +306,7 @@ jobs:
           cache-dependency-path: services/python-agent/requirements.txt
       - run: pip install -r services/python-agent/requirements.txt
       - name: Real Dubbo Triple and Python gRPC interoperability
-        run: RPC_TEST_PYTHON="$(command -v python)" mvn -B -f services/blog-service/pom.xml -Dtest=RpcTransportTests,RpcInteropTests test
+        run: RPC_TEST_PYTHON="$(command -v python)" mvn -B -pl services/blog-service -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=RpcTransportTests,RpcInteropTests test
       - name: Isolated RPC endpoint churn and fault load
         run: python scripts/checks/rpc-stability-check.py --users 16 --seconds 5 --churn 64
       - uses: actions/upload-artifact@v4

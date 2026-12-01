@@ -268,9 +268,18 @@ class BrowserVisualClick(ToolRequest):
     args: VisualArgs
 
 
+class HandoverArgs(ToolArgs):
+    reason: str = Field(min_length=1, max_length=240)
+
+
+class BrowserHandover(ToolRequest):
+    name: Literal['browser_handover']
+    args: HandoverArgs
+
+
 BrowserToolCall = Annotated[
     BrowserObserve | BrowserWait | BrowserScroll | BrowserClick | BrowserPress | BrowserKeypress | BrowserFill | BrowserVisualClick |
-    BrowserTabs | BrowserOpen | BrowserSwitch,
+    BrowserTabs | BrowserOpen | BrowserSwitch | BrowserHandover,
     Field(discriminator='name')]
 MainToolCall = Annotated[SearchKnowledge | ReadMemory | ReadDraft | ReadEditor | WebSearch |
     ReadWebpage | GetComments | GetUserArticles | GetTrendingTopics | ReadTaskResult | ReadTaskResults | SearchHistory | ReadHistory |
@@ -308,7 +317,8 @@ def task_fields(call):
              'browser_tabs': '查看浏览器标签页', 'browser_open': '打开网页',
              'browser_switch': '切换浏览器标签页',
              'browser_fill': '填写网页表单',
-             'browser_visual_click': '视觉定位并点击网页目标'}[call.name]
+             'browser_visual_click': '视觉定位并点击网页目标',
+             'browser_handover': '暂停并请用户处理网页'}[call.name]
     return common | dict(kind='tool', instruction=label)
 
 

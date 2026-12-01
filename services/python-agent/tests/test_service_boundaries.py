@@ -7,9 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
-import httpx
 from app.rpc.discovery import Catalog
+from app.rpc.nacos_discovery import NacosPeerDiscovery
 from app.rpc import blog_client
+from app.security import delegation
 from app.services import draft_commit, service_queries
 
 
@@ -19,15 +20,22 @@ class Transaction:
 
 
 class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_registry_start_closes_client_without_deregistering(self):
+        catalog = Catalog()
+        catalog.enabled = True
+        with patch.object(NacosPeerDiscovery, 'start', AsyncMock(side_effect=RuntimeError('startup fixture'))), \
+                patch.object(NacosPeerDiscovery, 'close', AsyncMock()) as close:
+            with self.assertRaisesRegex(RuntimeError, 'startup fixture'):
+                await catalog.start()
+        close.assert_awaited_once()
+        self.assertIsNone(catalog.nacos)
+        self.assertIsNone(catalog.refresh_task)
+
     async def test_stable_routing_bounded_stale_cache_and_no_direct_fallback(self):
         catalog=Catalog()
-        response=SimpleNamespace(json=lambda:[{'Service':{'Address':'127.0.0.1','Meta':{'rpc_port':'20881'}}}])
-        catalog.http=AsyncMock(return_value=response)
-        await catalog.refresh()
+        await catalog.publish(('127.0.0.1:20881',))
         self.assertEqual(await catalog.target(7),'127.0.0.1:20881')
         self.assertEqual(await catalog.target(7),'127.0.0.1:20881')
-        catalog.http.assert_awaited_once()
-        catalog.http.side_effect=httpx.ConnectError('offline')
         catalog.refreshed=time.monotonic()-6
         self.assertEqual(await catalog.target(7),'127.0.0.1:20881')
         catalog.refreshed=time.monotonic()-31
@@ -35,8 +43,7 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_healthy_query_with_no_instances_withdraws_stale_peer_immediately(self):
         catalog=Catalog();catalog.peers=['old:1'];catalog.refreshed=time.monotonic()-6
-        catalog.http=AsyncMock(return_value=SimpleNamespace(json=lambda:[]))
-        await catalog.refresh()
+        await catalog.publish(())
         with self.assertRaises(RuntimeError): await catalog.target(7)
 
 
@@ -88,6 +95,15 @@ class SaveBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class OwnershipTests(unittest.IsolatedAsyncioTestCase):
+    def test_temporary_delegation_key_read_failure_is_service_unavailable(self):
+        identity = SimpleNamespace(delegation_token='fixture-token')
+        for error in (FileNotFoundError(), json.JSONDecodeError('partial key file', '', 0)):
+            with (patch.object(delegation.settings, 'AUTH_DELEGATION_ENABLED', True),
+                  patch.object(delegation, 'public_key', side_effect=error),
+                  self.assertRaises(HTTPException) as failure):
+                delegation.verify(identity, 'ServiceQuery')
+            self.assertEqual(failure.exception.status_code, 503)
+
     async def test_large_article_bodies_use_bounded_rpc_batches(self):
         async def read(method,request):
             self.assertEqual(method,'ReadPublic');self.assertLessEqual(len(request.ids),4)

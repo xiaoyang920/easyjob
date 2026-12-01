@@ -1,7 +1,19 @@
+export type AutoCheckinResult = {
+  alreadyCheckedIn?: boolean
+  rewardCoins: number
+  baseReward?: number
+  streakBonus?: number
+  currentStreak: number
+  longestStreak?: number
+  totalDays?: number
+  balance?: number
+}
+
 export type ReadingProgress = {
   naturalSeconds?: number; purchasedSeconds?: number;
   level: number; totalSeconds: number; nextLevel: number | null; secondsToNext: number;
   rules: { level: number; minSeconds: number }[];
+  autoCheckin?: AutoCheckinResult;
 }
 export type ReadingBeat = { sessionId: string; sequence: number; active: boolean }
 

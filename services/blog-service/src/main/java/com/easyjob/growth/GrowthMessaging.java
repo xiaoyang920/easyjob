@@ -28,4 +28,18 @@ public class GrowthMessaging {
         f.setConcurrentConsumers(2);f.setMaxConcurrentConsumers(4);f.setPrefetchCount(20);f.setAcknowledgeMode(AcknowledgeMode.MANUAL);return f;
     }
     @Bean public ThreadPoolTaskScheduler growthScheduler(){ThreadPoolTaskScheduler scheduler=new ThreadPoolTaskScheduler();scheduler.setPoolSize(3);scheduler.setThreadNamePrefix("growth-maintenance-");return scheduler;}
+
+    @Bean @Primary
+    public ThreadPoolTaskScheduler taskScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(3);
+        scheduler.setThreadNamePrefix("blog-maintenance-");
+        return scheduler;
+    }
+
+    @Bean public ThreadPoolTaskScheduler blogDiscoveryScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setThreadNamePrefix("blog-discovery-");
+        return scheduler;
+    }
 }

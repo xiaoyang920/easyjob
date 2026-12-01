@@ -1,6 +1,7 @@
-"""Project the Main response schema into the subset Hydrogen can enforce."""
+"""Build the Gemini wire schema while retaining the full Pydantic validator locally."""
 
 _LOCAL_CONSTRAINTS = frozenset({
+    # Bounded arrays can push Gemini's constrained decoder over its state limit.
     "minLength", "maxLength", "pattern", "minItems", "maxItems",
     "minProperties", "maxProperties", "minimum", "maximum",
     "exclusiveMinimum", "exclusiveMaximum", "default", "discriminator",

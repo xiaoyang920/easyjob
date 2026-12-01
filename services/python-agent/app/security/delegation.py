@@ -1,16 +1,14 @@
 """User delegation comes from a verified Blog signature, never a model/tool argument."""
 import contextvars
 import json
-from functools import lru_cache
-from pathlib import Path
 import jwt
 from fastapi import HTTPException
 from app.config import settings
+from app.security.key_files import public_key_from_file
 
 current_identity=contextvars.ContextVar('authenticated_delegation',default=None)
-@lru_cache(maxsize=1)
 def public_key():
-    return jwt.PyJWK.from_dict(json.loads(Path(settings.BLOG_DELEGATION_PUBLIC_KEY_FILE).read_text(encoding='utf-8'))).key
+    return public_key_from_file(settings.BLOG_DELEGATION_PUBLIC_KEY_FILE)
 
 def verify(identity,method):
     if not settings.AUTH_DELEGATION_ENABLED:return None
@@ -24,4 +22,6 @@ def verify(identity,method):
         if claims['token_use']!='delegation' or len(claims.get('sid',''))!=64 or not isinstance(claims.get('ver'),int):raise ValueError()
         current_identity.set({'user_id':identity.user_id,'sid':claims['sid'],'version':claims['ver']})
         return claims
+    except (OSError, json.JSONDecodeError):
+        raise HTTPException(503, '身份校验服务暂不可用') from None
     except (jwt.PyJWTError,ValueError,TypeError,KeyError):raise HTTPException(401,'用户委托身份无效') from None

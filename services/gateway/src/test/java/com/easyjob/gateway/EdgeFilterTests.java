@@ -29,7 +29,8 @@ class EdgeFilterTests {
         String token=io.jsonwebtoken.Jwts.builder().claim("userId",7L).setExpiration(new java.util.Date(System.currentTimeMillis()+60000))
                 .signWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(SECRET.getBytes(java.nio.charset.StandardCharsets.UTF_8)),io.jsonwebtoken.SignatureAlgorithm.HS512).compact();
         ReactiveStringRedisTemplate redis=redis(1);EdgeFilter edge=new EdgeFilter(redis,SECRET,300,20,12);
-        edge.filter(MockServerWebExchange.from(MockServerHttpRequest.get("/api/notification/stream?token="+token)),e->Mono.empty()).block();
+        edge.filter(MockServerWebExchange.from(MockServerHttpRequest.get("/api/notification/stream")
+                .header("Authorization", "Bearer " + token)),e->Mono.empty()).block();
         verify(redis).execute(any(),argThat(keys->keys.getFirst().toString().startsWith("gateway:limit:stream:")),eq(List.of("30")));
     }
     static final String SECRET="gateway-offline-test-secret-64-bytes-minimum-012345678901234567890123456789";

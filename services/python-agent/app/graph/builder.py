@@ -58,6 +58,7 @@ def _build_legacy_graph() -> StateGraph:
 def _build_graph(*, review_chat=False) -> StateGraph:
     from app.graph.delivery_recovery import after_retrieve, after_final_gate
     from app.graph.browser_resume import browser_pause, browser_paused, browser_reobserve
+    from app.graph.browser_authorization import authorize_browser
     from app.services import browser_control
     graph = StateGraph(AgentState)
 
@@ -66,7 +67,11 @@ def _build_graph(*, review_chat=False) -> StateGraph:
         result = await browser_control.until_takeover(link, main_agent_node(state))
         return result if result is not None else {'main_action': 'answer'}
     def after_tool(state):
-        return 'browser_pause' if browser_paused(state) else after_retrieve(state)
+        if browser_paused(state):
+            return 'browser_pause'
+        if state.get('browser_request'):
+            return 'browser_authorization'
+        return after_retrieve(state)
 
     def after_main(state):
         return 'browser_pause' if browser_paused(state) else main_dispatcher(state)
@@ -97,13 +102,15 @@ def _build_graph(*, review_chat=False) -> StateGraph:
 
     graph.add_node("final_gate", guard_node("final_gate", finish_delivery))
     graph.add_node("browser_pause", guard_node("browser_pause", browser_pause))
+    graph.add_node("browser_authorization", guard_node("browser_authorization", authorize_browser))
+    graph.add_edge("browser_authorization", "main_agent")
     graph.add_node("browser_reobserve", guard_node("browser_reobserve", browser_reobserve))
     graph.add_edge(START, "main_agent")
     graph.add_conditional_edges("main_agent", after_main)
-    graph.add_conditional_edges("execute_tool", after_tool, ['main_agent', 'final_gate', 'browser_pause'])
-    graph.add_conditional_edges("main_retrieve", after_tool, ['main_agent', 'final_gate', 'browser_pause'])
+    graph.add_conditional_edges("execute_tool", after_tool, ['main_agent', 'final_gate', 'browser_pause', 'browser_authorization'])
+    graph.add_conditional_edges("main_retrieve", after_tool, ['main_agent', 'final_gate', 'browser_pause', 'browser_authorization'])
     graph.add_conditional_edges("browser_pause", after_browser_pause, ['browser_reobserve', 'final_gate'])
-    graph.add_conditional_edges("browser_reobserve", after_browser_observation, ['main_agent', 'final_gate', 'browser_pause'])
+    graph.add_conditional_edges("browser_reobserve", after_browser_observation, ['main_agent', 'final_gate', 'browser_pause', 'browser_authorization'])
     graph.add_edge("main_delegate", "main_agent")
     graph.add_conditional_edges("prepare_draft", draft_dispatcher)
     graph.add_edge("writing_worker", "collect_draft")

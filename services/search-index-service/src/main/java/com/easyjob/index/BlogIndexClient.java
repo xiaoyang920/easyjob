@@ -1,6 +1,5 @@
 package com.easyjob.index;
 
-import com.easyjob.discovery.NacosDiscovery;
 import com.easyjob.dto.ArticleIndexSnapshot;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -11,24 +10,19 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.List;
 
 @Component
 public class BlogIndexClient {
     private final RestClient blog;
     private final String directUrl;
-    private final NacosDiscovery nacos;
-    private List<URI> instances;
-    private long refreshAt;
-    private int nextInstance;
+    private final NacosBlogEndpoints endpoints;
 
     public BlogIndexClient(RestClient.Builder builder,
                            @Value("${search-index.blog-url}") String baseUrl,
                            @Value("${SEARCH_INDEX_SERVICE_KEY:}") String key,
-                           ObjectProvider<NacosDiscovery> discovery) {
+                           ObjectProvider<NacosBlogEndpoints> discovery) {
         if (key.getBytes(StandardCharsets.UTF_8).length < 32) {
             throw new IllegalArgumentException("SEARCH_INDEX_SERVICE_KEY must contain at least 32 bytes");
         }
@@ -37,7 +31,7 @@ public class BlogIndexClient {
         requests.setReadTimeout(Duration.ofSeconds(10));
         blog = builder.requestFactory(requests).defaultHeader("X-Search-Index-Key", key).build();
         directUrl = baseUrl.replaceFirst("/+$", "");
-        nacos = discovery.getIfAvailable();
+        endpoints = discovery.getIfAvailable();
     }
 
     public ArticleIndexSnapshot snapshot(long articleId) {
@@ -68,7 +62,7 @@ public class BlogIndexClient {
                 requireNoContent(blog.get().uri(endpoint() + "/internal/search-index/ready").retrieve().toBodilessEntity());
                 return;
             } catch (RestClientException | IndexingException | IllegalStateException exception) {
-                if (nacos == null || System.nanoTime() - deadline >= 0) {
+                if (endpoints == null || System.nanoTime() - deadline >= 0) {
                     throw exception;
                 }
                 try {
@@ -82,18 +76,7 @@ public class BlogIndexClient {
     }
 
     private String endpoint() {
-        return nacos == null ? directUrl : discoveredEndpoint().toString();
-    }
-
-    private synchronized URI discoveredEndpoint() {
-        if (instances == null || System.nanoTime() - refreshAt >= 0) {
-            instances = nacos.healthyInstances(NacosDiscovery.BLOG_SERVICE);
-            refreshAt = System.nanoTime() + Duration.ofSeconds(3).toNanos();
-        }
-        if (instances.isEmpty()) {
-            throw new IndexingException("Nacos has no healthy easyjob-blog instance");
-        }
-        return instances.get(Math.floorMod(nextInstance++, instances.size()));
+        return endpoints == null ? directUrl : endpoints.endpoint();
     }
 
     private static void requireNoContent(ResponseEntity<Void> response) {

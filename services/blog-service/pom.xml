@@ -3,10 +3,10 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.4.7</version>
-        <relativePath/> <!-- lookup parent from repository -->
+        <groupId>com.easyjob</groupId>
+        <artifactId>easyjob-platform</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+        <relativePath>../../pom.xml</relativePath>
     </parent>
     <groupId>com.easyjob</groupId>
     <artifactId>easyjob</artifactId>
@@ -46,6 +46,16 @@
     </dependencyManagement>
 
     <dependencies>
+        <dependency>
+            <groupId>com.easyjob</groupId>
+            <artifactId>service-discovery-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId>
+        </dependency>
+        <dependency><groupId>com.easyjob</groupId><artifactId>auth-common</artifactId></dependency>
+        <dependency><groupId>com.easyjob</groupId><artifactId>search-index-common</artifactId></dependency>
         <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-actuator</artifactId></dependency>
         <dependency><groupId>com.github.ben-manes.caffeine</groupId><artifactId>caffeine</artifactId></dependency>
         <dependency><groupId>org.springframework.security</groupId><artifactId>spring-security-oauth2-jose</artifactId></dependency>
@@ -80,7 +90,10 @@
         <dependency>
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
-            <version>3.5.7</version>
+        </dependency>
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-jsqlparser</artifactId>
         </dependency>
         <dependency>
             <groupId>org.projectlombok</groupId>
@@ -95,7 +108,7 @@
         </dependency>
         <dependency>
             <groupId>cn.hutool</groupId>
-            <artifactId>hutool-all</artifactId>
+            <artifactId>hutool-core</artifactId>
             <version>5.8.27</version>
         </dependency>
         <dependency>
@@ -118,7 +131,6 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-elasticsearch</artifactId>
-            <version>3.3.2</version>
         </dependency>
         <!-- 添加 ES Java API Client -->
         <dependency>
@@ -152,17 +164,10 @@
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-crypto</artifactId>
         </dependency>
-        <!-- Spring AI 智谱：文章向量生成 -->
-        <!-- OkHttp - 用于调用外部API(博查搜索、MCP Server) -->
-        <dependency>
-            <groupId>com.squareup.okhttp3</groupId>
-            <artifactId>okhttp</artifactId>
-            <version>4.12.0</version>
-        </dependency>
         <!-- SSE流式输出支持 -->
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-webflux</artifactId>
+            <groupId>io.projectreactor</groupId>
+            <artifactId>reactor-core</artifactId>
         </dependency>
         <!-- RabbitMQ - 异步消息队列 -->
         <dependency>
@@ -191,9 +196,15 @@
     </dependencies>
 
     <build>
+        <resources>
+            <resource><directory>src/main/resources</directory></resource>
+            <resource>
+                <directory>${project.basedir}/../../contracts</directory>
+                <includes><include>decoration-slots.json</include></includes>
+            </resource>
+        </resources>
         <directory>${easyjob.build.directory}</directory>
         <plugins>
-            <plugin><groupId>org.codehaus.mojo</groupId><artifactId>build-helper-maven-plugin</artifactId><version>3.6.0</version><executions><execution><id>identity-contract</id><phase>generate-sources</phase><goals><goal>add-source</goal><goal>add-resource</goal></goals><configuration><sources><source>${project.basedir}/../../auth-common/src/main/java</source><source>${project.basedir}/../../search-index-common/src/main/java</source></sources><resources><resource><directory>${project.basedir}/../../search-index-common/src/main/resources</directory></resource><resource><directory>${project.basedir}/../../contracts</directory><includes><include>decoration-slots.json</include></includes></resource></resources></configuration></execution></executions></plugin>
             <plugin>
                 <groupId>org.apache.dubbo</groupId>
                 <artifactId>dubbo-maven-plugin</artifactId>

@@ -98,3 +98,60 @@ test('decoration receipts share order history with growth and appear as a purcha
   await page.getByRole('tab', { name: '我的订单' }).click()
   await expect(titles).toHaveText([newOrder.title, '30 分钟阅读成长', historical.title])
 })
+
+test('coin tasks show 15-second reading auto check-in and article heartbeat announces the reward', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.addInitScript(() => {
+    localStorage.setItem('token', `qa.${btoa(JSON.stringify({ sub: '7', exp: Math.floor(Date.now() / 1000) + 3600 }))}.test`)
+    localStorage.setItem('userId', '7')
+  })
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    let data: unknown = []
+    if (path === '/api/coins/summary') data = {
+      currentBalance: 5,
+      totalEarned: 10,
+      todayReadSeconds: 6,
+      checkin: { checkedInToday: false, currentStreak: 6, longestStreak: 6, totalDays: 6, daysToNextBonus: 1, baseReward: 1, streakCycle: 7, streakBonus: 2, requiredReadSeconds: 15 },
+      authorCoinPool: { pendingReceivedCoins: 0, settleStep: 5, totalReceivedCoins: 0, totalSettledCoins: 0 },
+      coinGrowthReward: { rewardedCoinsToday: 0, maxDailyCoins: 5, secondsPerCoin: 60 },
+      tasks: [
+        { code: 'DAILY_CHECKIN', title: '每日签到', description: '阅读他人公开文章累计满 15 秒自动签到 +1 硬币，每连续签到 7 天额外 +2 硬币', rewardCoins: 1, periodType: 'DAILY', status: 'LOCKED', progress: 6, target: 15, unit: '秒' },
+        { code: 'DAILY_READ_5M', title: '每日阅读 5 分钟', description: '阅读他人公开文章累计满 5 分钟即可领取', rewardCoins: 1, periodType: 'DAILY', status: 'LOCKED', progress: 6, target: 300, unit: '秒' },
+      ],
+    }
+    else if (path === '/api/growth/activities') data = []
+    else if (path === '/api/growth/orders') data = []
+    else if (path === '/api/growth/wallet') data = { balance: 5 }
+    else if (path === '/api/reading/me') data = { level: 0, totalSeconds: 6, purchasedSeconds: 0, naturalSeconds: 6, rules: [{ level: 0, minSeconds: 0 }], nextLevel: null, secondsToNext: 0 }
+    else if (path === '/api/user/space-customization/orders') data = []
+    else if (path.endsWith('/article/detail/42')) data = { articleId: '42', title: '自动签到验收文章', content: '<p>文章正文</p>', canReadFull: true, authorId: '8', authorName: '示例作者', tags: [] }
+    else if (path.endsWith('/comment/list')) data = { records: [], total: 0, pages: 1 }
+    else if (path.endsWith('/view')) data = { viewCount: 1 }
+    else if (path.endsWith('/reading/sessions')) data = { sessionId: '11111111-1111-1111-1111-111111111111', level: 0, totalSeconds: 6, nextLevel: 1, secondsToNext: 54, rules: [{ level: 0, minSeconds: 0 }, { level: 1, minSeconds: 60 }] }
+    else if (path.endsWith('/reading/heartbeat')) data = {
+      level: 0, totalSeconds: 16, creditedSeconds: 10, nextLevel: 1, secondsToNext: 44,
+      rules: [{ level: 0, minSeconds: 0 }, { level: 1, minSeconds: 60 }],
+      autoCheckin: { alreadyCheckedIn: false, rewardCoins: 3, baseReward: 1, streakBonus: 2, currentStreak: 7, longestStreak: 7, totalDays: 7, balance: 8 },
+    }
+    else if (path.endsWith('/unread-count') || path.endsWith('/total-unread-count')) data = 0
+    await route.fulfill({ json: { code: 200, data } })
+  })
+
+  await page.goto('/growth-shop')
+  await page.getByRole('tab', { name: '获取硬币' }).click()
+  await expect(page.locator('.checkin-card')).toContainText('阅读满 15 秒自动签到')
+  await expect(page.locator('.checkin-card')).toContainText('今日已读 6 / 15 秒')
+  await expect(page.locator('.checkin-card').getByRole('link', { name: '去阅读文章' })).toBeVisible()
+  await expect(page.locator('.task-row').first()).toContainText('6 / 15 秒')
+
+  await page.goto('/article/42')
+  await expect(page.getByRole('heading', { name: '自动签到验收文章' })).toBeVisible()
+  const heartbeat = page.waitForResponse('**/api/reading/heartbeat')
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await heartbeat
+  await expect(page.getByText('自动签到成功！获得 +3 硬币（含连签额外奖励 +2），已连续签到 7 天')).toBeVisible()
+  expect(errors).toEqual([])
+})

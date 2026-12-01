@@ -2,16 +2,18 @@ package com.easyjob.utils;
 
 
 import com.easyjob.exception.BusinessException;
-import org.apache.commons.codec.digest.DigestUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.nio.charset.StandardCharsets;
-import java.util.Random;
+import java.security.SecureRandom;
 
 
 public class StringTools {
+    private static final Logger log = LoggerFactory.getLogger(StringTools.class);
+    private static final SecureRandom VERIFICATION_RANDOM = new SecureRandom();
 
     public static void checkParam(Object param) {
         try {
@@ -33,7 +35,7 @@ public class StringTools {
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("校验参数是否为空失败", e);
             throw new BusinessException("校验参数是否为空失败");
         }
     }
@@ -56,10 +58,6 @@ public class StringTools {
             return true;
         }
         return false;
-    }
-
-    public static String encodByMd5(String registerPassword) {
-        return StringTools.isEmpty(registerPassword)?null:DigestUtils.md5Hex(registerPassword.getBytes(StandardCharsets.UTF_8));
     }
 
     /**
@@ -86,11 +84,10 @@ public class StringTools {
         String suffix = fileName.substring(fileName.lastIndexOf("."));
         return suffix;
     }
-    public static String code(Integer lenght){
-        Random random = new Random();
+    public static String code(Integer length) {
         StringBuilder code = new StringBuilder();
-        for (int i = 0; i < lenght; i++) {
-            code.append(random.nextInt(10));
+        for (int i = 0; i < length; i++) {
+            code.append(VERIFICATION_RANDOM.nextInt(10));
         }
         return code.toString();
     }

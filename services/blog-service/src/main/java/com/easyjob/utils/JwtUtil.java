@@ -16,7 +16,7 @@ import java.util.Map;
  */
 @Component
 public class JwtUtil {
-    @org.springframework.beans.factory.annotation.Value("${easyjob.auth.enabled:false}")
+    @org.springframework.beans.factory.annotation.Value("${easyjob.auth.enabled:true}")
     private boolean unified;
 
     @org.springframework.beans.factory.annotation.Autowired

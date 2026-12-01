@@ -100,9 +100,8 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper,Article> imple
     @Override
     public Map<String, Object> getUserArticles(Long userId, Integer page, Integer size, String order) {
         // 限制每页最多 20 条，防止一次查询过多
-        if (size > 20) {
-            size = 20;
-        }
+        size = Math.max(1, Math.min(20, size));
+        page = Math.max(1, Math.min(1000, page));
         
         // 构建查询条件
         LambdaQueryWrapper<Article> queryWrapper = new LambdaQueryWrapper<Article>()
@@ -172,10 +171,19 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper,Article> imple
         // Cache hits do not acquire a lock. Only one owner rebuilds a missing article key.
         ArticleDetailVO articleDetailVO = cacheRebuildMutex.getOrLoad(
                 RedisConstants.REDIS_KEY_ARTICLE_DETAIL + articleId,
-                () -> redisComponent.getArticleDetail(articleId),
+                () -> {
+                    ArticleDetailVO cached = redisComponent.getArticleDetail(articleId);
+                    if (cached == null && redisComponent.isArticleDetailMissing(articleId)) {
+                        throw new BusinessException(404, "文章不存在或不可访问");
+                    }
+                    return cached;
+                },
                 () -> {
                     ArticleDetailVO detail = articleMapper.selectArticleAndUser(articleId);
-                    if (detail == null) throw new BusinessException(404, "文章不存在或不可访问");
+                    if (detail == null) {
+                        redisComponent.saveArticleDetailMissing(articleId);
+                        throw new BusinessException(404, "文章不存在或不可访问");
+                    }
                     detail.setArticleId(String.valueOf(articleId));
                     return detail;
                 },
@@ -333,16 +341,15 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper,Article> imple
         Article article = sharingArticle
                 ? articleMapper.lockForInteraction(articleId)
                 : articleMapper.selectById(articleId);
-        if(article == null){
-            throw new BusinessException("文章不存在");
-        }
+        articleAccess.requireReadablePublished(article, userId);
         
         //判断是分享文章还是评论
         if (!sharingArticle) {
             //分享评论
             ArticleComment articleComment = articleCommentMapper.selectOne(new LambdaQueryWrapper<ArticleComment>().eq(ArticleComment::getCommentId, shareDTO.getCommentId()));
-            if(articleComment == null){
-                throw new BusinessException("评论不存在");
+            if (articleComment == null || !articleId.equals(articleComment.getArticleId())
+                    || !Integer.valueOf(0).equals(articleComment.getStatus())) {
+                throw new BusinessException(404, "评论不存在");
             }
             
             // 查询是否已存在分享记录

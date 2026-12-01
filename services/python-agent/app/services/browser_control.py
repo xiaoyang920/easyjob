@@ -5,7 +5,8 @@ import re
 import secrets
 import time
 from dataclasses import dataclass, field
-from uuid import UUID
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import HTTPException, WebSocketDisconnect
@@ -16,12 +17,59 @@ from app.services.logging_config import get_logger
 
 ID = r'^[A-Za-z0-9_-]{43}$'
 BROWSER_TOOLS = frozenset({'browser_observe', 'browser_wait', 'browser_scroll', 'browser_click', 'browser_press', 'browser_keypress',
-                           'browser_fill', 'browser_visual_click', 'browser_tabs', 'browser_open', 'browser_switch'})
+                           'browser_fill', 'browser_visual_click', 'browser_tabs', 'browser_open', 'browser_switch', 'browser_handover'})
 MULTI_TAB_TOOLS = frozenset({'browser_tabs', 'browser_open', 'browser_switch'})
 USER_TAKEOVER = '你已接手当前网页，Agent 已暂停。需要继续时，请重新连接浏览器。'
 BROWSER_RESUME_EXPIRED = '浏览器授权已失效，请重新连接浏览器。'
 SENSITIVE_VIEWPORT = '页面含受保护的输入框或可见嵌入内容，本轮无法截图。'
 log = get_logger(__name__)
+
+
+def _navigation_origin(value):
+    if not isinstance(value, str) or '\\' in value or any(ord(char) <= 32 for char in value):
+        return None
+    try:
+        url = urlsplit(value)
+        if url.scheme not in ('http', 'https') or not url.hostname or url.username is not None:
+            return None
+        return url.scheme, url.hostname, url.port or (443 if url.scheme == 'https' else 80)
+    except (TypeError, ValueError):
+        return None
+
+
+def _allow_open(url, user_message, current_origin):
+    origin = _navigation_origin(url)
+    if origin is None:
+        return False
+    if origin == _navigation_origin(current_origin or ''):
+        return True
+    addresses = re.findall(r'https?://[^\s<>"\'“”‘’。，、；！？）】]+', user_message, re.IGNORECASE)
+    if any(origin in (_navigation_origin(address), _navigation_origin(address.rstrip(').,;!?]')))
+           for address in addresses):
+        return True
+    return origin == ('https', 'chat.deepseek.com', 443) and bool(
+        re.search(r'(?<![a-z0-9_])deepseek(?![a-z0-9_])', user_message, re.IGNORECASE))
+
+
+def browser_origin(value):
+    parts = _navigation_origin(value)
+    if not parts:
+        return None
+    scheme, host, port = parts
+    try:
+        host = host.encode('idna').decode('ascii')
+    except UnicodeError:
+        return None
+    if not re.fullmatch(r'[a-z0-9._:\-]+', host):
+        return None
+    if ':' in host:
+        host = f'[{host}]'
+    suffix = '' if port == (443 if scheme == 'https' else 80) else f':{port}'
+    return f'{scheme}://{host}{suffix}'
+
+
+def browser_request(url, purpose):
+    return {'pause_id': str(uuid4()), 'url': url, 'origin': browser_origin(url), 'purpose': purpose}
 
 
 class Result(BaseModel):
@@ -34,6 +82,7 @@ class Result(BaseModel):
     shotId: str | None = Field(default=None, max_length=64)
     pauseId: UUID | None = None
     effectUnknown: bool = False
+    targetOrigin: str | None = Field(default=None, max_length=320)
 
 
 def extension_id():
@@ -59,6 +108,7 @@ class Link:
     supports_resume: bool = False
     supports_wait: bool = False
     pause_id: str | None = None
+    pause_reason: str | None = None
     pause_signal: asyncio.Event = field(default_factory=asyncio.Event)
     last_action: dict | None = None
     supports_run_finished: bool = False
@@ -70,6 +120,10 @@ class Link:
     filled_fields: list = field(default_factory=list)
     submitted_fields: list = field(default_factory=list)
     results: dict = field(default_factory=dict)
+    scoped: bool = False
+    pending_authorization: str | None = None
+    allowed_origins: set[str] = field(default_factory=set)
+    active_origin: str | None = None
 
     def live(self):
         return time.monotonic() < self.expires and not self.revoked.is_set()
@@ -103,6 +157,7 @@ class Link:
     def close(self):
         self.revoked.set()
         self.clear_observations()
+        self.allowed_origins.clear()
 
 
 class BrowserControl:
@@ -110,19 +165,34 @@ class BrowserControl:
         self.links = {}
         self.tickets = {}
 
-    def prepare(self, identity, conversation):
+    def prepare(self, identity, conversation, *, authorization=None, authorization_expires_at=None):
         self.links = {key: link for key, link in self.links.items() if link.live()}
         self.tickets = {key: link for key, link in self.tickets.items() if link.live()}
         sid = identity['sid']
         old = self.links.get(sid)
+        if old and authorization and old.conversation == conversation and old.scoped:
+            if old.socket:
+                if old.paused or old.busy or old.run not in (None, authorization[0]):
+                    raise HTTPException(409, '浏览器正在处理另一项任务')
+                return {'connected': True, 'sessionId': old.id}
+            if old.pending_authorization == authorization[1]:
+                existing = next((ticket for ticket, link in self.tickets.items() if link is old), None)
+                if existing:
+                    return {'sessionId': old.id, 'ticket': existing, 'extensionId': extension_id()}
+        if old and authorization and (old.paused or old.busy or old.scoped and old.run):
+            raise HTTPException(409, '请先结束当前浏览器任务')
         if old:
             old.close()
             self.tickets = {key: link for key, link in self.tickets.items() if link is not old}
         elif len(self.links) >= 256:
             raise HTTPException(503, '浏览器连接已达上限')
         ticket = secrets.token_urlsafe(32)
-        self.links[sid] = self.tickets[ticket] = Link(dict(identity), conversation)
-        return {'sessionId': self.links[sid].id, 'ticket': ticket, 'extensionId': extension_id()}
+        link = Link(dict(identity), conversation, scoped=authorization is not None,
+            pending_authorization=authorization[1] if authorization else None)
+        if authorization_expires_at is not None:
+            link.expires = time.monotonic() + (authorization_expires_at / 1000 - time.time())
+        self.links[sid] = self.tickets[ticket] = link
+        return {'sessionId': link.id, 'ticket': ticket, 'extensionId': extension_id()}
 
     def owned(self, identity):
         sid = identity['sid']
@@ -147,6 +217,7 @@ class BrowserControl:
         link.conversation = conversation
         link.run = str(run)
         link.last_action = None
+        link.pause_reason = None
         link.clear_observations()
 
     def _owned_socket(self, state):
@@ -163,15 +234,27 @@ class BrowserControl:
         link = self._owned_socket(state)
         return link if link and link.run == str(state.get('run_id')) else None
 
+    def reusable(self, state):
+        from app.security.delegation import current_identity
+        identity = current_identity.get()
+        link = self.owned(identity) if identity and identity['user_id'] == state.get('user_id') else None
+        if (link and link.scoped and link.socket and not link.paused
+                and link.conversation == state.get('conversation_id')):
+            return link
+        return None
+
     def status(self, identity):
         link = self.owned(identity)
         page = link.snapshot if link else None
         state = 'disconnected' if not link else 'paused' if link.paused else 'connected' if link.socket else 'pending'
         return {'enabled': bool(extension_id()), 'state': state, 'sessionId': link.id if link else None,
+                'extensionId': extension_id(),
                 'conversationId': str(link.conversation) if link and link.conversation else None,
+                'working': bool(link and link.run and not link.paused),
                 'multiTab': bool(link and link.multi_tab), 'canResume': bool(link and link.supports_resume), 'vision': bool(link and link.vision and
                     settings.BROWSER_VISION_URL and settings.BROWSER_VISION_MODEL),
-                'target': {key: page[key] for key in ('title', 'origin') if isinstance(page.get(key), str)} if page else None}
+                'target': ({key: page[key] for key in ('title', 'origin') if isinstance(page.get(key), str)} if page else
+                           {'origin': link.active_origin} if link and link.active_origin else None)}
 
     def notify_run_finished(self, state):
         link = self._owned_socket(state)
@@ -191,7 +274,8 @@ class BrowserControl:
         target = self.status(link.identity)['target']
         return {'kind': 'browser_takeover', 'runId': link.run, 'pauseId': link.pause_id,
                 'browserSessionId': link.id, 'expiresAt': int((time.time() + link.expires - time.monotonic()) * 1000),
-                'target': target, 'lastAction': link.last_action}
+                'target': target, 'lastAction': link.last_action,
+                **({'message': link.pause_reason} if link.pause_reason else {})}
 
     async def focus(self, identity, session_id, conversation):
         link = self.owned(identity) if identity else None
@@ -222,6 +306,8 @@ class BrowserControl:
             candidate = self.tickets.pop(ticket, None)
             if not candidate or not candidate.live() or self.owned(candidate.identity) is not candidate:
                 return
+            if candidate.scoped and hello.get('browserScoped') is not True:
+                return
             link = candidate
             from app.security.stream_sessions import sessions
             async with sessions.subscribe(link.identity) as revoked:
@@ -235,7 +321,9 @@ class BrowserControl:
                 link.supports_wait = hello.get('browserWait') is True
                 link.revoked = revoked
                 link.socket = ws
-                await ws.send_json({'type': 'ready', 'pauseEvents': True, **({'browserResume': True} if link.supports_resume else {})})
+                await ws.send_json({'type': 'ready', 'pauseEvents': True,
+                    **({'browserResume': True} if link.supports_resume else {}),
+                    **({'scoped': True, 'sessionId': link.id} if link.scoped else {})})
                 frames = asyncio.Queue(maxsize=1)
                 reader = asyncio.create_task(receive_browser_frames(ws, link, frames))
                 stopped = asyncio.create_task(link.revoked.wait())
@@ -260,8 +348,11 @@ class BrowserControl:
                         if link.run == finished_run and link.supports_resume:
                             link.paused = False
                             link.pause_id = None
+                            link.pause_reason = None
                             link.pause_signal.clear()
                             link.dispatched_run = None
+                            if link.scoped:
+                                link.run = None
                         if queued.cancelled():
                             continue
                     if queued.cancelled():
@@ -285,9 +376,10 @@ class BrowserControl:
                             return
                         if result.status == 'user_takeover':
                             link.pause(result.pauseId)
-                        if kind == 'resume' and result.status == 'ok' and link.pause_id == command['action']['pauseId']:
+                        if kind == 'resume' and result.status in ('ok', 'origin_confirmation') and link.pause_id == command['action']['pauseId']:
                             link.paused = False
                             link.pause_id = None
+                            link.pause_reason = None
                             link.pause_signal.clear()
                         if result.effectUnknown:
                             link.last_action = {'actionId': result.actionId, 'kind': kind, 'status': 'dispatched_unknown'}
@@ -505,6 +597,11 @@ async def browser_tool(state):
                            '没有目标且能确定网站地址就打开网页，不要连续重复列出标签页。',
                            'tabs_unchanged', succeeded=True)
         action = {'kind': kind, **args}
+        if kind == 'open' and (browser_origin(args['url']) not in link.allowed_origins if link.scoped else
+                              not _allow_open(args['url'], state.get('user_message') or '',
+                                              (link.snapshot or {}).get('origin'))):
+            return outcome('目标站点未获本轮授权。请让用户提供目标网址，或切换到用户已打开的目标标签页。',
+                           'denied')
         fields_preview = []
         control_type = None
         dropdown_key = None
@@ -556,6 +653,17 @@ async def browser_tool(state):
                 if link.last_dropdown == dropdown_key:
                     return outcome('这个下拉框已尝试展开。请使用最新快照中的选项，或说明当前没有可选项。',
                                    'dropdown_repeated')
+        if kind == 'handover':
+            if not link.supports_resume:
+                return outcome('当前浏览器扩展不支持暂停交接，请重新加载扩展或由用户手动操作。')
+            reason = args['reason'].strip()[:240]
+            reply = await send_action(link, {'kind': 'handover'})
+            if not link.live():
+                return outcome('浏览器授权已结束，无法移交当前页面。')
+            if reply.status == 'user_takeover':
+                link.pause_reason = reason
+                return outcome(f'已暂停当前任务并请用户处理网页：{reason}', 'user_takeover', succeeded=True)
+            return outcome('当前标签页暂时无法移交给用户，请先打开或观察目标页面。', 'tab_unavailable')
         if kind == 'visual_click':
             if not link.vision or not settings.BROWSER_VISION_URL or not settings.BROWSER_VISION_MODEL:
                 return outcome('当前连接未启用视觉操作，可继续使用网页元素。')
@@ -594,6 +702,15 @@ async def browser_tool(state):
             reply = await send_action(link, action)
         if not link.live():
             return outcome('浏览器授权已结束，无法确认最后一步的页面结果。')
+        if link.scoped and reply.status == 'origin_confirmation':
+            target = browser_origin(reply.targetOrigin)
+            link.clear_observations()
+            if target:
+                detail = f'任务页跳往 {target}，新页面尚未读取。'
+                if reply.effectUnknown:
+                    detail += '上一动作已派发，结果待核对，不要自动重发。'
+                return {**outcome(detail, 'origin_confirmation'),
+                        'browser_target_origin': target}
         if kind not in ('observe', 'tabs') and reply.status in ('ok', 'opened_tab', 'dropdown_already_open'):
             link.last_dropdown = dropdown_key
         if ((kind in ('visual_click', 'keypress') or kind == 'press' and control_type not in ('combobox', 'option', 'radio', 'checkbox', 'switch'))
@@ -658,7 +775,8 @@ async def browser_tool(state):
                        'dropdown_opened': '已点击下拉框并读取页面，请查看新快照里的可选项。',
                        'dropdown_already_open': '下拉框已经展开，请从新快照选择可见选项。',
                        'option_already_selected': '网页显示目标选项已经选中，无需再次点击。',
-                       'page_refreshed': '这次未点击目标。已更新页面快照，请使用最新的控件编号。',
+                       'page_refreshed': ('这次未填写表单。已更新页面快照，请使用最新的字段编号。'
+                                          if kind == 'fill' else '这次未点击目标。已更新页面快照，请使用最新的控件编号。'),
                        'option_clicked': '已点击下拉选项并读回页面，请根据页面状态判断是否已选中。',
                        'choice_clicked': '已点击选项控件并读回页面，请根据新快照核对选中状态。',
                        'wait_settled': '页面内容已更新并趋于稳定。',

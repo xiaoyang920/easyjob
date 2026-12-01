@@ -2,7 +2,7 @@
 from time import perf_counter
 import asyncio
 from langchain_core.callbacks import AsyncCallbackHandler
-from app.config import active_llm_provider, settings
+from app.config import GEMINI_PROVIDERS, active_llm_provider, settings
 from app.utils.token_utils import count_tokens
 from app.utils.context_budget import request_tokens
 
@@ -56,7 +56,7 @@ class RunMetrics(AsyncCallbackHandler):
         params = kwargs.get('invocation_params') or {}
         schemas = params.get('tools') or ()
         input_tokens = sum(request_tokens(batch, schemas) for batch in messages)
-        if active_llm_provider() == 'gemini':
+        if active_llm_provider() in GEMINI_PROVIDERS:
             projection = metadata.get('context_usage') or {}
             budgeted = projection.get('total_tokens')
             if type(budgeted) is int:
@@ -113,7 +113,7 @@ class RunMetrics(AsyncCallbackHandler):
         output_tokens = usage.get('output_tokens', usage.get('completion_tokens'))
         estimate = self.estimates.pop(key, None)
         if estimate:
-            if active_llm_provider() == 'gemini' and not (response.llm_output or {}).get('model_name'):
+            if active_llm_provider() in GEMINI_PROVIDERS and not (response.llm_output or {}).get('model_name'):
                 self.models.add(estimate['model'])
             self.calibration.append({**estimate, 'actual_input_tokens': input_tokens if type(input_tokens) is int else None,
                 'status': 'measured' if type(input_tokens) is int else 'missing',

@@ -2,6 +2,8 @@ package com.easyjob.service.impl;
 
 import com.alibaba.fastjson2.JSON;
 import com.easyjob.dto.NotificationMessage;
+import com.easyjob.security.ConnectionSessions;
+import com.easyjob.security.RequestIdentity;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -51,31 +53,39 @@ public class SseEmitterService {
      * 建立 SSE 连接
      */
     public SseEmitter connect(Long userId) {
-        // 超时 30 分钟；前端 EventSource 会自动重连
+        // The frontend reconnects after the 30-minute emitter timeout.
         SseEmitter emitter = newEmitter();
-        AutoCloseable registration=com.easyjob.security.ConnectionSessions.register(com.easyjob.security.RequestIdentity.get(),emitter::complete);
-        emitter.onCompletion(()->{try{registration.close();}catch(Exception ignored){}});
-        emitter.onTimeout(()->{try{registration.close();}catch(Exception ignored){}});
-        emitter.onError(error->{try{registration.close();}catch(Exception ignored){}});
-
-        // 回调里用"只有当前持有的 emitter 与自己相同时才清理"避免被重连覆盖时误删
-        emitter.onCompletion(() -> removeIfSame(userId, emitter));
-        emitter.onTimeout(() -> removeIfSame(userId, emitter));
-        emitter.onError(e -> removeIfSame(userId, emitter));
-
-        emitters.compute(userId, (id, group) -> {
-            if (group == null) group = ConcurrentHashMap.newKeySet();
-            if (group.size() >= 32) throw new com.easyjob.exception.BusinessException(429,"通知连接过多，请关闭不使用的页面");
-            group.add(emitter);
-            return group;
-        });
+        AutoCloseable registration = ConnectionSessions.register(RequestIdentity.get(), emitter::complete);
+        Runnable cleanup = () -> {
+            removeIfSame(userId, emitter);
+            try {
+                registration.close();
+            } catch (Exception e) {
+                log.warn("SSE 认证会话注销失败: userId={}", userId, e);
+            }
+        };
+        try {
+            emitter.onCompletion(cleanup);
+            emitter.onTimeout(cleanup);
+            emitter.onError(error -> cleanup.run());
+            emitters.compute(userId, (id, group) -> {
+                if (group == null) group = ConcurrentHashMap.newKeySet();
+                if (group.size() >= 32) throw new com.easyjob.exception.BusinessException(429,"通知连接过多，请关闭不使用的页面");
+                group.add(emitter);
+                return group;
+            });
+        } catch (RuntimeException e) {
+            cleanup.run();
+            throw e;
+        }
 
         // 连接建立后立刻发一个握手事件，让前端尽快收到 open
         try {
             emitter.send(SseEmitter.event().name("connected").data("ok"));
         } catch (Exception e) {
             log.warn("SSE 握手事件发送失败: userId={}", userId, e);
-            removeIfSame(userId, emitter);
+            cleanup.run();
+            dropEmitter(userId, emitter, e);
         }
 
         log.info("SSE 连接建立: userId={}, 当前在线={}", userId, emitters.size());

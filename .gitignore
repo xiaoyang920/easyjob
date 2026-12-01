@@ -66,6 +66,7 @@
 
 # Local IDE and AI assistant state
 /deploy/secrets/
+/deploy/data/ip-location/
 .idea/
 **/.idea/
 .vscode/

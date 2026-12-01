@@ -10,12 +10,16 @@ import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.elasticsearch.ReactiveElasticsearchClientAutoConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.PropertySource;
 import org.mybatis.spring.annotation.MapperScan;
 
 import java.util.TimeZone;
 
-@SpringBootApplication(scanBasePackages = "com.easyjob")
+// Indexing and Actuator use the REST client with the deployed Elasticsearch version.
+@SpringBootApplication(scanBasePackages = "com.easyjob", exclude = ReactiveElasticsearchClientAutoConfiguration.class)
+@PropertySource("classpath:easyjob-nacos-defaults.properties")
 @MapperScan("com.easyjob.mapper")
 public class SearchIndexApplication {
     public static void main(String[] args) {

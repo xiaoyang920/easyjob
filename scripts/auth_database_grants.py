@@ -85,8 +85,9 @@ def provision(connection, database, accounts, host='localhost'):
             if not re.fullmatch(r'ej_' + role + r'_[a-z0-9_]{1,16}', account['name']):
                 raise ValueError('Unexpected runtime account name')
             user = "'" + account['name'] + "'@'" + host + "'"
-            cursor.execute('CREATE USER IF NOT EXISTS ' + user + ' IDENTIFIED BY %s', (account['password'],))
-            cursor.execute('ALTER USER ' + user + ' IDENTIFIED BY %s', (account['password'],))
+            credentials = (account['name'], host, account['password'])
+            cursor.execute('CREATE USER IF NOT EXISTS %s@%s IDENTIFIED BY %s', credentials)
+            cursor.execute('ALTER USER %s@%s IDENTIFIED BY %s', credentials)
             cursor.execute('REVOKE ALL PRIVILEGES, GRANT OPTION FROM ' + user)
             if role == 'index':
                 # Advisory locks need a connection but no schema or table grants.

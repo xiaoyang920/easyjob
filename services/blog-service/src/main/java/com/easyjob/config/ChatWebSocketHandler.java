@@ -1,5 +1,6 @@
 package com.easyjob.config;
 import com.alibaba.fastjson2.JSON;
+import com.easyjob.security.SocketCredentials;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.*;
@@ -16,7 +17,11 @@ import java.util.function.BiConsumer;
 import org.springframework.web.socket.WebSocketSession;
 
 @Component @Slf4j
-public class ChatWebSocketHandler extends TextWebSocketHandler {
+public class ChatWebSocketHandler extends TextWebSocketHandler implements SubProtocolCapable {
+    @Override
+    public List<String> getSubProtocols() {
+        return List.of(SocketCredentials.PROTOCOL);
+    }
     private static final Map<Long,Set<WebSocketSession>> SESSIONS=new ConcurrentHashMap<>();
     private static final ReentrantLock SESSIONS_LOCK = new ReentrantLock();
     static volatile BiConsumer<Long,String> relay,revokeRelay;

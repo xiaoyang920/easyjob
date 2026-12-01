@@ -138,6 +138,7 @@
 </template>
 
 <script setup lang="ts">
+import { ElMessage } from 'element-plus'
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { goBackOr } from '../utils/navigation'
@@ -168,14 +169,13 @@ const profile = ref({
 async function fetchProfile() {
   const userId = localStorage.getItem('userId')
   if (!userId) {
-    alert('请先登录')
+    ElMessage.warning('请先登录')
     router.push('/login')
     return
   }
 
   try {
     const res = await request.get(`/user/space/${userId}`)
-    console.log('个人资料:', res)
     if (res.code === 200 && res.data) {
       profile.value = {
         nickName: res.data.nickName || '',
@@ -195,12 +195,12 @@ async function fetchProfile() {
 // 保存资料
 async function saveProfile() {
   if (!profile.value.nickName.trim()) {
-    alert('请输入昵称')
+    ElMessage.warning('请输入昵称')
     return
   }
 
   if (profile.value.nickName.length < 2 || profile.value.nickName.length > 20) {
-    alert('昵称长度应在2-20个字符之间')
+    ElMessage.warning('昵称长度应在2-20个字符之间')
     return
   }
 
@@ -222,15 +222,15 @@ async function saveProfile() {
       localStorage.setItem('avatar', profile.value.avatar)
       // 页头是全局常驻的，通知它刷新头像和昵称（原个人页弹窗保存后也会这样做）
       eventBus.emit(EVENT_AUTH_CHANGED)
-      alert('保存成功')
+      ElMessage.success('保存成功')
       // 回到进入编辑前的页面，不在历史里再叠一条个人空间
       goBackOr(router, '/user-space')
     } else {
-      alert(res.message || '保存失败')
+      ElMessage.error(res.message || '保存失败')
     }
   } catch (error) {
     console.error('保存失败:', error)
-    alert('保存失败')
+    ElMessage.error('保存失败')
   } finally {
     saving.value = false
   }
@@ -244,7 +244,7 @@ async function uploadAvatar(event: Event) {
 
   // 验证文件大小
   if (file.size > 15 * 1024 * 1024) {
-    alert('文件大小不能超过15MB')
+    ElMessage.warning('文件大小不能超过15MB')
     return
   }
 
@@ -264,13 +264,13 @@ async function uploadAvatar(event: Event) {
       profile.value.avatar = res.data.url
       // 同步更新本地缓存，保证聊天页面使用最新头像
       localStorage.setItem('avatar', res.data.url)
-      alert('头像上传成功')
+      ElMessage.success('头像上传成功')
     } else {
-      alert(res.message || '上传失败')
+      ElMessage.error(res.message || '上传失败')
     }
   } catch (error: any) {
     console.error('上传失败:', error)
-    alert(error.message || '上传失败')
+    ElMessage.error(error.message || '上传失败')
   } finally {
     avatarUploading.value = false
     avatarProgress.value = 0

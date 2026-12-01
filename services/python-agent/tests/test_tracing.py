@@ -178,13 +178,16 @@ class LifecycleTracingTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"EASYJOB_TRACING_ENABLED": "false", "EASYJOB_TRACING_LAB_ONLY": "true"}):
             from app import main
         from app.security.stream_sessions import sessions
-        with patch.object(main.mysql_client, "startup", AsyncMock(side_effect=RuntimeError("fixture startup"))), \
+        with patch.object(main.mysql_client, "startup", AsyncMock()), \
+                patch.object(main.mysql_client, "shutdown", AsyncMock()) as database_shutdown, \
+                patch.object(main, "check_message_schema", AsyncMock(side_effect=RuntimeError("fixture startup"))), \
                 patch.object(sessions, "close", AsyncMock(side_effect=RuntimeError("fixture cleanup"))), \
                 patch.object(main, "shutdown_tracing", AsyncMock()) as shutdown:
             with self.assertRaisesRegex(RuntimeError, "fixture cleanup"):
                 async with main.lifespan(main.app):
                     self.fail("startup must fail")
             shutdown.assert_awaited_once_with()
+            database_shutdown.assert_awaited_once_with()
 
 
 if __name__ == "__main__":

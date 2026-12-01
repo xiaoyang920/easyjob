@@ -1,6 +1,9 @@
 package com.easyjob.controller;
 
+import com.easyjob.mapper.ArticleMapper;
+import com.easyjob.service.ArticleAccessService;
 import com.easyjob.service.ArticleTagService;
+import com.easyjob.utils.UserContext;
 import com.easyjob.vo.ResponseVO;
 import com.easyjob.vo.TagVO;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +21,10 @@ public class TagController {
     
     @Autowired
     private ArticleTagService articleTagService;
+    @Autowired
+    private ArticleMapper articleMapper;
+    @Autowired
+    private ArticleAccessService articleAccess;
     
     /**
      * 搜索标签（用于输入联想）
@@ -49,6 +56,7 @@ public class TagController {
      */
     @GetMapping("/article/{articleId}")
     public ResponseVO<List<TagVO>> getTagsByArticleId(@PathVariable Long articleId) {
+        articleAccess.requireReadablePublished(articleMapper.selectById(articleId), UserContext.getUserId());
         List<TagVO> tags = articleTagService.getTagsByArticleId(articleId);
         return ResponseVO.success(tags);
     }

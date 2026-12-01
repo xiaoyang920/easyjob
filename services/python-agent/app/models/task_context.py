@@ -16,8 +16,19 @@ class TaskContextPatch(BaseModel):
     decisions: list[ConfirmedItem] = Field(default_factory=list, max_length=8)
     revoke_requirement_ids: list[str] = Field(default_factory=list, max_length=24)
     revocation_quote: str | None = Field(default=None, min_length=1, max_length=1000)
-    pending_items: list[str] = Field(default_factory=list, max_length=12)
-    open_questions: list[str] = Field(default_factory=list, max_length=8)
+    pending_items: list[str] | None = Field(default=None, max_length=12,
+        description='省略或 null 保留已有待办。提供列表时替换，[] 明确清空待办。')
+    open_questions: list[str] | None = Field(default=None, max_length=8,
+        description='省略或 null 保留已有未决问题。提供列表时替换，[] 明确清空未决问题。')
+
+    def is_empty(self) -> bool:
+        return (self.goal_quote is None
+                and not self.requirements
+                and not self.decisions
+                and not self.revoke_requirement_ids
+                and self.revocation_quote is None
+                and self.pending_items is None
+                and self.open_questions is None)
 
 
 def update_task_context(state, patch=None):
@@ -27,7 +38,7 @@ def update_task_context(state, patch=None):
         context.setdefault(key, [])
     user = state.get('user_message', '')
     anchor = {'message_id': state.get('user_message_id'), 'run_id': state.get('run_id', '')}
-    if patch:
+    if patch and not patch.is_empty():
         quotes = [x.quote for x in [*patch.requirements, *patch.decisions]]
         if patch.goal_quote: quotes.append(patch.goal_quote)
         if patch.revoke_requirement_ids:
@@ -57,6 +68,8 @@ def update_task_context(state, patch=None):
         context['decisions'] = list(decisions.values())[-24:]
         for key in ('pending_items', 'open_questions'):
             values = getattr(patch, key)
+            if values is None:
+                continue
             if any(len(v) > 500 for v in values): raise ValueError('任务待办过长')
             context[key] = [{'text': v, 'confirmation': 'agent_proposal', **anchor} for v in values]
     # A successful read is a completed action, not proof that the overall goal is complete.

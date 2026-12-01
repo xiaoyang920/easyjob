@@ -1,4 +1,4 @@
-"""Run explicitly after backup, with writers stopped: python scripts/migrate-social.py."""
+"""Run after backup, with writers stopped: python scripts/migrations/migrate-social.py."""
 import asyncio
 import sys
 from pathlib import Path

@@ -22,9 +22,19 @@ import java.util.List;
 import org.springframework.amqp.core.FanoutExchange;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import reactor.core.publisher.Sinks.Empty;
-@Component @ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="true")
+@Component @ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="true",matchIfMissing=true)
 public class ConnectionSessions {
-    private record Entry(IdentityTokens.Principal identity,Runnable close){}
+    private static final long RECHECK_GRACE_NANOS = TimeUnit.SECONDS.toNanos(60);
+    private static final class Entry {
+        final Principal identity;
+        final Runnable close;
+        Long unavailableSince;
+
+        Entry(Principal identity, Runnable close) {
+            this.identity = identity;
+            this.close = close;
+        }
+    }
     private static final Map<String,Entry> CONNECTIONS=new ConcurrentHashMap<>();private static volatile ConnectionSessions active;
     private final AuthStateClient auth;private final ObjectMapper json;
     private final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"auth-connection-check");t.setDaemon(true);return t;});
@@ -38,6 +48,36 @@ public class ConnectionSessions {
     @Bean public Declarables authRevocationBindings(AnonymousQueue authRevocationQueue){FanoutExchange exchange=new FanoutExchange("easyjob.auth.revoked",true,false);return new Declarables(exchange,authRevocationQueue,BindingBuilder.bind(authRevocationQueue).to(exchange));}
     @Bean public SimpleMessageListenerContainer authRevocationListener(ConnectionFactory factory,AnonymousQueue authRevocationQueue){SimpleMessageListenerContainer c=new SimpleMessageListenerContainer(factory);c.setQueues(authRevocationQueue);c.setMessageListener((MessageListener)message->receive(message.getBody()));return c;}
     @EventListener(ApplicationReadyEvent.class)public void start(){worker.scheduleWithFixedDelay(this::check,30,30,TimeUnit.SECONDS);}
-    void check(){List<Entry> entries=List.copyOf(CONNECTIONS.values());LinkedHashMap<String, Principal> unique=new LinkedHashMap<String,IdentityTokens.Principal>();entries.forEach(e->unique.put(e.identity.sid(),e.identity));ArrayList<Principal> values=new ArrayList<>(unique.values());for(int start=0;start<values.size();start+=50){List<Principal> batch=values.subList(start,Math.min(start+50,values.size()));Set<String> ids=new HashSet<>();batch.forEach(p->ids.add(p.sid()));Map<String,Boolean> validity;try{validity=auth.batch(batch);}catch(Exception unavailable){validity=Map.of();}for(Entry e:entries)if(ids.contains(e.identity.sid())&&!Boolean.TRUE.equals(validity.get(e.identity.sid())))close(e);}}
+    void check() {
+        Map<String, List<Entry>> bySession = new LinkedHashMap<>();
+        for (Entry entry : CONNECTIONS.values()) {
+            bySession.computeIfAbsent(entry.identity.sid(), sid -> new ArrayList<>()).add(entry);
+        }
+        List<Principal> identities = bySession.values().stream().map(entries -> entries.getFirst().identity).toList();
+        for (int start = 0; start < identities.size(); start += 50) {
+            List<Principal> batch = identities.subList(start, Math.min(start + 50, identities.size()));
+            Map<String, Boolean> validity;
+            try {
+                validity = auth.batch(batch);
+            } catch (RuntimeException unavailable) {
+                validity = Map.of();
+            }
+            long now = System.nanoTime();
+            for (Principal identity : batch) {
+                Object status = validity.get(identity.sid());
+                for (Entry entry : bySession.get(identity.sid())) {
+                    if (Boolean.TRUE.equals(status)) {
+                        entry.unavailableSince = null;
+                    } else if (Boolean.FALSE.equals(status)) {
+                        close(entry);
+                    } else if (entry.unavailableSince == null) {
+                        entry.unavailableSince = now;
+                    } else if (now - entry.unavailableSince >= RECHECK_GRACE_NANOS) {
+                        close(entry);
+                    }
+                }
+            }
+        }
+    }
     @PreDestroy public void stop(){active=null;worker.shutdownNow();CONNECTIONS.values().forEach(this::close);CONNECTIONS.clear();}
 }

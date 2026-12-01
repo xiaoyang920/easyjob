@@ -1,5 +1,6 @@
 package com.easyjob.gateway;
 
+import com.easyjob.security.SocketCredentials;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
@@ -24,7 +25,7 @@ import org.springframework.http.server.reactive.ServerHttpRequest;
 
 /** Edge admission only. Java remains authoritative for session revocation and business permissions. */
 @Component
-@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="false",matchIfMissing=true)
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="false")
 public class EdgeFilter implements GlobalFilter, Ordered {
     private static final DefaultRedisScript<Long> LIMIT = new DefaultRedisScript<>("""
         local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end
@@ -51,8 +52,9 @@ public class EdgeFilter implements GlobalFilter, Ordered {
             return reject(exchange,HttpStatus.NOT_FOUND,"接口不存在");
         String bearer=exchange.getRequest().getHeaders().getFirst("Authorization");
         String token=bearer!=null && bearer.startsWith("Bearer ")?bearer.substring(7):null;
-        if (token==null && (path.startsWith("/ws") || path.startsWith("/api/agent") || path.equals("/api/notification/stream")))
-            token=exchange.getRequest().getQueryParams().getFirst("token");
+        String socketToken = SocketCredentials.blogSocket(path)
+                ? SocketCredentials.bearer(exchange.getRequest().getHeaders().getOrEmpty(SocketCredentials.HEADER)) : null;
+        if (token == null) token = socketToken;
         String uid=null;
         // Expired access tokens must not prevent refresh/logout using the refresh cookie.
         if (token!=null && !path.startsWith("/api/auth/")) {
@@ -70,6 +72,10 @@ public class EdgeFilter implements GlobalFilter, Ordered {
                 || name.equalsIgnoreCase("X-Gateway-User") || name.toLowerCase(java.util.Locale.ROOT).startsWith("x-forwarded-")
                 || name.equalsIgnoreCase("Forwarded"));
             headers.set("X-Request-Id",traceId);
+            if (socketToken != null) {
+                headers.set(SocketCredentials.HEADER, SocketCredentials.PROTOCOL);
+                headers.setBearerAuth(socketToken);
+            }
         }).build();
         ServerWebExchange clean=exchange.mutate().request(request).build();
         if (path.startsWith("/uploads/")) return chain.filter(clean);

@@ -3,6 +3,7 @@ import com.easyjob.agent.component.ArticleIndexPublisher;
 import com.easyjob.component.RedisComponent;
 import com.easyjob.exception.BusinessException;
 import com.easyjob.constants.RabbitMqConstants;
+import com.easyjob.entity.Article;
 import com.easyjob.vo.ArticleDetailVO;
 import lombok.RequiredArgsConstructor;
 import com.easyjob.mapper.ArticleAccessMapper;
@@ -36,6 +37,16 @@ public class ArticleAccessService {
     public boolean canRead(Long uid,Long author,int required) {
         return required==0 || (uid!=null && uid.equals(author)) || isAdmin(uid)
                 || ((Number)growth.summary(uid).get("level")).intValue()>=required;
+    }
+    public void requireReadablePublished(Article article, Long userId) {
+        if (article == null || !Integer.valueOf(1).equals(article.getStatus())
+                || Integer.valueOf(1).equals(article.getDeleted())) {
+            throw new BusinessException(404, "文章不存在或不可访问");
+        }
+        int required = article.getRequiredLevel() == null ? 0 : article.getRequiredLevel();
+        if (!canRead(userId, article.getUserId(), required)) {
+            throw new BusinessException(403, "尚未达到文章阅读等级");
+        }
     }
     public void apply(ArticleDetailVO detail,Long uid,Long author,int required) {
         Map<String, Object> progress=growth.summary(uid); int level=((Number)progress.get("level")).intValue();

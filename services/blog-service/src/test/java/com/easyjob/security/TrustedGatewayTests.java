@@ -26,9 +26,20 @@ class TrustedGatewayTests {
         RSAKey key=new RSAKeyGenerator(2048).keyID("test").generate();Path publicFile=folder.resolve("public.json");Files.writeString(publicFile,key.toPublicJWK().toJSONString());
         MockHttpServletRequest request=new MockHttpServletRequest("GET","/api/agent/conversations");request.addHeader("X-User-Id","1");MockHttpServletResponse response=new MockHttpServletResponse();new TrustedGatewayFilter(publicFile.toString()).doFilter(request,response,(req,res)->fail("Must reject direct caller"));assertEquals(401,response.getStatus());
     }
-    @Test void stateFailureClosesExistingConnection()throws Exception{
-        AuthStateClient auth=mock(AuthStateClient.class);when(auth.batch(any())).thenThrow(new IllegalStateException("offline"));ConnectionSessions monitor=new ConnectionSessions(auth,new ObjectMapper());
-        AtomicBoolean closed=new java.util.concurrent.atomic.AtomicBoolean();AutoCloseable registration=ConnectionSessions.register(new IdentityTokens.Principal("7","a".repeat(64),2,List.of("1")),()->closed.set(true));
-        monitor.check();assertTrue(closed.get());registration.close();monitor.stop();
+    @Test void transientStateFailureKeepsExistingConnectionButRevocationClosesIt() throws Exception {
+        String sid = "a".repeat(64);
+        AuthStateClient auth = mock(AuthStateClient.class);
+        when(auth.batch(any())).thenThrow(new IllegalStateException("offline")).thenReturn(java.util.Map.of(sid, false));
+        ConnectionSessions monitor = new ConnectionSessions(auth, new ObjectMapper());
+        AtomicBoolean closed = new AtomicBoolean();
+        try (AutoCloseable registration = ConnectionSessions.register(
+                new IdentityTokens.Principal("7", sid, 2, List.of("1")), () -> closed.set(true))) {
+            monitor.check();
+            assertFalse(closed.get());
+            monitor.check();
+            assertTrue(closed.get());
+        } finally {
+            monitor.stop();
+        }
     }
 }

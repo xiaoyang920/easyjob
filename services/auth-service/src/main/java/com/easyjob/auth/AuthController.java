@@ -72,7 +72,11 @@ public class AuthController {
         return new JWKSet(new ArrayList<>(keys.values())).toJSONObject();
     }
     @PostMapping("/internal/auth/session/check")public Map<String,Object> check(@RequestBody Check input){return ok(sessions.check(input.userId(),input.sid(),input.version()));}
-    @PostMapping("/internal/auth/session/batch")public Map<String,Object> batch(@RequestBody List<Check> input){if(input.size()>100)throw new AuthFailure(400,"检查数量过多");LinkedHashMap<String, Boolean> result=new LinkedHashMap<String,Boolean>();for(Check item:input)try{sessions.check(item.userId(),item.sid(),item.version());result.put(item.sid(),true);}catch(AuthFailure inactive){result.put(item.sid(),false);}return ok(result);}
+    @PostMapping("/internal/auth/session/batch")
+    public Map<String, Object> batch(@RequestBody List<Check> input) {
+        if (input.size() > 100) throw new AuthFailure(400, "检查数量过多");
+        return ok(sessions.checkBatch(input));
+    }
     @GetMapping("/api/admin/accounts/{id}/security")public Map<String,Object> security(@PathVariable long id,HttpServletRequest req){if(!identity(req).roles().contains("2"))throw new AuthFailure(403,"需要管理员权限");Account user=accounts.byId(id);if(user==null)throw new AuthFailure(404,"用户不存在");return ok(Map.of("role",user.role(),"status",user.status(),"version",Long.toString(user.version())));}
     @PutMapping("/api/admin/accounts/{id}/security")public Map<String,Object> security(@PathVariable long id,@RequestBody Security input,HttpServletRequest req){if(input.commandId()==null||!input.commandId().matches("[a-fA-F0-9-]{36}")||input.reason()==null||input.reason().isBlank()||input.reason().length()>300)throw new AuthFailure(400,"操作编号或原因无效");accounts.security(Long.parseLong(identity(req).userId()),id,input.expectedVersion(),input.role(),input.status(),input.commandId(),input.reason());return ok(null);}
     @RestControllerAdvice public static class Errors {

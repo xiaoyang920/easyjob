@@ -50,7 +50,7 @@
 
 ## 代码入口
 
-启用 Nacos 后，Blog 注册 HTTP 实例，搜索索引服务通过 `easyjob-blog` 查找取数和完成回执接口。可选的部署、验收和切回直连步骤见 [本地启动文档](../operations/local-startup.md#可选的-nacos-服务发现)。
+Gateway 从 Nacos 发现 Auth、Blog 和 Agent 的公开路由。Blog 与 Agent 注册 HTTP 地址及 RPC 端口，相互发现 Triple 端点。Search-Index 通过 Nacos 找到 Blog 取数并提交完成回执。Auth 内部会话校验和 JWKS 使用配置的直连地址。 [注册发现与部署](service-boundaries.md#注册发现与部署)
 
 - [Python 公开 Agent API](../../services/python-agent/app/public_api.py)
 - [Python Agent 执行入口](../../services/python-agent/app/main.py)

@@ -122,10 +122,10 @@
           >
             <div class="cover-wrapper">
               <img 
-                v-if="getImageUrl(article.coverImage)"
+                v-if="articleCoverUrl(article.coverImage)"
                 v-lazyload="{
-                  src: getThumbUrl(getImageUrl(article.coverImage)) || getImageUrl(article.coverImage),
-                  fallback: getImageUrl(article.coverImage)
+                  src: getThumbUrl(articleCoverUrl(article.coverImage)) || articleCoverUrl(article.coverImage),
+                  fallback: articleCoverUrl(article.coverImage)
                 }"
                 :alt="article.title" 
                 class="article-cover"
@@ -259,7 +259,6 @@
 
 <script setup lang="ts">
 import FollowButton from '@/components/FollowButton.vue'
-import { signOutSession } from '@/utils/authSession'
 import ContentState from '@/components/ContentState.vue'
 import CoverPlaceholder from '@/components/CoverPlaceholder.vue'
 import { notify, errorMessage } from '@/utils/feedback'
@@ -274,7 +273,8 @@ import SpaceBanner from '@/components/SpaceBanner.vue'
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
 import SpaceIcon from '@/components/SpaceIcon.vue'
 import { avatarPendantSlot, pendantImage, spaceIconsSlot } from '@/utils/spaceSkins'
-import { getThumbUrl } from '../utils/image'
+import { localCalendarDate } from '@/utils/displayDate'
+import { articleCoverUrl, getThumbUrl } from '../utils/image'
 import { updateCardTilt, resetCardTilt } from '../utils/cardMotion'
 import { eventBus, EVENT_AUTH_EXPIRED, EVENT_AUTH_CHANGED } from '../utils/eventBus'
 
@@ -292,7 +292,6 @@ const profileError = ref('')
 const articleError = ref('')
 const articleRequests = latestRequest()
 const profileRequests = latestRequest()
-const followBusy = ref(false)
 const chatBusy = ref(false)
 const currentTab = ref('article')
 const currentOrder = ref('latest')
@@ -300,7 +299,6 @@ const currentPage = ref(1)
 const totalPages = ref(0)
 const isFollowing = ref(false)
 const initialized = ref(false)
-const searchKeyword = ref('')
 
 function moveCard(event: PointerEvent) { updateCardTilt(event.currentTarget as HTMLElement, event) }
 function resetCard(event: PointerEvent) { resetCardTilt(event.currentTarget as HTMLElement) }
@@ -430,39 +428,6 @@ function changePage(page: number) {
   window.scrollTo({ top: 400, behavior: 'smooth' })
 }
 
-// 关注/取消关注
-async function toggleFollow() {
-  if (followBusy.value) return
-  const token = localStorage.getItem('token')
-  if (!token) {
-    showLoginDialog.value = true
-    return
-  }
-  
-  followBusy.value = true
-  const viewedId = userId.value
-  try {
-    const url = isFollowing.value 
-      ? `/user/${userId.value}/unfollow`
-      : `/user/${userId.value}/follow`
-    
-    const res = await request.post(url)
-    if (viewedId === userId.value && res.code === 200) {
-      isFollowing.value = !isFollowing.value
-      // 更新粉丝数
-      if (isFollowing.value) {
-        userInfo.value.followerCount = (userInfo.value.followerCount || 0) + 1
-      } else {
-        userInfo.value.followerCount = Math.max(0, (userInfo.value.followerCount || 0) - 1)
-      }
-    }
-  } catch (error) {
-    notify.error(errorMessage(error, '关注操作失败，请重试'))
-  } finally {
-    followBusy.value = false
-  }
-}
-
 // 查看文章
 function viewArticle(articleId: string) {
   window.open(`/article/${articleId}`, '_blank')
@@ -474,18 +439,6 @@ function goToFollowers() {
 // 跳转到关注页
 function goToFollowing() {
   router.push(`/followers-following?userId=${userId.value}&tab=following`)
-}
-
-// 搜索处理
-function handleSearch() {
-  if (!searchKeyword.value.trim()) return
-  router.push(`/search?keyword=${encodeURIComponent(searchKeyword.value.trim())}`)
-}
-
-// 退出登录
-function logout() {
-  void signOutSession().catch(() => notify.error('服务端注销失败，请重试'))
-  router.push('/login')
 }
 
 // 开始私聊
@@ -500,7 +453,7 @@ async function startChat() {
   chatBusy.value = true
   try {
     // 创建或获取聊天会话，传递对方用户ID
-    const res = await request.post('/chat/conversation/create', {
+    await request.post('/chat/conversation/create', {
       targetUserId: userId.value
     })
     
@@ -515,18 +468,7 @@ async function startChat() {
 }
 
 // 获取图片URL
-function getImageUrl(url: string | undefined): string {
-  if (!url) return ''
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    // 如果是localhost的URL，去掉域名部分
-    if (url.includes('localhost:8080')) {
-      return url.replace(/https?:\/\/localhost:8080/, '')
-    }
-    return url
-  }
-  if (url.startsWith('/uploads')) return url
-  return url
-}
+
 
 function handleCoverError(e: Event, originalCoverImage?: string) {
   const target = e.target as HTMLImageElement
@@ -534,7 +476,7 @@ function handleCoverError(e: Event, originalCoverImage?: string) {
   
   // 如果当前是缩略图加载失败，回退到原图
   if (currentSrc.includes('/thumbnails/') && originalCoverImage) {
-    target.src = getImageUrl(originalCoverImage)
+    target.src = articleCoverUrl(originalCoverImage)
     return
   }
   
@@ -560,7 +502,7 @@ function formatDate(dateStr: string | undefined): string {
   if (!dateStr) return '-'
   const date = new Date(dateStr)
   if (isNaN(date.getTime())) return dateStr
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  return localCalendarDate(date)
 }
 
 // 监听路由参数变化

@@ -28,6 +28,7 @@ async function setup(page: Page) {
     if (path.endsWith('/agent/models')) data = { defaultProvider: 'deepseek', models: [
       { provider: 'deepseek', label: 'DeepSeek', thinkingLevels: [], defaultThinkingLevel: null },
       { provider: 'gemini', label: 'Gemini 4 Hydrogen', thinkingLevels: ['low', 'medium', 'high', 'xhigh'], defaultThinkingLevel: 'low' },
+      { provider: 'gemini-neon', label: 'Gemini 4 Neon', thinkingLevels: ['low', 'medium', 'high', 'xhigh'], defaultThinkingLevel: 'low' },
     ] }
     else if (path.endsWith('/context-usage')) { state.reads++; data = usage(path.includes('/conversations/') ? state.used : null) }
     else if (path.endsWith('/agent/conversations')) data = [{ conversationId: '101', title: '上下文验收', scope: 'general' }]
@@ -62,13 +63,23 @@ test('the model selector sends the chosen provider on each turn', async ({ page 
   await expect.poll(() => sentThinkingLevels).toEqual(['high'])
   await expect(model).toBeEnabled()
   await model.click()
+  const neonRow = page.getByRole('menuitemradio', { name: /Gemini 4 Neon/ })
+  await neonRow.hover()
+  await page.getByRole('menu', { name: '思考程度' }).getByRole('menuitemradio', { name: '极高', exact: true }).click()
+  await expect(model).toContainText('Gemini 4 Neon')
+  await expect(model).toContainText('极高')
+  await message.fill('这次用 Neon')
+  await send.click()
+  await expect.poll(() => sentProviders).toEqual(['gemini', 'gemini-neon'])
+  await expect(model).toBeEnabled()
+  await model.click()
   await page.getByRole('menuitemradio', { name: 'DeepSeek' }).click()
   await expect(model).toContainText('DeepSeek')
   await expect(model).not.toContainText('高')
   await message.fill('这次用 DeepSeek')
   await send.click()
-  await expect.poll(() => sentProviders).toEqual(['gemini', 'deepseek'])
-  await expect.poll(() => sentThinkingLevels).toEqual(['high'])
+  await expect.poll(() => sentProviders).toEqual(['gemini', 'gemini-neon', 'deepseek'])
+  await expect.poll(() => sentThinkingLevels).toEqual(['high', 'xhigh'])
   expect(errors).toEqual([])
 })
 

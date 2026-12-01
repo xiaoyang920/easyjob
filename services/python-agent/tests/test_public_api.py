@@ -57,13 +57,16 @@ class PublicApiTests(unittest.TestCase):
         ]})
         with (patch.object(public_api.settings, 'LLM_PROVIDER', 'gemini'),
               patch.object(public_api.settings, 'GEMINI_THINKING_LEVEL', 'medium'),
-              patch.object(public_api, 'available_chat_models', return_value={'deepseek': 'DeepSeek', 'gemini': 'Gemini 4 Hydrogen'})):
+              patch.object(public_api, 'available_chat_models', return_value={
+                  'deepseek': 'DeepSeek', 'gemini': 'Gemini 4 Hydrogen', 'gemini-neon': 'Gemini 4 Neon'})):
             gemini_response = self.call('GET', path)
         self.assertEqual(gemini_response.status_code, 200)
         self.assertEqual(gemini_response.json()['data'], {'defaultProvider': 'gemini', 'models': [
             {'provider': 'deepseek', 'label': 'DeepSeek', 'thinkingLevels': [], 'defaultThinkingLevel': None},
             {'provider': 'gemini', 'label': 'Gemini 4 Hydrogen',
              'thinkingLevels': ['low', 'medium', 'high', 'xhigh'], 'defaultThinkingLevel': 'medium'},
+            {'provider': 'gemini-neon', 'label': 'Gemini 4 Neon',
+             'thinkingLevels': ['low', 'medium', 'high', 'xhigh'], 'defaultThinkingLevel': 'low'},
         ]})
 
     def test_context_usage_endpoints_pass_authenticated_owner(self):
@@ -244,10 +247,12 @@ class PublicApiTests(unittest.TestCase):
             yield asyncio.Event()
         self.application.chat_stream=AsyncMock(return_value=StreamingResponse(source(),media_type='text/event-stream'))
         with patch.object(public_api.sessions,'subscribe',subscribe):
-            reply=self.call('POST','/api/agent/chat/stream',json={'message':'hello', 'modelProvider':'gemini'})
+            reply=self.call('POST','/api/agent/chat/stream',json={
+                'message':'hello', 'modelProvider':'gemini-neon', 'thinkingLevel':'xhigh'})
         self.assertEqual(reply.status_code,200)
         self.assertEqual(reply.text,f'data:__RUN_ID__:{RUN}\n\ndata:中文\n\ndata:[DONE]\n\n')
-        self.assertEqual(self.application.chat_stream.call_args.args[0].model_provider, 'gemini')
+        self.assertEqual(self.application.chat_stream.call_args.args[0].model_provider, 'gemini-neon')
+        self.assertEqual(self.application.chat_stream.call_args.args[0].thinking_level, 'xhigh')
         reply=self.call('POST','/api/agent/chat/stream',json={'message':'hello', 'modelProvider':'custom'})
         self.assertEqual(reply.status_code, 422)
         self.application.chat_stream.assert_awaited_once()
@@ -288,6 +293,19 @@ class StreamSessionTests(unittest.IsolatedAsyncioTestCase):
         registry.entries={'a':({'user_id':7,'sid':'a'},events[0]),'b':({'user_id':7,'sid':'b'},events[1])}
         registry.revoke({'userId':'7','sid':'a'})
         self.assertEqual([e.is_set() for e in events],[True,False])
+
+    async def test_existing_stream_tolerates_transient_check_failure_with_bounded_grace(self):
+        registry = StreamSessions()
+        revoked = asyncio.Event()
+        identity = {'user_id': 7, 'sid': 'a', 'version': 1}
+        registry.entries['subscriber'] = (identity, revoked)
+        registry.valid = AsyncMock(side_effect=[None, {'a': True}, None, None, None])
+        with patch('app.security.stream_sessions.monotonic', side_effect=[0, 5, 20, 49, 50]):
+            for _ in range(4):
+                await registry.check()
+                self.assertFalse(revoked.is_set())
+            await registry.check()
+        self.assertTrue(revoked.is_set())
 
     async def test_initial_session_failure_does_not_become_unauthorized(self):
         registry=StreamSessions()

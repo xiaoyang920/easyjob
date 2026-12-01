@@ -72,11 +72,11 @@ class RpcInteropTests {
                 } finally { stop(callback); }
                 verify(drafts,times(2)).save(eq(7L),any());
                 // Exercise the actual leased Dubbo reference path as well as direct mode.
-                runtime.catalog(new com.easyjob.agent.rpc.ServiceCatalog(new com.fasterxml.jackson.databind.ObjectMapper(),
-                    true,"http://127.0.0.1:1","","127.0.0.1",8080,blogPort,"interop-snapshot") {
-                    @Override public String agentTarget(long uid) { return "127.0.0.1:"+agentPort; }
-                    @Override public java.util.List<String> healthyTargets() { return java.util.List.of("127.0.0.1:"+agentPort); }
-                });
+                var catalog = mock(ServiceCatalog.class);
+                when(catalog.enabled()).thenReturn(true);
+                when(catalog.agentTarget(7L)).thenReturn("127.0.0.1:" + agentPort);
+                when(catalog.healthyTargets()).thenReturn(List.of("127.0.0.1:" + agentPort));
+                runtime.catalog(catalog);
                 AgentRpcClient discovered=new AgentRpcClient(runtime.agent(),auth);
                 assertEquals("中文二进制 RPC", ((Map<?, ?>) discovered
                     .serviceQuery(7L, "interop", "", "", 1, 20, "")).get("reply"));

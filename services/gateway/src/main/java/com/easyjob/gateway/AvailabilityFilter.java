@@ -20,16 +20,16 @@ import org.springframework.http.HttpStatusCode;
 /** No retry filter: chat, approval and publish commands must never be transparently replayed. */
 @Component
 public class AvailabilityFilter implements GlobalFilter, Ordered {
-    private static CircuitBreakerConfig config(Duration halfOpenWait) { return CircuitBreakerConfig.custom()
+    private static CircuitBreakerConfig config(Duration halfOpenWait, Duration slowThreshold) { return CircuitBreakerConfig.custom()
         .slidingWindowSize(20).minimumNumberOfCalls(10).failureRateThreshold(50)
         .waitDurationInOpenState(Duration.ofSeconds(15)).permittedNumberOfCallsInHalfOpenState(3)
         .maxWaitDurationInHalfOpenState(halfOpenWait)
-        .slowCallDurationThreshold(Duration.ofSeconds(340)).slowCallRateThreshold(100).build(); }
+        .slowCallDurationThreshold(slowThreshold).slowCallRateThreshold(100).build(); }
     private final CircuitBreaker blog,agent;
-    private final CircuitBreaker auth=CircuitBreaker.of("auth",config(Duration.ofSeconds(10)));
+    private final CircuitBreaker auth=CircuitBreaker.of("auth",config(Duration.ofSeconds(15), Duration.ofSeconds(5)));
     public AvailabilityFilter() {
-        this(CircuitBreaker.of("blog",config(Duration.ofSeconds(10))),
-            CircuitBreaker.of("agent-execution",config(Duration.ofSeconds(340))));
+        this(CircuitBreaker.of("blog",config(Duration.ofSeconds(30), Duration.ofSeconds(10))),
+            CircuitBreaker.of("agent-execution",config(Duration.ofSeconds(340), Duration.ofSeconds(300))));
     }
     AvailabilityFilter(CircuitBreaker blog,CircuitBreaker agent) {
         this.blog=blog;this.agent=agent;

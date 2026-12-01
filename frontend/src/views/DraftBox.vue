@@ -110,7 +110,8 @@ import { useRouter,useRoute } from 'vue-router'
 import LoginForm from '../components/LoginForm.vue'
 import RegisterForm from '../components/RegisterForm.vue'
 import request from '../utils/request'
-import { getThumbUrl } from '../utils/image'
+import { localDateTime } from '@/utils/displayDate'
+import { articleCoverUrl, DEFAULT_ARTICLE_COVER, getThumbUrl } from '../utils/image'
 import { eventBus, EVENT_AUTH_EXPIRED } from '../utils/eventBus'
 
 const router = useRouter()
@@ -213,12 +214,7 @@ async function deleteDraft(articleId: string) {
   }
 }
 
-function getImageUrl(url: string | undefined): string {
-  if (!url) return '/images/default-cover.jpg'
-  if (url.startsWith('http://') || url.startsWith('https://')) return url
-  if (url.startsWith('/uploads')) return url
-  return url
-}
+const getImageUrl = (url?: string) => articleCoverUrl(url, DEFAULT_ARTICLE_COVER)
 
 function handleCoverError(e: Event, originalCover?: string) {
   const target = e.target as HTMLImageElement
@@ -231,7 +227,7 @@ function handleCoverError(e: Event, originalCover?: string) {
   }
 
   // 原图也加载失败，显示默认封面
-  target.src = '/images/default-cover.jpg'
+  target.src = DEFAULT_ARTICLE_COVER
 }
 
 // 去除HTML标签
@@ -240,10 +236,7 @@ function stripHtmlTags(str: string): string {
   return str.replace(/<[^>]*>/g, '')
 }
 
-function formatDate(dateStr: string): string {
-  if (!dateStr) return ''
-  return new Date(dateStr).toLocaleString('zh-CN', { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false })
-}
+const formatDate = (value: string) => localDateTime(value, false)
 
 // 登录弹窗状态
 const showLoginDialog = ref(false)

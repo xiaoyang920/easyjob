@@ -12,7 +12,11 @@ import httpx
 log = logging.getLogger(__name__)
 
 from app.config import settings
+from app.clients.pool import ClientPool
 from app.services.dependency_policy import rerank_policy, DependencyHTTPError
+
+
+reranker_pool = ClientPool(lambda: httpx.AsyncClient(timeout=15), 'aclose')
 
 
 class RerankerService:
@@ -20,8 +24,14 @@ class RerankerService:
     MODEL = "qwen3-vl-rerank"
     MAX_CHUNKS_PER_ARTICLE = 3
 
-    def __init__(self):
-        self.client = httpx.AsyncClient(timeout=15.0)
+    @property
+    def client(self):
+        override = getattr(self, '_client_override', None)
+        return override if override is not None else reranker_pool.get()
+
+    @client.setter
+    def client(self, value):
+        self._client_override = value
 
     async def rerank(self, query: str, candidates: list[dict]) -> list[dict]:
         """

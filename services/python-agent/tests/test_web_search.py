@@ -18,7 +18,7 @@ from app.utils.token_utils import count_tokens
 class WebSearchTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.client = SimpleNamespace(post=AsyncMock())
-        for name, value in [('_client', self.client),
+        for name, value in [('web_search_pool', SimpleNamespace(get=lambda: self.client)),
                 ('_search_rate', SimpleNamespace(acquire=AsyncMock())),
                 ('_fetch_rate', SimpleNamespace(acquire=AsyncMock())),
                 ('web_policy', DependencyPolicy('test-search', attempts=1)),

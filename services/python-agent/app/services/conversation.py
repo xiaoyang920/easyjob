@@ -67,7 +67,7 @@ def summary_prompt(old_summary_section, new_messages):
 
 class ConversationService:
     def __init__(self):
-        self._redis = RedisClient()
+        self._redis = RedisClient(shared=True)
     async def require_owner(self, conversation_id: int, user_id: int):
         row = await db.fetch_one(
             "SELECT user_id FROM ai_conversation WHERE conversation_id = :cid AND status = 1",

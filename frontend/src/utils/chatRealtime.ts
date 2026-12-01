@@ -1,4 +1,4 @@
-import {ensureAccessToken} from './authSession'
+import {ensureAccessToken, openAuthenticatedSocket} from './authSession'
 import {eventBus,EVENT_AUTH_CHANGED,EVENT_AUTH_EXPIRED} from './eventBus'
 
 type Listener=(event:any)=>void
@@ -12,7 +12,7 @@ async function connect(){
   const run=generation;connecting=true
   try{
     const token=await ensureAccessToken();if(run!==generation || !listeners.size || !token)return
-    const transport=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/ws/chat?token=${encodeURIComponent(token)}`);socket=transport
+    const transport=openAuthenticatedSocket('/ws/chat', token);socket=transport
     transport.onopen=()=>{if(socket!==transport)return;emit({type:'connected'});heartbeat=setInterval(()=>{if(transport.readyState===WebSocket.OPEN)transport.send(JSON.stringify({type:'ping'}))},30000)}
     transport.onmessage=event=>{if(socket!==transport)return;try{emit(JSON.parse(event.data))}catch{/* Ignore malformed frames; persisted API is authoritative. */}}
     transport.onclose=()=>{if(socket!==transport)return;socket=null;clearInterval(heartbeat);retry=setTimeout(()=>void connect(),3000);emit({type:'disconnected'})}

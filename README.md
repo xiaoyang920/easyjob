@@ -39,4 +39,6 @@ EasyJob 是一个技术博客平台。Java 服务负责博客业务、认证、�
 
 各应用的单元测试随应用维护。截图、临时文件、日志和备份分别放在 `artifacts/`、`temp/`、`logs/`、`backups/`。
 
-仓库根目录的 `pom.xml` 聚合 `services/` 下的五个 Java 服务。在根目录运行 `mvn package` 可一起构建，单独构建 Blog 用 `mvn -f services/blog-service/pom.xml package`。Python Agent 使用自己的虚拟环境和依赖文件。
+仓库根目录的 `pom.xml` 聚合五个 Java 服务及 `auth-common`、`search-index-common`、`service-discovery-common` 三个共享模块。在根目录运行 `mvn package` 可一起构建，单独构建 Blog 用 `mvn -pl services/blog-service -am package`。Python Agent 使用自己的虚拟环境和依赖文件。
+
+Windows 启动脚本支持通过参数或 `EASYJOB_JAVA_HOME`、`EASYJOB_MAVEN`、`EASYJOB_NODE`、`EASYJOB_ES_HOME` 和 `EASYJOB_RABBIT_HOME` 指定依赖。前端使用 `npm run lint` 检查源码，使用 `npm run format -- <文件>` 格式化指定文件。

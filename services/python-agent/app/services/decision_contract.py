@@ -96,7 +96,12 @@ def contract_issues(exc, stage):
     message = ('结构化 JSON 或动作字段无法解析' if isinstance(exc, OutputParserException)
                else str(exc)[:500] if stage != 'parse' or isinstance(exc, DecisionFormatError)
                else '模型没有返回合法的结构化动作')
-    return [{'path': stage, 'type': type(exc).__name__, 'message': message}]
+    issue = {'path': stage, 'type': type(exc).__name__, 'message': message}
+    if reason := getattr(exc, 'reason', None):
+        issue['reason'] = str(reason)[:80]
+    if fields := getattr(exc, 'fields', None):
+        issue['fields'] = [str(field)[:60] for field in fields[:8]]
+    return [issue]
 
 
 def rejected_controls(response):
@@ -128,7 +133,7 @@ def rejection_snapshot(state, response, issues):
     import hashlib
     if isinstance(response, dict) and 'raw' in response:
         calls = getattr(response['raw'], 'tool_calls', []) or []
-        response = calls[0].get('args') if len(calls) == 1 else None
+        response = calls[0].get('args') if len(calls) == 1 else response.get('parsed')
     if isinstance(response, BaseModel):
         response = response.model_dump()
     if not isinstance(response, dict):
@@ -143,13 +148,15 @@ def rejection_snapshot(state, response, issues):
         return result
     snapshot = {}
     fields = {issue.get('path', '').split('.')[0] for issue in issues}
+    for issue in issues:
+        fields.update(str(field).split('.')[0] for field in (issue.get('fields') or ()))
     if '$' in fields:
         fields.update({'action', 'user_reply', 'artifacts', 'answer_dependencies', 'editor_edits',
-                       'tool_call', 'draft_request', 'plan', 'delegation_reason'})
+                       'tool_call', 'draft_request', 'plan', 'delegation_reason', 'task_context_patch'})
     for field in sorted(fields & {'artifacts', 'answer_dependencies', 'reuse_previous_results',
                                   'memory_changes', 'constraint_overrides', 'evidence_assessment',
                                   'action', 'user_reply', 'editor_edits', 'tool_call', 'draft_request',
-                                  'plan', 'delegation_reason'}):
+                                  'plan', 'delegation_reason', 'task_context_patch'}):
         if field not in response:
             snapshot[field] = {'present': False}
             continue
@@ -157,6 +164,8 @@ def rejection_snapshot(state, response, issues):
         entry = {'present': True, **describe(value)}
         if value is None:
             entry['value'] = None
+        if field == 'task_context_patch' and isinstance(value, dict):
+            entry['non_empty_keys'] = sorted(k for k, v in value.items() if v)
         if field == 'action' and isinstance(value, str) and value in ('answer', 'call_tool', 'delegate', 'write_draft'):
             entry['value'] = value
         if field in ('reuse_previous_results', 'answer_dependencies') and isinstance(value, list):

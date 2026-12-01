@@ -9,7 +9,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.List;
 import java.util.Map;
-@Component @ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="true")
+@Component @ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="true",matchIfMissing=true)
 public class AuthStateClient {
     private final RestClient client;private final String key;
     public AuthStateClient(@Value("${easyjob.auth.base-url}")String url,@Value("${easyjob.auth.service-key}")String key){JdkClientHttpRequestFactory factory=new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).followRedirects(HttpClient.Redirect.NEVER).build());factory.setReadTimeout(Duration.ofSeconds(2));client=RestClient.builder().baseUrl(url).requestFactory(factory).build();this.key=key;}

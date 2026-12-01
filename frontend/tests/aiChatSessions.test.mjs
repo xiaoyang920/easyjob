@@ -45,6 +45,12 @@ test('real chat component switches, receives parallel replies, resumes and cance
   await writeFile(sidebarPath, ts.transpileModule(sidebarScript, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
   }).outputText)
+  const modelsPath = fileURLToPath(new URL(`.chat-models-qa-${process.pid}.mjs`, import.meta.url))
+  const modelsScript = (await readFile(new URL('../src/composables/useChatModels.ts', import.meta.url), 'utf8'))
+    .replace(/^import request from ['"]@\/utils\/request['"]\s*$/m, 'const request = globalThis.__chatQa.request')
+  await writeFile(modelsPath, ts.transpileModule(modelsScript, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
+  }).outputText)
   const streams = [], calls = [], notices = [], histories = new Map()
   let recovering = false
   const encoder = new TextEncoder()
@@ -81,6 +87,7 @@ test('real chat component switches, receives parallel replies, resumes and cance
     request:{
       async get(url, options) {
         calls.push(['get',url])
+        if(url==='/agent/models') return {code:200,data:{models:[{provider:'deepseek',label:'DeepSeek'}],defaultProvider:'deepseek'}}
         if(url==='/agent/library') return {code:200,data:{rows:options.params.scope==='general'?chats:[],total:options.params.scope==='general'?chats.length:0}}
         if(url==='/agent/conversations') return {code:200,data:options.params.scope==='general'?chats:[]}
         if(url.endsWith('/messages')) return {code:200,data:histories.get(url.split('/')[3]) || []}
@@ -111,6 +118,7 @@ test('real chat component switches, receives parallel replies, resumes and cance
   script = script.replace(/^import .* from ['"]@\/utils\/request['"]\s*$/gm, 'const request=globalThis.__chatQa.request')
   script = script.replace(/^import .* from ['"]@\/utils\/authSession['"]\s*$/gm, 'const authenticatedFetch=globalThis.__chatQa.fetch')
   script = script.replace(/^import .* from ['"]@\/utils\/aiRuns['"]\s*$/gm, 'const aiConversationStatus=()=>"", aiRunItems={value:[]}, isAiRunRead=()=>false, markAiRunRead=()=>{}, setViewedAiConversation=()=>{}, trackAiRun=()=>{}, refreshAiRuns=async()=>{}')
+  script = script.replace(/from ['"]@\/composables\/useChatModels['"]/, `from '${pathToFileURL(modelsPath).href}'`)
   script = script.replace(/from ['"](@\/[^'"]+|\.\.\/[^'"]+)['"]/g, (_,name) => {
     const file = name.startsWith('@/') ? path.resolve(path.dirname(source),'../',name.slice(2)) : path.resolve(path.dirname(source),name)
     return `from '${pathToFileURL(file+'.ts').href}'`
@@ -264,6 +272,7 @@ test('real chat component switches, receives parallel replies, resumes and cance
     await unlink(modulePath)
     await unlink(editorPath)
     await unlink(sidebarPath)
+    await unlink(modelsPath)
     dom.window.close()
     delete globalThis.__chatQa
   }

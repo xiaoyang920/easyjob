@@ -28,13 +28,9 @@ def main():
         if env.get("MYSQL_HOST", "localhost") not in {"localhost", "127.0.0.1", "::1"}:
             parser.error("--mysql only permits a local/disposable MySQL instance")
         env["EASYJOB_INTERACTION_DB_TEST"] = "1"
-    if os.name == "nt" and Path("D:/jdk").is_dir():
-        env["JAVA_HOME"] = "D:/jdk"
-    maven = shutil.which("mvn") or shutil.which("mvn.cmd")
-    if not maven:
-        bundled = Path("D:/IntelliJ IDEA Community Edition 2025.1.3/plugins/maven/lib/maven3/bin/mvn.cmd")
-        if bundled.is_file():
-            maven = str(bundled)
+    if env.get("EASYJOB_JAVA_HOME"):
+        env["JAVA_HOME"] = env["EASYJOB_JAVA_HOME"]
+    maven = env.get("EASYJOB_MAVEN") or shutil.which("mvn") or shutil.which("mvn.cmd")
     if not maven:
         parser.error("Maven not found; add mvn to PATH")
     tests = ["ArticleInteractionTests", "ArticleChunkIndexTests", "InteractionProjectionTests",
@@ -44,9 +40,10 @@ def main():
     log = root / "temp/article-interaction-check.log"
     log.parent.mkdir(exist_ok=True)
     with log.open("w", encoding="utf-8") as output:
-        result = subprocess.run([maven, "-q", "-Deasyjob.build.directory=target/interaction-validated",
+        result = subprocess.run([maven, "-q", "-pl", "services/blog-service", "-am",
+                                 "-Dsurefire.failIfNoSpecifiedTests=false", "-Deasyjob.build.directory=target/interaction-validated",
                                  "-Dtest=" + ",".join(tests), "test"],
-                                cwd=root / "services/blog-service", env=env, stdout=output, stderr=subprocess.STDOUT)
+                                cwd=root, env=env, stdout=output, stderr=subprocess.STDOUT)
     if result.returncode:
         print(f"Interaction regression failed; inspect {log}")
         return result.returncode

@@ -63,7 +63,12 @@ for (const mobile of [false, true]) test(`article chatroom stays above quote mar
   await page.routeWebSocket(/\/ws\/article/, socket => {
     socket.onMessage(raw => {
       const payload = JSON.parse(String(raw))
-      if (payload.type === 'article_chat_message') socket.send(JSON.stringify({ ...payload, userId: '7', nickName: '测试读者', timestamp: Date.now() }))
+      if (payload.type === 'article_chat_message') {
+        socket.send('{')
+        socket.send('null')
+        socket.send(JSON.stringify({ ...payload, articleId: '9999', content: '其他文章的消息' }))
+        socket.send(JSON.stringify({ ...payload, userId: '7', nickName: '测试读者', timestamp: Date.now() }))
+      }
     })
   })
   const state = await fixture(page)

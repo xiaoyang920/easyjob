@@ -21,6 +21,10 @@ class AgentState(TypedDict):
     article_context: dict
     editor_context: dict
     browser_session_id: str
+    browser_on_demand: bool
+    browser_request: dict | None
+    browser_authorization: dict
+    browser_denied_origins: list[str]
     browser_resume_context: dict
     browser_resumed_pause_id: str
     approximate_location: NotRequired[str]

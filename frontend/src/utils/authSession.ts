@@ -59,6 +59,13 @@ export async function recoverAccessToken(rejected: string | null, user: string |
   return ensureAccessToken(true)
 }
 
+export function openAuthenticatedSocket(path: '/ws/article' | '/ws/chat', token: string) {
+  const url = new URL(path, window.location.href)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  const credential = btoa(token).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  return new WebSocket(url, ['easyjob-v1', `easyjob-bearer.${credential}`])
+}
+
 /** Replay only a rejected handshake, never restart an already-open SSE stream. */
 export async function authenticatedFetch(url: string, init: RequestInit) {
   const user = localStorage.getItem('userId')

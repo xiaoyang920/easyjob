@@ -3,8 +3,17 @@ server:
   address: ${SEARCH_INDEX_BIND:127.0.0.1}
   shutdown: graceful
 spring:
+  http:
+    client:
+      connect-timeout: ${EMBEDDING_CONNECT_TIMEOUT:3s}
+      read-timeout: ${EMBEDDING_READ_TIMEOUT:15s}
   application:
     name: easyjob-search-index
+  cloud:
+    nacos:
+      discovery:
+        register-enabled: false
+        graceful-shutdown-wait-time: 0
   lifecycle:
     timeout-per-shutdown-phase: 135s
   datasource:
@@ -16,6 +25,8 @@ spring:
       minimum-idle: 0
   elasticsearch:
     uris: ${SPRING_ELASTICSEARCH_URIS:http://${ES_HOST:localhost}:${ES_PORT:9200}}
+    username: ${ES_USERNAME:}
+    password: ${ES_PASSWORD:}
   data:
     redis:
       host: ${REDIS_HOST:localhost}

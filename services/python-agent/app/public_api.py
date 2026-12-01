@@ -1,4 +1,5 @@
 """Browser API contract. Calls Agent application functions locally, never Java's proxy."""
+import logging
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -10,7 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, StreamingResponse
 
-from app.config import THINKING_LEVELS, ThinkingLevel, available_chat_models, settings, ModelProvider
+from app.config import (
+    GEMINI_PROVIDERS, THINKING_LEVELS, ModelProvider, ThinkingLevel, available_chat_models,
+    gemini_default_thinking_level, settings,
+)
 from app.models.draft import EditedDraft
 from app.security.principal import Principal
 from app.security.stream_sessions import sessions, guarded_frames
@@ -18,6 +22,8 @@ from app.services.editor_tools import EditorSnapshot
 from app.services.writing_conversations import WritingContext
 from app.services.memory_management import ProfileEdit, RecordEdit
 from app.services.browser_control import ID as BROWSER_ID, browser, extension_id
+
+log = logging.getLogger(__name__)
 
 
 def camel(value):
@@ -38,6 +44,7 @@ class ChatInput(Input):
     editor_context: EditorSnapshot | None = None
     writing_context: WritingContext | None = None
     browser_session_id: str | None = Field(default=None, pattern=BROWSER_ID)
+    browser_on_demand: bool = False
     model_provider: ModelProvider | None = None
     thinking_level: ThinkingLevel | None = None
     mode: str | None = None  # Kept for existing clients; execution is selected by the Agent.
@@ -60,6 +67,10 @@ class BrowserResume(Input):
     conversation_id: int = Field(gt=0, lt=2**63)
     run_id: UUID
     pause_id: UUID
+
+
+class BrowserAuthorization(BrowserResume):
+    decision: Literal['allow', 'deny']
 
 
 class ConversationEdit(Input):
@@ -151,8 +162,8 @@ def router(application):
             {
                 'provider': provider,
                 'label': label,
-                'thinkingLevels': list(THINKING_LEVELS) if provider == 'gemini' else [],
-                'defaultThinkingLevel': settings.GEMINI_THINKING_LEVEL if provider == 'gemini' else None,
+                'thinkingLevels': list(THINKING_LEVELS) if provider in GEMINI_PROVIDERS else [],
+                'defaultThinkingLevel': gemini_default_thinking_level(provider) if provider in GEMINI_PROVIDERS else None,
             }
             for provider, label in models.items()
         ]})
@@ -192,6 +203,15 @@ def router(application):
     @api.post('/browser/resume/stream')
     async def browser_resume(body: BrowserResume, request: Request, user: User):
         response = await application.browser_resume_stream(body, request.state.gateway_identity)
+        return stream(response, request)
+
+    @api.post('/browser/authorization/ticket')
+    async def browser_authorization_ticket(body: BrowserResume, request: Request, user: User):
+        return success(await application.run_service.browser_authorization_ticket(body, request.state.gateway_identity))
+
+    @api.post('/browser/authorization/stream')
+    async def browser_authorization(body: BrowserAuthorization, request: Request, user: User):
+        response = await application.browser_authorization_stream(body, request.state.gateway_identity)
         return stream(response, request)
 
     @api.post('/chat')
@@ -351,6 +371,11 @@ def install(app, application):
             if isinstance(exc, StarletteHTTPException):
                 return await http_exception_handler(request, exc)
         status = exc.status_code if isinstance(exc, StarletteHTTPException) else 422 if isinstance(exc, (ValidationError, RequestValidationError)) else 503
+        if status >= 500:
+            route = request.scope.get('route')
+            log.warning('agent_api_failed method=%s route=%s status=%s error=%s trace=%s', request.method,
+                        getattr(route, 'path', '-'), status, type(exc).__name__,
+                        getattr(request.state, 'gateway_trace_id', None))
         message = str(exc.detail) if isinstance(exc, StarletteHTTPException) and status < 500 else (
             '请求参数无效，请检查后重试' if status == 422 else '智能助手服务暂时不可用，请稍后重试')
         return JSONResponse({'status': 'error', 'code': status, 'message': message, 'data': None}, status_code=status)

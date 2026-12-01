@@ -151,10 +151,7 @@ public class ArticleCommentServiceImpl extends ServiceImpl<ArticleCommentMapper,
     private int safePage(Integer page) { return page == null ? 1 : Math.max(1,page); }
     private int safeSize(Integer size) { return size == null ? 20 : Math.max(1,Math.min(50,size)); }
     private Article requireReadable(Article article) {
-        if(article == null || !Integer.valueOf(1).equals(article.getStatus()) || Integer.valueOf(1).equals(article.getDeleted()))
-            throw new BusinessException(404,"文章不存在或不可访问");
-        if(!access.canRead(UserContext.getUserId(),article.getUserId(),article.getRequiredLevel() == null ? 0 : article.getRequiredLevel()))
-            throw new BusinessException(403,"尚未达到文章阅读等级");
+        access.requireReadablePublished(article, UserContext.getUserId());
         return article;
     }
     /**
@@ -389,6 +386,12 @@ public class ArticleCommentServiceImpl extends ServiceImpl<ArticleCommentMapper,
     @Transactional
     public CommentActionVO action(Long commentId, CommentActionDTO commentActionDTO) {
         Long userId = UserContext.getUserId();
+        if (userId == null) throw new BusinessException(401, "请先登录");
+        ArticleComment comment = articleCommentMapper.selectById(commentId);
+        if (comment == null || !Integer.valueOf(0).equals(comment.getStatus())) {
+            throw new BusinessException(404, "评论不存在");
+        }
+        Article article = requireReadable(articleMapper.selectById(comment.getArticleId()));
 
         // 1. 查询当前用户对该评论的已有操作
         UserAction existLike = userActionMapper.selectOne(
@@ -426,8 +429,8 @@ public class ArticleCommentServiceImpl extends ServiceImpl<ArticleCommentMapper,
                 newLike.setActionType(ActionTypeEnum.COMMENT_LIKE.getCode());
                 newLike.setCommentId(commentId);
                 newLike.setUserId(userId);
-                newLike.setArticleId(commentActionDTO.getArticleId());
-                newLike.setArticleUserId(commentActionDTO.getArticleUserId());
+                newLike.setArticleId(article.getArticleId());
+                newLike.setArticleUserId(article.getUserId());
                 newLike.setActionCount(1);
                 newLike.setActionTime(LocalDateTime.now());
                 userActionMapper.insert(newLike);
@@ -455,8 +458,8 @@ public class ArticleCommentServiceImpl extends ServiceImpl<ArticleCommentMapper,
                 newDislike.setActionType(ActionTypeEnum.COMMENT_DISLIKE.getCode());
                 newDislike.setCommentId(commentId);
                 newDislike.setUserId(userId);
-                newDislike.setArticleId(commentActionDTO.getArticleId());
-                newDislike.setArticleUserId(commentActionDTO.getArticleUserId());
+                newDislike.setArticleId(article.getArticleId());
+                newDislike.setArticleUserId(article.getUserId());
                 newDislike.setActionCount(1);
                 newDislike.setActionTime(LocalDateTime.now());
                 userActionMapper.insert(newDislike);
@@ -468,13 +471,13 @@ public class ArticleCommentServiceImpl extends ServiceImpl<ArticleCommentMapper,
         }
 
         // 4. 查询最新的点赞数
-        ArticleComment comment = articleCommentMapper.selectById(commentId);
-        Integer likeCount = comment != null ? comment.getLikeCount() : 0;
+        ArticleComment updated = articleCommentMapper.selectById(commentId);
+        Integer likeCount = updated != null ? updated.getLikeCount() : 0;
 
-        if(hasLiked&&comment!=null){
+        if(hasLiked&&updated!=null){
             User liker = userMapper.selectById(userId);
             // 查文章标题（通知列表需要，冗余存）
-            com.easyjob.entity.Article articleForNotify = articleMapper.selectById(comment.getArticleId());
+            com.easyjob.entity.Article articleForNotify = article;
             notificationService.send(NotificationMessage.builder()
                     .userId(comment.getUserId())
                     .senderId(userId)

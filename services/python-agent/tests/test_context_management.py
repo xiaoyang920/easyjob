@@ -169,6 +169,35 @@ class ContextViewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             TaskContextPatch.model_validate({'completed_items': ['已保存']})
 
+    def test_task_context_patch_updates_only_the_supplied_lists(self):
+        state = create_initial_state(7, '问下豆包呢', [])
+        state['task_context'] = {
+            'version': 1,
+            'active_requirements': [],
+            'revoked_requirements': [],
+            'decisions': [],
+            'pending_items': [{'text': '确认豆包回答', 'confirmation': 'agent_proposal'}],
+            'open_questions': [{'text': '是否需要对比结论', 'confirmation': 'agent_proposal'}],
+        }
+        empty = TaskContextPatch()
+        self.assertTrue(empty.is_empty())
+        for patch in (empty, TaskContextPatch(goal_quote='问下豆包呢'),
+                      TaskContextPatch(pending_items=None, open_questions=None)):
+            with self.subTest(patch=patch):
+                # Exercise the JSON defaults used by the model and persisted decisions.
+                restored = TaskContextPatch.model_validate_json(patch.model_dump_json())
+                updated = update_task_context(state, restored)
+                for key in ('pending_items', 'open_questions'):
+                    self.assertEqual(updated[key], state['task_context'][key])
+
+        for key, other in (('pending_items', 'open_questions'), ('open_questions', 'pending_items')):
+            with self.subTest(clear=key):
+                patch = TaskContextPatch.model_validate({key: []})
+                self.assertFalse(patch.is_empty())
+                updated = update_task_context(state, patch)
+                self.assertEqual(updated[key], [])
+                self.assertEqual(updated[other], state['task_context'][other])
+
 
 class ContextReadersTests(unittest.IsolatedAsyncioTestCase):
     async def test_current_user_and_task_requirements_reach_the_delivery_auditor(self):

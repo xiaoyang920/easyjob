@@ -20,7 +20,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.OutputStream;
 
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={
-    "spring.cloud.consul.enabled=false","spring.cloud.consul.discovery.enabled=false",
+    "easyjob.auth.enabled=false",
+    "spring.cloud.nacos.discovery.enabled=false",
     "easyjob.jwt.secret-key="+EdgeFilterTests.SECRET})
 class ForwardingTests {
     @org.junit.jupiter.api.AfterAll static void closeUpstream() { upstream.stop(0); }
@@ -54,9 +55,9 @@ class ForwardingTests {
         } catch(Exception e){throw new ExceptionInInitializerError(e);}
     }
     @DynamicPropertySource static void routes(DynamicPropertyRegistry props) {
-        props.add("spring.cloud.gateway.routes[0].id",()->"test-upstream");
-        props.add("spring.cloud.gateway.routes[0].uri",()->"http://127.0.0.1:"+upstream.getAddress().getPort());
-        props.add("spring.cloud.gateway.routes[0].predicates[0]",()->"Path=/api/**");
+        props.add("spring.cloud.gateway.server.webflux.routes[0].id",()->"test-upstream");
+        props.add("spring.cloud.gateway.server.webflux.routes[0].uri",()->"http://127.0.0.1:"+upstream.getAddress().getPort());
+        props.add("spring.cloud.gateway.server.webflux.routes[0].predicates[0]",()->"Path=/api/**");
     }
     @SuppressWarnings("unchecked") void allow() { when(redis.execute(any(),anyList(),anyList())).thenReturn((Flux)Flux.just(1L)); }
     @Test void firstSseFrameArrivesBeforeUpstreamFinishes() {

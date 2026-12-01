@@ -62,6 +62,13 @@ def message_instant(value):
     return instant(value) if value.tzinfo else value - timedelta(hours=8)
 
 
+def _database_time_as_utc(column):
+    # UNIX_TIMESTAMP interprets DATETIME in the active session zone, including SYSTEM.
+    # Build a UTC DATETIME from that epoch without resolving a named zone a second time.
+    return (f"TIMESTAMPADD(MICROSECOND, CAST(UNIX_TIMESTAMP({column}) * 1000000 AS SIGNED), "
+            "CAST('1970-01-01 00:00:00.000000' AS DATETIME(6)))")
+
+
 def project_history(history, runs, frames, events):
     """Restore committed replies' activity and insert failed turns at their input."""
     by_index = {}
@@ -161,7 +168,7 @@ class RunHistory:
         # Creation columns default to CURRENT_TIMESTAMP in the DB session's
         # timezone; lifecycle updates explicitly use UTC_TIMESTAMP. Do not label
         # local creation times as UTC or subtract them from UTC finish times.
-        started = "CONVERT_TZ(r.created_at,@@session.time_zone,'+00:00')"
+        started = _database_time_as_utc('r.created_at')
         if turn_ids is not None:
             if not turn_ids:
                 return messages
@@ -205,7 +212,7 @@ class RunHistory:
             ('agent_stream_frame', frames, 'e.run_id,e.data', "AND e.data LIKE 'data:__AGENT_EVENT__:%'"),
             ('agent_run_event', events, 'e.run_id,e.node,e.status', '')]:
             rows = await self.db.fetch_all(f'''SELECT {fields},
-                CONVERT_TZ(e.created_at,@@session.time_zone,'+00:00') AS created_at
+                {_database_time_as_utc('e.created_at')} AS created_at
                 FROM {table} e JOIN agent_run r ON r.run_id=e.run_id
                 WHERE r.conversation_id=:cid AND r.user_id=:uid
                 AND e.run_id IN ({keys}) {condition} ORDER BY e.event_id''', {'cid': cid, 'uid': uid, **selected})
@@ -215,7 +222,7 @@ class RunHistory:
         return project_history(messages, runs, frames, events)
 
     async def previous(self, cid, uid, current_run):
-        row = await self.db.fetch_one('''SELECT r.* FROM agent_run r
+        row = await self.db.fetch_one(f'''SELECT r.*,{_database_time_as_utc('r.created_at')} AS created_at_utc FROM agent_run r
             JOIN ai_conversation c ON c.conversation_id=r.conversation_id
             WHERE r.conversation_id=:cid AND r.user_id=:uid AND c.user_id=:uid AND c.status=1 AND r.run_id<>:rid
             ORDER BY r.created_at DESC,r.run_id DESC LIMIT 1''', {'cid': cid, 'uid': uid, 'rid': current_run})
@@ -260,7 +267,7 @@ class RunHistory:
             # Live public queries and web evidence are snapshots, not fresh
             # reads. Preserve the original age across repeated continuations.
             # Recovery refreshes updated_at; it must not refresh source age.
-            source_time = result.get('source_run_updated_at') or run['created_at']
+            source_time = result.get('source_run_updated_at') or run.get('created_at_utc') or run['created_at']
             time_sensitive = result.get('kind') == 'tool' or any(c.get('url') and not c.get('articleId') for c in citations)
             if time_sensitive and instant(source_time) < datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=1):
                 unavailable.append(tid)

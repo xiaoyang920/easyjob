@@ -187,6 +187,7 @@ CREATE TABLE `article_info` (
   `view_count` int DEFAULT '0' COMMENT '浏览次数',
   `like_count` int DEFAULT '0' COMMENT '点赞数',
   `collect_count` int DEFAULT '0' COMMENT '收藏数',
+  `coin_count` int NOT NULL DEFAULT 0 COMMENT '获投硬币总数',
   `comment_count` int DEFAULT '0' COMMENT '评论数',
   `share_count` int DEFAULT '0' COMMENT '分享数',
   `status` tinyint DEFAULT '0' COMMENT '状态：0-草稿 1-已发布 2-已下架 3-审核中',
@@ -262,8 +263,7 @@ CREATE TABLE `article_tag` (
   `create_time` datetime DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   PRIMARY KEY (`tag_id`),
   UNIQUE KEY `tag_name` (`tag_name`),
-  KEY `idx_use_count` (`use_count` DESC),
-  KEY `idx_tag_name` (`tag_name`)
+  KEY `idx_use_count` (`use_count` DESC)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='文章标签表';
 
 CREATE TABLE `article_tag_relation` (
@@ -273,7 +273,6 @@ CREATE TABLE `article_tag_relation` (
   `create_time` datetime DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_article_tag` (`article_id`,`tag_id`),
-  KEY `idx_article_id` (`article_id`),
   KEY `idx_tag_id` (`tag_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='文章标签关联表';
 
@@ -491,7 +490,7 @@ CREATE TABLE `user_info` (
   `person_introduction` varchar(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '个人简介',
   `join_time` datetime NOT NULL COMMENT '加入日期',
   `last_login_time` datetime DEFAULT NULL COMMENT '最后登录时间',
-  `last_login_ip` varchar(15) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '最后登录ip',
+  `last_login_ip` varchar(45) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '最后登录ip',
   `status` tinyint(1) NOT NULL DEFAULT '1' COMMENT '0.禁用 2.正常',
   `article_count` int DEFAULT '0' COMMENT '文章数',
   `follower_count` int DEFAULT '0' COMMENT '粉丝数',

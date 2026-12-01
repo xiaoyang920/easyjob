@@ -8,33 +8,37 @@
     <ContentState v-else-if="loadError" kind="error" title="空间装扮暂时无法加载" :description="loadError" @retry="load" />
     <div v-else-if="catalog" class="customization-layout">
       <section class="customization-preview" aria-label="空间预览">
-        <div class="preview-card">
-          <SpaceBanner :url="previewUrl" v-model:position="framing.y" v-model:x="framing.x"
-            :ratio="framing.ratio" :editable="!busy" />
-          <div class="preview-profile">
-            <SpaceAvatar class="preview-avatar" :src="profile?.avatar" :name="profile?.nickName"
-              :pendant-url="pendantImage(previewArtwork(avatarPendantSlot))" />
-            <h2>{{ profile?.nickName || '我的空间' }}</h2>
-            <p v-if="profile?.personIntroduction">{{ profile.personIntroduction }}</p>
+        <div class="preview-main">
+          <div class="preview-card">
+            <SpaceBanner :url="previewUrl" v-model:position="framing.y" v-model:x="framing.x"
+              :ratio="framing.ratio" :editable="!busy" />
+            <div class="preview-profile">
+              <SpaceAvatar class="preview-avatar" :src="profile?.avatar" :name="profile?.nickName"
+                :pendant-url="pendantImage(previewArtwork(avatarPendantSlot))" />
+              <h2>{{ profile?.nickName || '我的空间' }}</h2>
+              <p v-if="profile?.personIntroduction">{{ profile.personIntroduction }}</p>
+            </div>
+          </div>
+          <div v-if="previewUrl" class="position-row">
+            <label for="space-banner-ratio">头图比例</label>
+            <select id="space-banner-ratio" v-model="framing.ratio" :disabled="!!busy">
+              <option v-for="ratio in spaceBannerRatios" :key="ratio" :value="ratio">{{ ratio }}</option>
+            </select>
+            <label for="space-banner-x">头图横向位置</label>
+            <input id="space-banner-x" v-model.number="framing.x" type="range" min="0" max="100" :disabled="!!busy">
+            <label for="space-banner-position">头图纵向位置</label>
+            <input id="space-banner-position" v-model.number="framing.y" type="range" min="0" max="100" :disabled="!!busy">
+            <button type="button" :disabled="!!busy || !framingChanged" @click="savePosition">保存位置</button>
           </div>
         </div>
-        <div v-if="previewUrl" class="position-row">
-          <label for="space-banner-ratio">头图比例</label>
-          <select id="space-banner-ratio" v-model="framing.ratio" :disabled="!!busy">
-            <option v-for="ratio in spaceBannerRatios" :key="ratio" :value="ratio">{{ ratio }}</option>
-          </select>
-          <label for="space-banner-x">头图横向位置</label>
-          <input id="space-banner-x" v-model.number="framing.x" type="range" min="0" max="100" :disabled="!!busy">
-          <label for="space-banner-position">头图纵向位置</label>
-          <input id="space-banner-position" v-model.number="framing.y" type="range" min="0" max="100" :disabled="!!busy">
-          <button type="button" :disabled="!!busy || !framingChanged" @click="savePosition">保存位置</button>
-        </div>
-        <BubblePreview v-if="wearableSlots.includes(chatBubbleSlot)" class="preview-bubbles" :bubble="previewArtwork(chatBubbleSlot)" />
-        <div v-if="wearableSlots.includes(spaceIconsSlot)" class="preview-icons" aria-label="图标包预览">
-          <span v-for="icon in decorationSlots[spaceIconsSlot]?.images" :key="icon.key" class="preview-icon">
-            <SpaceIcon :pack="previewArtwork(spaceIconsSlot)" :name="icon.key"><span class="icon-default" aria-hidden="true">·</span></SpaceIcon>
-            {{ icon.label }}
-          </span>
+        <div v-if="wearableSlots.includes(chatBubbleSlot) || wearableSlots.includes(spaceIconsSlot)" class="preview-side">
+          <BubblePreview v-if="wearableSlots.includes(chatBubbleSlot)" class="preview-bubbles" :bubble="previewArtwork(chatBubbleSlot)" />
+          <div v-if="wearableSlots.includes(spaceIconsSlot)" class="preview-icons" aria-label="图标包预览">
+            <span v-for="icon in decorationSlots[spaceIconsSlot]?.images" :key="icon.key" class="preview-icon">
+              <SpaceIcon :pack="previewArtwork(spaceIconsSlot)" :name="icon.key"><span class="icon-default" aria-hidden="true">·</span></SpaceIcon>
+              {{ icon.label }}
+            </span>
+          </div>
         </div>
       </section>
       <aside class="customization-options">
@@ -98,7 +102,6 @@
         </section>
       </aside>
     </div>
-    <p v-if="message" class="customization-feedback" role="status">{{ message }}</p>
   </main>
 </template>
 
@@ -113,7 +116,7 @@ import BubblePreview from '@/components/BubblePreview.vue'
 import SpaceIcon from '@/components/SpaceIcon.vue'
 import { rememberPendant } from '@/utils/pendantDirectory'
 import { rememberSiteIconPack } from '@/utils/siteIconPack'
-import { errorMessage } from '@/utils/feedback'
+import { errorMessage, notify } from '@/utils/feedback'
 import request from '@/utils/request'
 import { uploadFile } from '@/utils/upload'
 import { artworkCover, avatarPendantSlot, bannerView, chatBubbleSlot, decorationSlots, pendantImage, readySlotKeys,
@@ -129,7 +132,6 @@ const uploadProgress = ref(0)
 const loading = ref(false)
 const loadError = ref('')
 const busy = ref('')
-const message = ref('')
 const review = ref<BannerReview | null>(null)
 const privateImage = ref('')
 const previewError = ref('')
@@ -237,12 +239,11 @@ async function load() {
 async function change(action: string, work: () => Promise<void>, success: string) {
   if (busy.value) return
   busy.value = action
-  message.value = ''
   try {
     await work()
-    message.value = success
+    notify.success(success)
   } catch (error) {
-    message.value = errorMessage(error, '操作失败，请重试')
+    notify.error(errorMessage(error, '操作失败，请重试'))
   } finally {
     busy.value = ''
   }
@@ -269,7 +270,7 @@ async function uploadBanner(event: Event) {
   const file = input.files?.[0]
   input.value = ''
   if (!file || !catalog.value) return
-  if (file.size > 15 * 1024 * 1024) { message.value = '图片不能超过 15 MB'; return }
+  if (file.size > 15 * 1024 * 1024) { notify.warning('图片不能超过 15 MB'); return }
   uploadProgress.value = 0
   await change('upload', async () => {
     const result = await uploadFile<BannerReview>({ url: '/file/upload-space-banner', file, onProgress: progress => { uploadProgress.value = progress } })
@@ -319,7 +320,9 @@ onUnmounted(() => { disposed = true; clearPrivateImage() })
 .space-customization { max-width: 1200px; margin: auto; min-height: 100vh; padding: 110px 28px 48px; }
 .customization-heading a { color: var(--ej-muted); font-size: 14px; }
 .customization-heading h1 { margin: 10px 0 24px; font-size: clamp(34px, 5vw, 52px); letter-spacing: -.045em; }
-.customization-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); gap: 24px; align-items: start; }
+.customization-layout { display: grid; gap: 28px; }
+.customization-preview { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); gap: 20px; align-items: start; }
+.preview-main, .preview-side { display: grid; gap: 16px; min-width: 0; }
 .preview-card, .customization-options section, .position-row { background: var(--ej-surface); border: 1px solid var(--ej-ink); border-radius: 20px; box-shadow: var(--ej-shadow); }
 .preview-card { overflow: hidden; }
 .preview-profile { position: relative; padding: 0 24px 24px; }
@@ -328,7 +331,7 @@ onUnmounted(() => { disposed = true; clearPrivateImage() })
 .preview-avatar.with-pendant { margin-bottom: 24px; }
 .preview-profile h2 { margin: 12px 0 8px; }
 .preview-profile p { margin: 0 0 12px; color: var(--ej-muted); overflow-wrap: anywhere; }
-.customization-options { display: grid; gap: 24px; }
+.customization-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; align-items: start; }
 .customization-options section, .position-row { padding: 20px; }
 .customization-options h2 { margin: 0 0 12px; font-size: 19px; }
 .customization-options p { color: var(--ej-muted); font-size: 13px; margin: 0 0 14px; line-height: 1.5; }
@@ -341,7 +344,7 @@ onUnmounted(() => { disposed = true; clearPrivateImage() })
 .artwork-options button[aria-pressed=true] small { color: var(--ej-body); }
 .artwork-thumb { flex: none; width: 40px; height: 40px; object-fit: contain; }
 .artwork-thumb.empty { border: 1px dashed var(--ej-line); border-radius: 50%; }
-.position-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; margin-top: 16px; }
+.position-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
 .position-row input { width: 100%; accent-color: var(--ej-accent); }
 .position-row button { grid-column: 1 / -1; justify-self: start; }
 .position-row select {
@@ -368,16 +371,18 @@ onUnmounted(() => { disposed = true; clearPrivateImage() })
 .banner-file input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 .banner-file:has(input:disabled) span { opacity: .55; cursor: default; }
 .remove-banner { margin-top: 12px; }
-.preview-bubbles { margin-top: 16px; }
-.preview-icons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.preview-icons { display: flex; flex-wrap: wrap; gap: 8px; }
 .preview-icon { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 1px solid var(--ej-line); border-radius: 999px; background: var(--ej-surface); color: var(--ej-ink); font-size: 13px; }
 .icon-default { display: inline-grid; place-items: center; width: 1.25em; color: var(--ej-muted); }
 .collection-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .collection-row div { display: grid; gap: 2px; }
 .collection-row small { color: var(--ej-muted); font-size: 12px; }
-.customization-feedback { margin: 18px 0; color: var(--ej-ink); }
+@media (max-width: 900px) {
+  .customization-preview { grid-template-columns: 1fr; }
+}
 @media (max-width: 760px) {
   .space-customization { padding: 86px 16px 32px; }
-  .customization-layout { grid-template-columns: 1fr; gap: 16px; }
+  .customization-layout { gap: 20px; }
+  .customization-options { grid-template-columns: 1fr; gap: 16px; }
 }
 </style>

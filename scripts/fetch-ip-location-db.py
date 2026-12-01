@@ -1,4 +1,5 @@
-"""Install the pinned ip2region databases in the ignored local runtime directory."""
+"""Install the checksum-verified ip2region databases."""
+import argparse
 from hashlib import file_digest
 from pathlib import Path
 from shutil import copyfileobj
@@ -40,4 +41,7 @@ def install(directory):
 
 
 if __name__ == '__main__':
-    install(Path(__file__).resolve().parents[1] / 'temp' / 'ip-location')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path,
+                        default=Path(__file__).resolve().parents[1] / 'temp' / 'ip-location')
+    install(parser.parse_args().output)

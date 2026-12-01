@@ -8,7 +8,7 @@
         LIMIT 100
     </select>
     <select id="lockForInteraction" resultType="com.easyjob.entity.Article" useCache="false" flushCache="true">
-        SELECT article_id,user_id,title,status,deleted,like_count,collect_count,coin_count,is_original
+        SELECT article_id,user_id,title,status,deleted,like_count,collect_count,coin_count,is_original,required_level
         FROM article_info WHERE article_id=#{articleId} FOR UPDATE
     </select>
     <select id="selectInteractionCounts" resultType="com.easyjob.entity.Article">

@@ -7,6 +7,7 @@ Elasticsearch 客户端封装
 import logging
 
 from elasticsearch import AsyncElasticsearch
+from app.clients.pool import ClientPool
 
 from app.config import settings
 from app.services.embedding import EmbeddingService
@@ -39,11 +40,23 @@ USER_MEMORIES_MAPPING = {
 }
 
 
+def connect_es(**options):
+    auth = (settings.ES_USERNAME, settings.ES_PASSWORD) if settings.ES_USERNAME else None
+    return AsyncElasticsearch(f"http://{settings.ES_HOST}:{settings.ES_PORT}", basic_auth=auth, **options)
+
+
+es_pool = ClientPool(lambda: connect_es(request_timeout=10), 'close')
+
+
 class BaseEsClient:
-    def __init__(self):
-        self.client = AsyncElasticsearch(
-            hosts=[f"http://{settings.ES_HOST}:{settings.ES_PORT}"]
-        )
+    @property
+    def client(self):
+        override = getattr(self, '_client_override', None)
+        return override if override is not None else es_pool.get()
+
+    @client.setter
+    def client(self, value):
+        self._client_override = value
 
     async def ensure_user_memories_index(self):
         """启动时检查 user_memories 索引，不存在则创建"""

@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage, ChatMessage
 from pydantic import ValidationError
 
 from app import config
-from app.graph.main_agent import BrowserDecision, MainDecision, build_main_messages
+from app.graph.main_agent import BrowserDecision, MainDecision, build_main_messages, decision_budget_schema
 from app.graph.state_factory import create_initial_state
 from app.services.browser_control import BROWSER_TOOLS
 from app.services.decision_contract import parse_decision
@@ -42,6 +42,38 @@ class GeminiProviderTests(unittest.TestCase):
             self.assertEqual(config.active_thinking_level(), 'low')
         self.assertEqual(build.call_args.kwargs['thinking_level'], 'high')
 
+    def test_neon_has_its_own_model_and_keeps_gemini_streaming_schema(self):
+        build = Mock()
+        with patch.multiple(config.settings, GEMINI_API_KEY='offline-fixture', GEMINI_NEON_ENABLED=True,
+                            GEMINI_MODEL='gemini-4-hydrogen', GEMINI_THINKING_LEVEL='medium'), patch.dict(
+                                sys.modules, {'app.services.gemini_model': SimpleNamespace(TracedGemini=build)}):
+            with config.use_llm_provider('gemini-neon'):
+                config.get_llm(max_tokens=512)
+                self.assertEqual(config.settings.ACTIVE_LLM_MODEL, 'gemini-4-neon')
+                self.assertEqual(config.active_thinking_level(), 'low')
+            with config.use_llm_provider('gemini-neon', 'xhigh'):
+                config.get_llm(max_tokens=512)
+        self.assertEqual(build.call_args.kwargs, {'model': 'gemini-4-neon', 'api_key': 'offline-fixture',
+                                                'vertexai': False, 'thinking_level': 'xhigh', 'max_tokens': 512})
+        with config.use_llm_provider('gemini-neon'):
+            messages = build_main_messages(create_initial_state(7, '你好', []))
+        self.assertIn('JSON Schema', messages[0].content)
+
+    def test_neon_opt_in_requires_the_gemini_key(self):
+        adapter = SimpleNamespace()
+        with patch('app.services.gemini_model', adapter, create=True), patch.multiple(
+            config.settings, GEMINI_API_KEY='offline-fixture', GEMINI_NEON_ENABLED=False,
+            GEMINI_MODEL='gemini-4-hydrogen', GEMINI_THINKING_LEVEL='low',
+        ):
+            self.assertIn('gemini', config.available_chat_models())
+            self.assertNotIn('gemini-neon', config.available_chat_models())
+            with config.use_llm_provider('gemini-neon'), self.assertRaisesRegex(ValueError, 'GEMINI_NEON_ENABLED'):
+                config.get_llm()
+            config.settings.GEMINI_NEON_ENABLED = True
+            self.assertEqual(config.available_chat_models()['gemini-neon'], 'Gemini 4 Neon')
+            config.settings.GEMINI_API_KEY = ''
+            self.assertNotIn('gemini-neon', config.available_chat_models())
+
     def test_location_context_uses_standard_roles_on_gemini(self):
         state = create_initial_state(7, '今天天气怎么样', [])
         state['approximate_location'] = '杭州市'
@@ -66,6 +98,20 @@ class GeminiProviderTests(unittest.TestCase):
         self.assertEqual(definitions['KnowledgeArgs']['properties']['query']['type'], 'string')
         self.assertIn('query', definitions['KnowledgeArgs']['required'])
         self.assertNotIn('maxLength', definitions['KnowledgeArgs']['properties']['query'])
+
+    def test_browser_authorization_exposes_24_tools_and_keeps_array_limits_local(self):
+        with config.use_llm_provider('gemini-neon'):
+            schema = decision_budget_schema({'browser_session_id': 'linked'})['function']['parameters']
+        union = next(branch['oneOf'] for branch in schema['properties']['tool_call']['anyOf'] if 'oneOf' in branch)
+        names = {schema['$defs'][branch['$ref'].rsplit('/', 1)[-1]]['properties']['name']['const'] for branch in union}
+        self.assertEqual(len(names), 25)
+        self.assertTrue(BROWSER_TOOLS < names)
+        self.assertNotIn('maxItems', schema['properties']['answer_dependencies'])
+        self.assertNotIn('maxItems', schema['$defs']['EvidenceAssessment']['properties']['selected_ids'])
+        raw = AIMessage(content=json.dumps({'action': 'answer', 'user_reply': '正文',
+                                            'answer_dependencies': [f'tool_{i}' for i in range(33)]}))
+        with self.assertRaises(ValidationError):
+            parse_decision({'raw': raw}, MainDecision, gemini_json=True)
 
     def test_browser_projection_removes_local_constraints_but_keeps_tool_shapes(self):
         schema = gemini_decision_schema(BrowserDecision)

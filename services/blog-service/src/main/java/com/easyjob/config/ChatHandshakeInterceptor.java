@@ -1,4 +1,5 @@
 package com.easyjob.config;
+import com.easyjob.security.SocketCredentials;
 
 import com.easyjob.utils.JwtUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -34,7 +35,8 @@ public class ChatHandshakeInterceptor implements HandshakeInterceptor {
             ServletServerHttpRequest serverHttpRequest = (ServletServerHttpRequest) request;
             Principal identity=(com.easyjob.security.IdentityTokens.Principal)serverHttpRequest.getServletRequest().getAttribute(com.easyjob.security.TrustedGatewayFilter.ATTRIBUTE);
             if(identity!=null){if(identity.anonymous())return false;attributes.put("userId",Long.valueOf(identity.userId()));attributes.put("authSessionId",identity.sid());attributes.put("authPrincipal",identity);return true;}
-            String token = serverHttpRequest.getServletRequest().getParameter("token");
+            String token = jwtUtil.getTokenFromAuthorization(request.getHeaders().getFirst("Authorization"));
+            if (token == null) token = SocketCredentials.bearer(request.getHeaders().getOrEmpty(SocketCredentials.HEADER));
             if(token != null){
                 try{
                     Long userId = jwtUtil.getUserIdFromToken(token);

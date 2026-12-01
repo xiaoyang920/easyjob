@@ -3,7 +3,6 @@ package com.easyjob.service.impl;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.easyjob.component.RedisComponent;
 import com.easyjob.entity.ArticleTag;
-import com.easyjob.entity.ArticleTagRelation;
 import com.easyjob.exception.BusinessException;
 import com.easyjob.mapper.ArticleTagMapper;
 import com.easyjob.mapper.ArticleTagRelationMapper;
@@ -13,12 +12,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 @Service
 public class ArticleTagServiceImpl extends ServiceImpl<ArticleTagMapper, ArticleTag> implements ArticleTagService {
+    private static final int MAX_TAG_RESULTS = 50;
     
     @Autowired
     private ArticleTagMapper articleTagMapper;
@@ -38,7 +38,7 @@ public class ArticleTagServiceImpl extends ServiceImpl<ArticleTagMapper, Article
         if (limit == null || limit <= 0) {
             limit = 10;
         }
-        return articleTagMapper.searchTags(keyword.trim(), limit);
+        return articleTagMapper.searchTags(keyword.trim(), Math.min(limit, MAX_TAG_RESULTS));
     }
     
     @Override
@@ -46,13 +46,13 @@ public class ArticleTagServiceImpl extends ServiceImpl<ArticleTagMapper, Article
         if (limit == null || limit <= 0) {
             limit = 10;
         }
-        //先从Redis缓存中获取
-        List<TagVO> hotTags = redisComponent.getHotTags();
-        if (hotTags != null && !hotTags.isEmpty()) {
+        int size = Math.min(limit, MAX_TAG_RESULTS);
+        List<TagVO> hotTags = redisComponent.getHotTags(size);
+        if (hotTags != null) {
             return hotTags;
         }
-        hotTags = articleTagMapper.getHotTags(limit);
-        redisComponent.saveHotTags(hotTags);
+        hotTags = articleTagMapper.getHotTags(size);
+        redisComponent.saveHotTags(size, hotTags);
         return hotTags;
     }
     
@@ -77,60 +77,18 @@ public class ArticleTagServiceImpl extends ServiceImpl<ArticleTagMapper, Article
             throw new BusinessException("文章ID不能为空");
         }
         
-        // 1. 获取旧的标签ID列表，减少使用次数
-        List<Long> oldTagIds = articleTagRelationMapper.getTagIdsByArticleId(articleId);
-        if (oldTagIds != null && !oldTagIds.isEmpty()) {
-            for (Long tagId : oldTagIds) {
-                articleTagMapper.decreaseUseCount(tagId);
-            }
-        }
-        
-        // 2. 删除旧的关联关系
-        articleTagRelationMapper.deleteByArticleId(articleId);
-        
-        // 3. 如果没有新标签，直接返回
-        if (tagNames == null || tagNames.isEmpty()) {
-            return;
-        }
-        
-        // 4. 处理新标签
-        List<ArticleTagRelation> relations = new ArrayList<>();
-        LocalDateTime now = LocalDateTime.now();
-        
-        for (String tagName : tagNames) {
-            if (tagName == null || tagName.trim().isEmpty()) {
-                continue;
-            }
-            
-            String trimmedTagName = tagName.trim();
-            
-            // 4.1 查询标签是否存在
-            ArticleTag tag = articleTagMapper.selectByTagName(trimmedTagName);
-            
-            // 4.2 不存在则创建
-            if (tag == null) {
-                tag = new ArticleTag();
-                tag.setTagName(trimmedTagName);
-                tag.setUseCount(0);
-                tag.setCreateTime(now);
-                articleTagMapper.insert(tag);
-            }
-            
-            // 4.3 增加使用次数
-            articleTagMapper.increaseUseCount(tag.getTagId());
-            
-            // 4.4 准备关联关系
-            ArticleTagRelation relation = new ArticleTagRelation();
-            relation.setArticleId(articleId);
-            relation.setTagId(tag.getTagId());
-            relation.setCreateTime(now);
-            relations.add(relation);
-        }
-        
-        // 5. 批量插入关联关系
-        if (!relations.isEmpty()) {
-            articleTagRelationMapper.batchInsert(relations);
-        }
+        removeArticleTags(articleId);
+        List<String> names = tagNames == null ? List.of() : tagNames.stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(name -> !name.isEmpty())
+                .distinct()
+                .toList();
+        if (names.isEmpty()) return;
+
+        articleTagMapper.ensureTags(names.stream().sorted().toList());
+        articleTagRelationMapper.insertByTagNames(articleId, names);
+        articleTagMapper.changeArticleTagCounts(articleId, 1);
     }
     
     /**
@@ -144,15 +102,7 @@ public class ArticleTagServiceImpl extends ServiceImpl<ArticleTagMapper, Article
             return;
         }
         
-        // 1. 获取标签ID列表，减少使用次数
-        List<Long> tagIds = articleTagRelationMapper.getTagIdsByArticleId(articleId);
-        if (tagIds != null && !tagIds.isEmpty()) {
-            for (Long tagId : tagIds) {
-                articleTagMapper.decreaseUseCount(tagId);
-            }
-        }
-        
-        // 2. 删除关联关系
+        articleTagMapper.changeArticleTagCounts(articleId, -1);
         articleTagRelationMapper.deleteByArticleId(articleId);
     }
 }

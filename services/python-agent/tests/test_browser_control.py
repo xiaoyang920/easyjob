@@ -1,7 +1,9 @@
 import asyncio
 import json
+import time
 import unittest
 import httpx
+from langchain_core.messages import AIMessage
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -10,10 +12,11 @@ from uuid import uuid4
 from fastapi import HTTPException
 from starlette.websockets import WebSocketDisconnect
 
-from app.config import settings
+from app.config import settings, use_llm_provider
 from app.graph.action_runtime import observe
 from app.graph.main_agent import (ActionContractError, BrowserDecision, MainDecision, decide_main_action,
-                                  preflight_action, valid_backend_boundary, validate_action)
+                                  preflight_action, valid_backend_boundary, validate_action,
+                                  validate_answer_stream_controls)
 from app.graph.state_factory import create_initial_state
 from app.security.delegation import current_identity
 from app.security.stream_sessions import sessions
@@ -99,6 +102,99 @@ class BrowserControlTests(unittest.IsolatedAsyncioTestCase):
         self.broker = BrowserControl()
         self.identity = current_identity.set(IDENTITY)
         self.addCleanup(current_identity.reset, self.identity)
+
+    async def test_scoped_auth_survives_reload_and_resumes_the_original_results_once(self):
+        from langgraph.checkpoint.memory import InMemorySaver
+        from langgraph.types import Command
+        from app.graph.builder import _build_graph
+        from app.services.run_service import RunService, interrupt_payload
+        from app.services.browser_control import Result, browser_request
+
+        for decision, deadline in [('allow', 300), ('deny', 300), ('deny', -1)]:
+            with self.subTest(decision=decision, deadline=deadline):
+                self.broker = BrowserControl()
+                rid = str(uuid4())
+                origin = 'https://task.example'
+                row = {'run_id': rid, 'conversation_id': 10, 'user_id': 7, 'status': 'running',
+                       'execution_token': 'first', 'auth_sid': IDENTITY['sid'], 'result_json': '{}'}
+                repo = SimpleNamespace(get=AsyncMock(side_effect=lambda _: dict(row)),
+                    expire_browser_pause=AsyncMock(), assert_executor=AsyncMock(), bind_admission=AsyncMock(),
+                    fail=AsyncMock())
+                service = RunService(SimpleNamespace(require_owner=AsyncMock()), None, repository=repo)
+
+                async def claim(cid, uid, run, pause):
+                    await asyncio.sleep(0)
+                    self.assertEqual((cid, uid, run, pause), (10, 7, rid, payload['pauseId']))
+                    if row['status'] != 'awaiting_browser_resume':
+                        raise HTTPException(409, 'already claimed')
+                    row.update(status='running', execution_token='second')
+                    return dict(row)
+
+                repo.claim_browser_resume = AsyncMock(side_effect=claim)
+
+                async def main(state):
+                    self.assertEqual(state['task_results']['search']['result'], '站内借期为14天')
+                    if state.get('browser_authorization'):
+                        self.assertEqual(state['browser_authorization']['outcome'],
+                                         'allowed' if decision == 'allow' else 'declined')
+                        if decision == 'allow':
+                            self.assertEqual(self.broker.for_run(state).allowed_origins, {origin})
+                        else:
+                            self.assertFalse(state['browser_session_id'])
+                        return {'main_action': 'answer', 'final_reply': '站内借期为14天'}
+                    return {'main_round': 2, 'main_action': 'request_browser',
+                            'browser_request': browser_request(origin + '/guide', '核对借期')}
+
+                with (patch('app.graph.builder.guard_node', side_effect=lambda _name, fn: fn),
+                      patch('app.graph.builder.main_agent_node', side_effect=main),
+                      patch('app.graph.builder.final_gate', new_callable=AsyncMock, return_value={}),
+                      patch('app.services.browser_control.browser', self.broker),
+                      patch('app.graph.browser_authorization.AUTHORIZATION_SECONDS', deadline),
+                      patch('app.graph.browser_authorization.assert_run', new_callable=AsyncMock),
+                      patch.object(settings, 'BROWSER_EXTENSION_ID', 'a' * 32),
+                      patch('app.services.browser_control.send_action', new_callable=AsyncMock,
+                            return_value=Result(type='result', actionId='a', status='ok')) as send):
+                    graph = _build_graph().compile(checkpointer=InMemorySaver())
+                    config = service.config(row)
+                    await graph.ainvoke({**create_initial_state(7, '先站内搜索再核对网页', []), 'run_id': rid,
+                        'conversation_id': 10, 'browser_on_demand': True, 'llm_provider': 'gemini-neon',
+                        'task_results': {'search': {'status': 'succeeded', 'result': '站内借期为14天'}}}, config)
+                    paused = await graph.aget_state(config)
+                    payload = interrupt_payload(paused)
+                    self.assertEqual(paused.next, ('browser_authorization',))
+                    self.assertEqual(payload['target'], {'origin': origin})
+                    send.assert_not_awaited()
+                    row.update(status='awaiting_browser_resume', result_json=json.dumps({'interrupted': payload}))
+                    self.assertEqual(await service.reconcile_browser_pause(row), row)
+                    repo.expire_browser_pause.assert_not_awaited()
+                    request = SimpleNamespace(conversation_id=10, run_id=rid, pause_id=payload['pauseId'],
+                                              decision=decision)
+                    with self.assertRaises(HTTPException):
+                        await service.prepare_browser_resume(request, IDENTITY, graph, 'wrong-route')
+                    repo.expire_browser_pause.assert_not_awaited()
+                    if deadline < 0:
+                        with self.assertRaises(HTTPException):
+                            await service.browser_authorization_ticket(request, IDENTITY)
+                    if decision == 'allow':
+                        grant = await service.browser_authorization_ticket(request, IDENTITY)
+                        self.assertEqual(await service.browser_authorization_ticket(request, IDENTITY), grant)
+                        link = self.broker.owned(IDENTITY)
+                        self.assertAlmostEqual((time.time() + link.expires - time.monotonic()) * 1000,
+                                               payload['expiresAt'], delta=30)
+                        link.socket = object()
+                        self.assertEqual(link.allowed_origins, set())
+                    outcomes = await asyncio.gather(*(service.prepare_browser_authorization(request, IDENTITY, graph, t)
+                        for t in ('first', 'duplicate')), return_exceptions=True)
+                    configs = [value for value in outcomes if isinstance(value, dict)]
+                    self.assertEqual(len(configs), 1)
+                    self.assertEqual([value.status_code for value in outcomes if isinstance(value, HTTPException)], [409])
+                    self.assertEqual(configs[0]['configurable']['llm_provider'], 'gemini-neon')
+                    finished = await graph.ainvoke(Command(resume={'pauseId': payload['pauseId']}), configs[0])
+                    self.assertEqual(finished['final_reply'], '站内借期为14天')
+                    if decision == 'allow':
+                        send.assert_awaited_once_with(link, {'kind': 'grant_target', 'origin': origin, 'url': origin + '/guide'})
+                    else:
+                        send.assert_not_awaited()
 
     async def test_same_graph_run_pauses_and_only_one_request_can_resume_before_reobserving(self):
         from langgraph.checkpoint.memory import InMemorySaver
@@ -677,6 +773,219 @@ class BrowserControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(update['plan']['tasks'][0]['tool_name'], 'browser_tabs')
         self.assertEqual(update['decision_contract_audit']['last_outcome'], 'repaired')
 
+    async def test_gemini_turn_searches_then_uses_browser_and_keeps_public_evidence(self):
+        grant = self.broker.prepare(IDENTITY, 10)
+        link = self.broker.owned(IDENTITY)
+        link.socket = SimpleNamespace()
+        self.broker.bind(IDENTITY, grant['sessionId'], 10, 'r1')
+        state = {**create_initial_state(7, '先站内查借阅规则，再查看已打开的网页核对', []),
+                 'browser_session_id': link.id, 'conversation_id': 10, 'run_id': 'r1'}
+        citation = {'id': 'source:1', 'articleId': '42', 'excerpt': '站内资料显示借期为14天。'}
+        assessment = {'reason': '站内资料与页面可组合使用', 'selected_ids': [citation['id']], 'adequacy': 'sufficient'}
+        decisions = [
+            MainDecision(action='call_tool', tool_call={'name': 'search_knowledge', 'args': {'query': '借阅规则'}}),
+            MainDecision(action='call_tool', tool_call={'name': 'browser_observe', 'args': {}},
+                         evidence_assessment=assessment),
+            MainDecision(action='answer', user_reply='站内资料显示借期为14天[source:1]，网页也写了14天。',
+                         answer_dependencies=['tool_1', 'tool_2'], evidence_assessment=assessment),
+        ]
+        structured = SimpleNamespace(ainvoke=AsyncMock(side_effect=[
+            {'raw': AIMessage(content=decision.model_dump_json(by_alias=True), response_metadata={'finish_reason': 'STOP'})}
+            for decision in decisions]))
+        model = SimpleNamespace(with_structured_output=Mock(return_value=structured))
+        with (use_llm_provider('gemini-neon'), patch('app.services.browser_control.browser', self.broker),
+              patch('app.graph.main_agent.get_llm', return_value=model),
+              patch('app.graph.main_agent.assert_run', new_callable=AsyncMock)):
+            first = await decide_main_action(state, visual={})
+            self.assertEqual(first['plan']['tasks'][0]['tool_name'], 'search_knowledge')
+            public_result = {'status': 'succeeded', 'kind': 'search', 'actor': 'main', 'retrieval_target': 'knowledge',
+                             'result': citation['excerpt'], 'citations': [citation],
+                             'retrieval_report': {'assessment_owner': 'main', 'platform': {'status': 'found'}}}
+            state.update(first, task_results={'tool_1': public_result})
+            second = await decide_main_action(state, visual={})
+            self.assertEqual(second['plan']['tasks'][0]['tool_name'], 'browser_observe')
+            link.results['tool_2'] = json.dumps({'source': 'browser_observation', 'data': {'text': '借期14天'}})
+            state.update(second, task_results={'tool_1': public_result, 'tool_2': {
+                'status': 'succeeded', 'kind': 'tool', 'actor': 'main', 'tool_name': 'browser_observe',
+                'result': '观察完成', 'browser_outcome': 'observe', 'private_context': True}})
+            final = await decide_main_action(state, visual={})
+            sent_context = json.loads(structured.ainvoke.await_args.args[0][1].content)
+            controls = decisions[-1].model_dump(by_alias=True)
+            streamed_citations, _ = validate_answer_stream_controls(state, sent_context, controls)
+            self.assertEqual(streamed_citations, [citation])
+            denied = {**state, 'browser_session_id': 'other'}
+            with self.assertRaises(ActionContractError):
+                preflight_action(denied, decisions[1], 3)
+            with self.assertRaises(ActionContractError):
+                preflight_action(state, decisions[-1].model_copy(update={'constraint_overrides': ['x']}), 3)
+        self.assertEqual(final['main_decision']['answer_dependencies'], ['tool_1', 'tool_2'])
+        self.assertEqual(final['citations'], [citation])
+        self.assertIn('网页也写了14天', final['final_reply'])
+        self.assertEqual(structured.ainvoke.await_count, 3)
+
+    async def test_initial_browser_request_allows_validated_context_and_reports_specific_rejection_fields(self):
+        from app.models.task_context import TaskContextPatch
+
+        prev_result = {'status': 'succeeded', 'kind': 'search', 'actor': 'main', 'result': '上次的结论', 'citations': []}
+        state = create_initial_state(7, '问下豆包呢', [])
+        state.update(
+            browser_on_demand=True,
+            task_context={
+                'version': 1, 'active_requirements': [], 'revoked_requirements': [], 'decisions': [],
+                'pending_items': [{'text': '保留待办', 'confirmation': 'agent_proposal'}],
+                'open_questions': [{'text': '保留未决问题', 'confirmation': 'agent_proposal'}],
+            },
+            previous_run={'reusable_results': {'prev_1': prev_result}},
+        )
+        assessment = {'adequacy': 'none', 'selected_ids': [], 'reason': '需要打开豆包网页确认'}
+        follow_up = MainDecision(
+            action='call_tool',
+            tool_call={'name': 'browser_open', 'args': {'url': 'https://www.doubao.com/chat/'}},
+            task_context_patch=TaskContextPatch(goal_quote='问下豆包呢'),
+            reuse_previous_results=['prev_1'],
+            progress_note='打开豆包网页继续提问',
+            evidence_assessment=assessment,
+        )
+        structured = SimpleNamespace(ainvoke=AsyncMock(return_value={
+            'raw': AIMessage(content=follow_up.model_dump_json(by_alias=True), response_metadata={'finish_reason': 'STOP'})
+        }))
+        model = SimpleNamespace(with_structured_output=Mock(return_value=structured))
+        with (use_llm_provider('gemini-neon'), patch('app.services.browser_control.browser', self.broker),
+              patch('app.graph.main_agent.get_llm', return_value=model),
+              patch('app.graph.main_agent.assert_run', new_callable=AsyncMock)):
+            out = await decide_main_action(state, visual={})
+        self.assertEqual(out['main_action'], 'request_browser')
+        self.assertEqual(out['browser_request']['origin'], 'https://www.doubao.com')
+        self.assertEqual(out['task_context']['goal']['quote'], '问下豆包呢')
+        for key in ('pending_items', 'open_questions'):
+            self.assertEqual(out['task_context'][key], state['task_context'][key])
+        self.assertIn('prev_1', out['task_results'])
+
+        empty_patch_decision = follow_up.model_copy(update={'task_context_patch': TaskContextPatch(), 'reuse_previous_results': []})
+        preflight_action(state, empty_patch_decision, 1)
+
+        connected_state = {**state, 'browser_session_id': 'session-1'}
+        preflight_action(connected_state, empty_patch_decision, 2)
+        clear_pending = empty_patch_decision.model_copy(update={'task_context_patch': TaskContextPatch(pending_items=[])})
+        with self.assertRaises(ActionContractError) as exc_clear:
+            preflight_action(connected_state, clear_pending, 2)
+        self.assertEqual(exc_clear.exception.fields, ('task_context_patch',))
+        with self.assertRaises(ActionContractError) as exc_ctx:
+            preflight_action(connected_state, follow_up, 2)
+        self.assertEqual(exc_ctx.exception.reason, 'browser_session_restricted')
+        self.assertEqual(exc_ctx.exception.fields, ('task_context_patch', 'reuse_previous_results'))
+
+        bad_request = follow_up.model_copy(update={'constraint_overrides': ['c1']})
+        bad_state = {**state, 'active_constraints': [{'id': 'c1', 'text': '仅参考站内资料'}]}
+        failing = SimpleNamespace(ainvoke=AsyncMock(return_value={
+            'raw': AIMessage(content=bad_request.model_dump_json(by_alias=True), response_metadata={'finish_reason': 'STOP'})
+        }))
+        failing_model = SimpleNamespace(with_structured_output=Mock(return_value=failing))
+        with (use_llm_provider('gemini-neon'), patch('app.services.browser_control.browser', self.broker),
+              patch('app.graph.main_agent.get_llm', return_value=failing_model),
+              patch('app.graph.main_agent.assert_run', new_callable=AsyncMock)):
+            stopped = await decide_main_action(bad_state, visual={})
+        failure = stopped['decision_contract_audit']['failures'][0]
+        self.assertEqual(failure['stage'], 'action_parameters')
+        self.assertEqual(failure['issues'][0]['reason'], 'browser_request_restricted')
+        self.assertEqual(failure['issues'][0]['fields'], ['constraint_overrides'])
+        self.assertEqual(failure['controls']['constraint_overrides']['present'], True)
+        self.assertEqual(failure['controls']['constraint_overrides']['length'], 1)
+
+    async def test_browser_handover_pauses_with_reason_and_resumes_same_run(self):
+        from langgraph.checkpoint.memory import InMemorySaver
+        from langgraph.types import Command
+        from app.graph.builder import _build_graph
+        from app.services.run_service import interrupt_payload
+
+        rid = str(uuid4())
+        pause_id = str(uuid4())
+        ws = Socket()
+
+        @asynccontextmanager
+        async def subscribe(identity):
+            yield asyncio.Event()
+
+        with (patch.object(settings, 'BROWSER_EXTENSION_ID', 'a' * 32),
+              patch.object(sessions, 'subscribe', subscribe),
+              patch('app.services.browser_control.browser', self.broker),
+              patch('app.graph.staged_runtime.assert_run', new_callable=AsyncMock)):
+            grant = self.broker.prepare(IDENTITY, 10, authorization=(rid, str(uuid4())))
+            ws.incoming.put_nowait({
+                'type': 'hello', 'version': 1, 'ticket': grant['ticket'], 'multiTab': True,
+                'runFinished': True, 'browserResume': True, 'browserWait': True, 'browserScoped': True,
+            })
+            socket_task = asyncio.create_task(self.broker.socket(ws))
+            try:
+                ready = await asyncio.wait_for(ws.sent.get(), 2)
+                self.assertEqual(ready['type'], 'ready')
+                link = self.broker.owned(IDENTITY)
+                link.allowed_origins.add('https://www.doubao.com')
+                link.active_origin = 'https://www.doubao.com'
+                self.broker.bind(IDENTITY, link.id, 10, rid)
+
+                async def extension_responder():
+                    cmd = await asyncio.wait_for(ws.sent.get(), 2)
+                    self.assertEqual(cmd['action'], {'kind': 'handover'})
+                    ws.incoming.put_nowait({'type': 'result', 'actionId': cmd['actionId'],
+                                            'status': 'user_takeover', 'pauseId': pause_id})
+                    resume_cmd = await asyncio.wait_for(ws.sent.get(), 2)
+                    self.assertEqual(resume_cmd['action'], {'kind': 'resume', 'pauseId': pause_id})
+                    ws.incoming.put_nowait({'type': 'result', 'actionId': resume_cmd['actionId'], 'status': 'ok'})
+                    obs_cmd = await asyncio.wait_for(ws.sent.get(), 2)
+                    self.assertEqual(obs_cmd['action']['kind'], 'observe')
+                    ws.incoming.put_nowait({'type': 'result', 'actionId': obs_cmd['actionId'], 'status': 'ok', 'snapshot': {
+                        'id': 'snap-after-login', 'tabId': 9, 'documentId': 'doc-2', 'origin': 'https://www.doubao.com',
+                        'path': '/chat/', 'title': '豆包', 'fields': [{'id': 'f1', 'label': '输入框', 'type': 'textarea'}],
+                        'buttons': [{'id': 'b1', 'label': '发送', 'type': 'button'}], 'text': '已登录',
+                    }})
+
+                responder = asyncio.create_task(extension_responder())
+                calls = []
+
+                async def fake_main(state):
+                    calls.append(state.get('browser_resumed_pause_id'))
+                    if not state.get('browser_resumed_pause_id'):
+                        return {
+                            'main_round': 1, 'main_action': 'call_tool',
+                            'plan': {'tasks': [{'task_id': 'tool_1', 'kind': 'tool', 'actor': 'main',
+                                                'tool_name': 'browser_handover',
+                                                'tool_args': {'reason': '豆包需要先登录，请完成后交还继续'},
+                                                'instruction': '暂停并请用户处理网页'}]},
+                            'action_task_ids': ['tool_1'],
+                        }
+                    return {'main_action': 'answer', 'final_reply': '已登录并拿到豆包回答。'}
+
+                with (patch('app.graph.builder.main_agent_node', side_effect=fake_main),
+                      patch('app.graph.staged_runtime.run_repository', SimpleNamespace(event=AsyncMock()))):
+                    graph = _build_graph().compile(checkpointer=InMemorySaver())
+                    cfg = {'configurable': {'thread_id': 'handover-1'}}
+                    state = create_initial_state(7, '问下豆包呢', [])
+                    state.update(conversation_id=10, run_id=rid, browser_session_id=link.id, browser_on_demand=True)
+                    await graph.ainvoke(state, cfg)
+                    paused = await graph.aget_state(cfg)
+                    payload = interrupt_payload(paused)
+                    self.assertEqual(payload['kind'], 'browser_takeover')
+                    self.assertEqual(payload['pauseId'], pause_id)
+                    self.assertEqual(payload['message'], '豆包需要先登录，请完成后交还继续')
+                    self.assertEqual(payload['target']['origin'], 'https://www.doubao.com')
+
+                    ack = await send_action(link, {'kind': 'resume', 'pauseId': pause_id})
+                    self.assertEqual(ack.status, 'ok')
+                    self.assertIsNone(link.pause_reason)
+                    resume_cfg = {'configurable': {'thread_id': 'handover-1', 'browser_resume_pause_id': pause_id}}
+                    await graph.ainvoke(Command(resume={'pauseId': pause_id}), resume_cfg)
+                    done = await graph.aget_state(resume_cfg)
+                    self.assertEqual(done.values['final_reply'], '已登录并拿到豆包回答。')
+                    self.assertEqual(calls, [None, pause_id])
+                await responder
+            finally:
+                link = self.broker.owned(IDENTITY)
+                if link:
+                    link.close()
+                ws.incoming.put_nowait(None)
+                await socket_task
+
     async def test_scrolling_can_repeat_within_the_regular_round_budget(self):
         decision = MainDecision(action='call_tool', tool_call={'name': 'browser_scroll', 'args': {'dy': 400}})
         state = create_initial_state(7, '向下滚动两次', [])
@@ -896,3 +1205,24 @@ class BrowserControlTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(context['remaining_tasks'], 24)
             state['main_round'] = 25
             self.assertEqual(remaining_main_rounds(state), 0)
+
+    async def test_stale_fill_refreshes_snapshot_without_consuming_recovery(self):
+        grant = self.broker.prepare(IDENTITY, 10)
+        link = self.broker.owned(IDENTITY)
+        link.socket = SimpleNamespace()
+        self.broker.bind(IDENTITY, grant['sessionId'], 10, 'r1')
+        link.snapshot = {'id': 'old', 'tabId': 1, 'path': '/chat', 'fields': [{'id': 'f0', 'label': '发消息'}]}
+        refreshed = {'id': 'fresh', 'tabId': 1, 'path': '/chat/new', 'fields': [{'id': 'f0', 'label': '发消息'}]}
+        state = {'browser_session_id': link.id, 'conversation_id': 10, 'user_id': 7, 'run_id': 'r1',
+                 'correction_count': 0, 'main_round': 2, 'main_action': 'call_tool',
+                 'current_task': {'tool_name': 'browser_fill', 'task_id': 'fill_1',
+                                  'tool_args': {'snapshotId': 'old', 'fields': [{'elementId': 'f0', 'text': '测试问题'}]}}}
+        with (patch('app.services.browser_control.browser', self.broker),
+              patch('app.graph.staged_runtime.assert_run', new_callable=AsyncMock),
+              patch('app.services.browser_control.send_action', new=AsyncMock(
+                  return_value=SimpleNamespace(status='stale_snapshot', snapshot=refreshed)))):
+            result = await browser_tool(state)
+        self.assertEqual((result['status'], result['browser_outcome']), ('succeeded', 'page_refreshed'))
+        self.assertIn('未填写表单', result['result'])
+        self.assertEqual(link.snapshot['id'], 'fresh')
+        self.assertEqual(observe(state, {'fill_1': result})['correction_count'], 0)

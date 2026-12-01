@@ -7,6 +7,8 @@ $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
 . (Join-Path $PSScriptRoot 'python-tracing.ps1')
 Set-PythonTracingEnvironment
+. (Join-Path $PSScriptRoot 'local-nacos.ps1')
+Set-LocalNacosEnvironment $root
 $guardInfo = New-Object System.Diagnostics.ProcessStartInfo
 $guardInfo.FileName = $python
 $guardInfo.Arguments = '"' + (Join-Path $root 'scripts\agent-restart-guard.py') + '"'

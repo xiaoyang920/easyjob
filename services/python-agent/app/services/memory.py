@@ -34,7 +34,7 @@ class MemoryService:
     def __init__(self):
         self._embedding = EmbeddingService()
         self._es = BaseEsClient()
-        self._redis = RedisClient()
+        self._redis = RedisClient(shared=True)
     async def extract_and_store(self, user_id, conversation_id, messages, *, job=None, jobs=None):
         """Compatibility guard: historical-event extraction is retired."""
         return

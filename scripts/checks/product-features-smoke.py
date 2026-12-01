@@ -83,7 +83,10 @@ async def main():
         assert await db.fetch_val('SELECT COUNT(*) FROM article_info WHERE article_id=:aid',{'aid':aid})==0
         checks['repeated_saves_keep_one_draft_and_unchanged_version']=True
         tokens=[c.headers['Authorization'][7:] for c in (first,second)]
-        async with websockets.connect('ws://127.0.0.1:8090/ws/chat?token='+tokens[0]) as a,websockets.connect('ws://127.0.0.1:8090/ws/chat?token='+tokens[1]) as b:
+        async with (
+            websockets.connect('ws://127.0.0.1:8090/ws/chat', additional_headers={'Authorization': f'Bearer {tokens[0]}'}) as a,
+            websockets.connect('ws://127.0.0.1:8090/ws/chat', additional_headers={'Authorization': f'Bearer {tokens[1]}'}) as b,
+        ):
             await next_frame(a,'online_users');await next_frame(b,'online_users')
             chat=await call(first,'POST','/chat/conversation/create',{'targetUserId':str(other)});chat_id=chat['conversationId']
             sent=await call(first,'POST','/chat/message/send',{'conversationId':chat_id,'messageType':1,'content':'多端验收','clientMessageId':str(uuid4())})

@@ -98,8 +98,8 @@ async def main():
                 reservation.bind(('127.0.0.1', 0)); port = reservation.getsockname()[1]
             config['server'] = {'address':'127.0.0.1', 'port':port}
             cloud = config.setdefault('spring',{}).setdefault('cloud',{})
-            cloud['consul'] = {'enabled':False, 'discovery':{'enabled':False}}
-            cloud.setdefault('gateway',{})['routes'] = [
+            cloud['nacos'] = {'discovery': {'enabled': False}}
+            cloud.setdefault('gateway', {}).setdefault('server', {}).setdefault('webflux', {})['routes'] = [
                 {'id':'agent-api','uri':'http://127.0.0.1:8000','predicates':['Path=/api/agent/**']},
                 {'id':'unavailable-blog','uri':'http://127.0.0.1:1','predicates':['Path=/api/**']}]
             config_path = ROOT / 'temp' / ('agent-direct-isolated-' + secrets.token_hex(4) + '.yml')

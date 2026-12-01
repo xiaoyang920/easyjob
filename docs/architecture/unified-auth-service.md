@@ -71,7 +71,7 @@ Agent 的新执行把发起会话关联到 `agent_run`。审批继续与故障�
 
 Windows 上这次开发服务由无定时触发器的隐藏任务托管。相关登记作为后台进程宿主，保留至停服后再清理，避免进程意外退出。启动宿主记录在 `temp/unified-auth-service-host-task.txt`，本次切换宿主记录在 `temp/unified-auth-database-restart-task.txt`；它们只用于维持进程，不是周期任务。电脑关机或注销期间服务不会持续运行。
 
-Auth 使用 Consul TTL 心跳，避免 Docker 内的 Consul 无法通过自己的 127.0.0.1 检查宿主机服务。实例 ID 每次启动唯一，异常实例超时清理。
+Auth 通过 Nacos 注册临时实例，供网关转发公开认证请求。会话检查和公钥获取使用显式配置的直连地址。
 
 ## Auth 签名密钥轮换
 

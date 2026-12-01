@@ -15,7 +15,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
  */
 @Component
 public class JwtInterceptor implements HandlerInterceptor {
-    @org.springframework.beans.factory.annotation.Value("${easyjob.auth.enabled:false}")
+    @org.springframework.beans.factory.annotation.Value("${easyjob.auth.enabled:true}")
     private boolean unified;
 
     @Autowired
@@ -27,23 +27,12 @@ public class JwtInterceptor implements HandlerInterceptor {
             if (UserContext.getUserId()!=null) return true;
             response.setStatus(401);response.setContentType("application/json;charset=UTF-8");response.getWriter().write("{\"code\":401,\"message\":\"未登录，请先登录\"}");return false;
         }
-        String requestURI = request.getRequestURI();
-        System.out.println("拦截器被触发，请求路径: " + requestURI);
-
         // 优先从 Authorization Header 取 token
         String authorization = request.getHeader("Authorization");
         String token = null;
 
         if (authorization != null && !authorization.isEmpty()) {
             token = jwtUtil.getTokenFromAuthorization(authorization);
-        }
-
-        // SSE/EventSource 不支持自定义 Header，允许从 query 参数取 token
-        if ((token == null || token.isEmpty())) {
-            String tokenParam = request.getParameter("token");
-            if (tokenParam != null && !tokenParam.isEmpty()) {
-                token = tokenParam;
-            }
         }
 
         if (token == null || token.isEmpty()) {
@@ -59,7 +48,6 @@ public class JwtInterceptor implements HandlerInterceptor {
             if (userId == null) throw new io.jsonwebtoken.JwtException("Missing principal");
             UserContext.setUserId(userId);
 
-            System.out.println("用户验证成功 - userId: " + userId + " [已存入ThreadLocal]");
             return true;
 
         } catch (io.jsonwebtoken.JwtException | IllegalArgumentException e) {
@@ -82,6 +70,5 @@ public class JwtInterceptor implements HandlerInterceptor {
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response,
                                 Object handler, Exception ex) throws Exception {
         UserContext.clear();
-        System.out.println("请求结束，已清理ThreadLocal");
     }
 }

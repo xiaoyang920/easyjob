@@ -129,6 +129,7 @@ let ringX = 0
 let ringY = 0
 let tilted: HTMLElement | null = null
 let magnetic: HTMLElement | null = null
+let hasSeenCards = false
 const seen = new WeakSet<Element>()
 
 function browse() {
@@ -136,12 +137,23 @@ function browse() {
   target?.scrollIntoView({ behavior: reduced.matches ? 'instant' : 'smooth', block: 'start' })
 }
 function registerReveals() {
-  root?.querySelectorAll('.article-card, .feature-card').forEach(element => {
+  const cards = root?.querySelectorAll('.article-card, .feature-card')
+  if (!cards?.length) return
+  const skipInViewAnimation = hasSeenCards
+  hasSeenCards = true
+  cards.forEach(element => {
     if (seen.has(element)) return
     seen.add(element)
+    if (reduced.matches) {
+      element.classList.add('studio-reveal', 'is-visible')
+      return
+    }
+    if (skipInViewAnimation) {
+      const rect = element.getBoundingClientRect()
+      if (rect.top < innerHeight && rect.bottom > 0) return
+    }
     element.classList.add('studio-reveal')
-    if (reduced.matches) element.classList.add('is-visible')
-    else revealObserver?.observe(element)
+    revealObserver?.observe(element)
   })
 }
 function updateScroll() {

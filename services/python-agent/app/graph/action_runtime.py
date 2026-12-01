@@ -17,7 +17,7 @@ from app.security.capabilities import require_capability
 from app.rpc.blog_client import ServiceError
 
 RECOVERABLE = (TimeoutError, ConnectionError, httpx.RequestError, APIConnectionError, EsConnectionError)
-BROWSER_GUARD_OUTCOMES = frozenset({'user_takeover', 'user_edited_field', 'submission_unconfirmed'})
+BROWSER_GUARD_OUTCOMES = frozenset({'user_takeover', 'user_edited_field', 'submission_unconfirmed', 'origin_confirmation'})
 
 
 def failed_result(task, status, message):
@@ -72,6 +72,7 @@ async def execute_tool_node(state):
         require_capability(context, spec.capability)
     await runtime.assert_run(context)
     await activity(context, "task", label)
+    target_origin = None
     try:
         evidence = await asyncio.wait_for(spec.handler(context), 120)
         update = {"worker_results": [{"worker_name": "search", "status": evidence["status"],
@@ -96,6 +97,7 @@ async def execute_tool_node(state):
         result = runtime.task_result(context, update, raw_retrieval=spec.raw_evidence)
         if 'browser_outcome' in evidence:
             result['browser_outcome'] = evidence['browser_outcome']
+        target_origin = evidence.get('browser_target_origin')
     except ToolTaskError as exc:
         result = {**failed_result(task, "tool_error", str(exc)), "tool_failure": exc.report}
     except ServiceError as exc:
@@ -114,7 +116,12 @@ async def execute_tool_node(state):
     await activity(context, "task", label, "done" if result["status"] == "succeeded" else "error")
     result['tool_name'] = task.tool_name
     await publish_task_result(task.task_id, result)
-    return {**observe(state, {task.task_id: result}), "retrieval_status": result["status"] if task.kind == 'search' else state.get('retrieval_status', '')}
+    updates = {**observe(state, {task.task_id: result}),
+               'retrieval_status': result['status'] if task.kind == 'search' else state.get('retrieval_status', '')}
+    if result.get('browser_outcome') == 'origin_confirmation' and target_origin:
+        from app.services.browser_control import browser_request
+        updates['browser_request'] = browser_request(target_origin + '/', '任务页跳转到了新的站点，继续前需要确认。')
+    return updates
 
 
 # Compatibility entry for checkpoints paused at the old node, never a new route.

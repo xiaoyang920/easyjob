@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import tarfile
 import tempfile
 import unittest
@@ -42,6 +43,33 @@ class DeploymentToolsTests(unittest.TestCase):
             cli.return_value.stdout=b'existing-volume'
             with self.assertRaises(ValueError):deploy.restore('existing-target',self.root)
             run.assert_not_called()
+
+    def test_backup_key_preflight_and_partial_archive_recovery(self):
+        running = SimpleNamespace(stdout=b'mysql\nredis-stack\nelasticsearch\nblog\n')
+        with (patch.object(deploy, 'ROOT', self.root),
+              patch.object(deploy, 'run', return_value=running) as compose,
+              patch.object(deploy, 'encrypt_keys', side_effect=RuntimeError('key preflight'))):
+            with self.assertRaisesRegex(RuntimeError, 'key preflight'):
+                deploy.backup('fixture', self.root / 'preflight', 'fixture-recipient')
+            self.assertEqual([call.args[1] for call in compose.call_args_list], ['ps'])
+
+        def command(_project, *args, **kwargs):
+            if args[0] == 'ps':
+                return running
+            if args[0] == 'run':
+                kwargs['stdout'].write(b'incomplete archive')
+                raise RuntimeError('tar fixture')
+
+        with (patch.object(deploy, 'ROOT', self.root),
+              patch.object(deploy, 'run', side_effect=command) as compose,
+              patch.object(deploy, 'es', return_value={'snapshot': {'state': 'SUCCESS'}})):
+            with self.assertRaisesRegex(RuntimeError, 'tar fixture'):
+                deploy.backup('fixture', self.root / 'archive')
+            self.assertEqual([call.args[1] for call in compose.call_args_list],
+                             ['ps', 'stop', 'exec', 'exec', 'run', 'start'])
+        self.assertFalse((self.root / 'archive' / 'assets.tar').exists())
+        self.assertFalse((self.root / 'backups' / '.fixture.backup.lock').exists())
+
     def test_generated_secrets_are_unique_and_existing_env_is_never_overwritten(self):
         (self.root/'.env.example').write_text((deploy.DEPLOY/'.env.example').read_text(encoding='utf-8'),encoding='utf-8')
         with patch.object(deploy,'DEPLOY',self.root):

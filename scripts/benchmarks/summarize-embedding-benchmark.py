@@ -67,7 +67,7 @@ def summarize(source, destination):
                 '短文章或写入等待时，增加到4可填补空闲。实际动态扩容不是瞬间发生，'
                 '上表模拟固定消费者数量，未验证真实RabbitMQ容器扩容速度。'
                 '现有文章锁在整个索引期间持有数据库连接，不能仅按CPU核数继续增加消费者。', '',
-                '只运行本对照：`EASYJOB_EMBEDDING_BENCHMARK=1 mvn -f services/blog-service/pom.xml -Dtest=EmbeddingPoolBenchmarkTests#compareConsumerLimitsOnSameInputs test`。'
+                '只运行本对照：`EASYJOB_EMBEDDING_BENCHMARK=1 mvn -pl services/search-index-service -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=EmbeddingPoolBenchmarkTests#compareConsumerLimitsOnSameInputs test`。'
                 '原始结果：`logs/embedding-consumer-benchmark.json`。', '']
     window_path = ROOT/'logs/embedding-window-benchmark.json'
     if window_path.exists():
@@ -89,7 +89,7 @@ def summarize(source, destination):
                 '但只有一篇长文时只能使用2个工作线程。当时仅新增对照测试，后续容量100的联合对照与默认参数调整见下文。'
                 '该结论仍来自模拟接口，不代表真实供应商的最优配置。', '',
                 '原始结果：`logs/embedding-window-benchmark.json`。只运行本对照：'
-                '`EASYJOB_EMBEDDING_BENCHMARK=1 mvn -f services/blog-service/pom.xml -Dtest=EmbeddingPoolBenchmarkTests#compareArticleWindowsOnSameInputs test`。', '']
+                '`EASYJOB_EMBEDDING_BENCHMARK=1 mvn -pl services/search-index-service -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=EmbeddingPoolBenchmarkTests#compareArticleWindowsOnSameInputs test`。', '']
     capacity_summary = None
     capacity_path = ROOT/'logs/embedding-capacity100-benchmark.json'
     if capacity_path.exists():

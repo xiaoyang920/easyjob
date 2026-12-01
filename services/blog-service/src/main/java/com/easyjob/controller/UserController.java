@@ -79,7 +79,13 @@ public class UserController {
             throw new BusinessException(500, "redis出现错误");
         }
         if (userSpaceVO == null){
-            userSpaceVO = BeanUtil.copyProperties(userService.getById(userId),UserSpaceVO.class);
+            if (redisComponent.isUserSpaceMissing(userId)) throw new BusinessException(404, "用户不存在");
+            var user = userService.getById(userId);
+            if (user == null) {
+                redisComponent.saveUserSpaceMissing(userId);
+                throw new BusinessException(404, "用户不存在");
+            }
+            userSpaceVO = BeanUtil.copyProperties(user, UserSpaceVO.class);
             redisComponent.saveUserSpaceVO(userId, userSpaceVO);
         }
         userSpaceVO.setReadingProgress(readingGrowth.summary(userId));

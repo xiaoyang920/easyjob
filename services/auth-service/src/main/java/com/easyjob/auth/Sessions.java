@@ -42,11 +42,59 @@ public class Sessions {
         if(sid==null||!sid.matches("[a-f0-9]{64}"))throw expired();String value=redis.opsForValue().get(PREFIX+sid);if(value==null)throw expired();return parse(value);
     }
     @SuppressWarnings("unchecked")private Map<String,Object> parse(String value){try{return json.readValue(value,Map.class);}catch(Exception invalid){throw expired();}}
-    private AccountStore.Account valid(Map<String,Object> data,String uid,long version){
+    private void validateIdentity(Map<String,Object> data,String uid,long version){
         if(!Objects.toString(data.get("uid")).equals(uid)||((Number)data.get("ver")).longValue()!=version||((Number)data.get("deadline")).longValue()<=System.currentTimeMillis())throw expired();
+    }
+    private AccountStore.Account valid(Map<String,Object> data,String uid,long version){
+        validateIdentity(data, uid, version);
         Account account=accounts.byId(Long.parseLong(uid));enabled(account);if(account.version()!=version)throw expired();return account;
     }
-    public Principal check(String uid,String sid,long version){Account user=valid(read(sid),uid,version);return new Principal(uid,sid,version,List.of(Integer.toString(user.role())));}
+    public Principal check(String uid, String sid, long version) {
+        validateIdentity(read(sid), uid, version);
+        var account = accounts.sessionAccount(Long.parseLong(uid));
+        if (account == null || account.status() != 1 || account.version() != version) throw expired();
+        return new Principal(uid, sid, version, List.of(Integer.toString(account.role())));
+    }
+
+    Map<String, Boolean> checkBatch(List<AuthController.Check> input) {
+        Map<String, Boolean> result = new LinkedHashMap<>();
+        Map<String, AuthController.Check> candidates = new LinkedHashMap<>();
+        for (AuthController.Check check : input) {
+            if (check.sid() == null) continue;
+            result.put(check.sid(), false);
+            if (check.sid().matches("[a-f0-9]{64}")) candidates.put(check.sid(), check);
+        }
+        if (candidates.isEmpty()) return result;
+
+        List<String> sessionIds = List.copyOf(candidates.keySet());
+        List<String> keys = sessionIds.stream().map(sid -> PREFIX + sid).toList();
+        List<String> sessions = redis.opsForValue().multiGet(keys);
+        if (sessions == null || sessions.size() != keys.size()) throw new IllegalStateException("Invalid Redis session batch");
+        Map<String, Long> active = new LinkedHashMap<>();
+        long now = System.currentTimeMillis();
+        for (int index = 0; index < sessions.size(); index++) {
+            String raw = sessions.get(index);
+            if (raw == null) continue;
+            String sid = sessionIds.get(index);
+            AuthController.Check check = candidates.get(sid);
+            try {
+                Map<String, Object> data = parse(raw);
+                if (data.get("uid") instanceof Number uid && Long.toString(uid.longValue()).equals(check.userId())
+                        && data.get("ver") instanceof Number version && version.longValue() == check.version()
+                        && data.get("deadline") instanceof Number deadline && deadline.longValue() > now) {
+                    active.put(sid, uid.longValue());
+                }
+            } catch (AuthFailure invalid) {
+                // The inactive result already covers invalid stored sessions.
+            }
+        }
+        Map<Long, AccountStore.SessionAccount> accountsById = accounts.sessionAccounts(new HashSet<>(active.values()));
+        active.forEach((sid, uid) -> {
+            AccountStore.SessionAccount account = accountsById.get(uid);
+            result.put(sid, account != null && account.status() == 1 && account.version() == candidates.get(sid).version());
+        });
+        return result;
+    }
     public Session refresh(String credential){
         if(credential==null||!credential.matches("[A-Za-z0-9_-]{43}"))throw expired();String sid=digest(credential),raw=redis.opsForValue().get(PREFIX+sid);if(raw==null)throw expired();
         Map<String, Object> data=parse(raw);Account user=valid(data,Objects.toString(data.get("uid")),((Number)data.get("ver")).longValue());

@@ -115,7 +115,8 @@ class StreamDelivery:
                 import json
                 result = json.loads(run.get('result_json') or '{}')
                 interruption = result.get('interrupted')
-                if interruption and (interruption.get('kind') != 'browser_takeover' or run['status'] == 'awaiting_browser_resume'):
+                if interruption and (interruption.get('kind') not in ('browser_takeover', 'browser_authorization')
+                                     or run['status'] == 'awaiting_browser_resume'):
                     yield 'data:__INTERRUPTED__:' + json.dumps(interruption, ensure_ascii=False) + '\n\n'
                 elif result.get('reply'):
                     for marker, value in [('__ARTICLES__:', result.get('articles', [])), ('__CITATIONS__:', result.get('citations', [])), ('__EDITOR_EDITS__:', result.get('editor_edits', [])),

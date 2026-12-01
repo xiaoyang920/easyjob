@@ -6,6 +6,7 @@ import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Literal
+from urllib.parse import quote
 from pathlib import Path
 from dotenv import load_dotenv
 from app.services.traced_chat_model import TracedChatOpenAI
@@ -18,6 +19,7 @@ load_dotenv(_env_dir / ".env")
 
 
 class Settings:
+    AGENT_SNOWFLAKE_WORKER_ID: int = int(os.getenv("AGENT_SNOWFLAKE_WORKER_ID", "2"))
     BROWSER_EXTENSION_ID: str = os.getenv("BROWSER_EXTENSION_ID", "")
     BROWSER_VISION_URL: str = os.getenv("BROWSER_VISION_URL", "")
     BROWSER_VISION_MODEL: str = os.getenv("BROWSER_VISION_MODEL", "")
@@ -94,10 +96,14 @@ class Settings:
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen").strip()
     GEMINI_THINKING_LEVEL: str = os.getenv("GEMINI_THINKING_LEVEL", "LOW").strip().lower()
+    GEMINI_NEON_ENABLED: bool = os.getenv("GEMINI_NEON_ENABLED", "false").strip().lower() in ("true", "1", "yes")
 
     @property
     def ACTIVE_LLM_MODEL(self) -> str:
-        return self.GEMINI_MODEL if active_llm_provider() == "gemini" else self.DEEPSEEK_MODEL
+        provider = active_llm_provider()
+        if provider == "gemini-neon":
+            return GEMINI_NEON_MODEL
+        return self.GEMINI_MODEL if provider == "gemini" else self.DEEPSEEK_MODEL
     
     # DashScope (阿里云 Reranker)
     DASHSCOPE_API_KEY: str = os.getenv("DASHSCOPE_API_KEY", "")
@@ -105,6 +111,8 @@ class Settings:
     # Elasticsearch
     ES_HOST: str = os.getenv("ES_HOST", "localhost")
     ES_PORT: int = int(os.getenv("ES_PORT", "9200"))
+    ES_USERNAME: str = os.getenv("ES_USERNAME", "")
+    ES_PASSWORD: str = os.getenv("ES_PASSWORD", "")
     
     # Redis（会话缓存等，跟 Java 共用同一个）
     REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
@@ -144,6 +152,7 @@ class Settings:
     MYSQL_USER: str = os.getenv("MYSQL_USER", "root")
     MYSQL_PASSWORD: str = os.getenv("MYSQL_PASSWORD", "")
     MYSQL_DB: str = os.getenv("MYSQL_DB", "easyjob")
+    MYSQL_UNIX_SOCKET: str = os.getenv("MYSQL_UNIX_SOCKET", "")
     AGENT_MYSQL_USER: str = os.getenv("AGENT_MYSQL_USER", "")
     AGENT_MYSQL_PASSWORD: str = os.getenv("AGENT_MYSQL_PASSWORD", "")
 
@@ -154,14 +163,17 @@ class Settings:
         runtime=os.getenv('EASYJOB_AGENT_RUNTIME','false').lower()=='true'
         user=self.AGENT_MYSQL_USER if runtime and self.AGENT_MYSQL_USER else self.MYSQL_USER
         password=self.AGENT_MYSQL_PASSWORD if runtime and self.AGENT_MYSQL_USER else self.MYSQL_PASSWORD
+        socket = f"&unix_socket={quote(self.MYSQL_UNIX_SOCKET, safe='')}" if self.MYSQL_UNIX_SOCKET else ""
         return (
             f"mysql+aiomysql://{user}:{password}"
             f"@{self.MYSQL_HOST}:{self.MYSQL_PORT}/{self.MYSQL_DB}"
-            "?charset=utf8mb4"
+            f"?charset=utf8mb4{socket}"
         )
 settings = Settings()
 
-ModelProvider = Literal['deepseek', 'gemini']
+ModelProvider = Literal['deepseek', 'gemini', 'gemini-neon']
+GEMINI_PROVIDERS = ('gemini', 'gemini-neon')
+GEMINI_NEON_MODEL = 'gemini-4-neon'
 ThinkingLevel = Literal['low', 'medium', 'high', 'xhigh']
 THINKING_LEVELS: tuple[ThinkingLevel, ...] = ('low', 'medium', 'high', 'xhigh')
 _run_llm_provider: ContextVar[ModelProvider | None] = ContextVar('run_llm_provider', default=None)
@@ -172,8 +184,12 @@ def active_llm_provider():
     return _run_llm_provider.get() or settings.LLM_PROVIDER
 
 
+def gemini_default_thinking_level(provider: str) -> str:
+    return 'low' if provider == 'gemini-neon' else settings.GEMINI_THINKING_LEVEL
+
+
 def active_thinking_level():
-    return _run_thinking_level.get() or settings.GEMINI_THINKING_LEVEL
+    return _run_thinking_level.get() or gemini_default_thinking_level(active_llm_provider())
 
 
 @contextmanager
@@ -191,23 +207,29 @@ def available_chat_models():
     models = {}
     if settings.DEEPSEEK_API_KEY and settings.DEEPSEEK_MODEL:
         models['deepseek'] = 'DeepSeek'
-    if (settings.GEMINI_API_KEY and settings.GEMINI_MODEL
-            and settings.GEMINI_THINKING_LEVEL in {'low', 'medium', 'high', 'xhigh'}):
+    if settings.GEMINI_API_KEY:
         try:
             from app.services import gemini_model
         except ImportError:
             pass
         else:
-            models['gemini'] = 'Gemini 4 Hydrogen' if settings.GEMINI_MODEL == 'gemini-4-hydrogen' else settings.GEMINI_MODEL
+            if settings.GEMINI_MODEL and settings.GEMINI_THINKING_LEVEL in THINKING_LEVELS:
+                labels = {'gemini-4-hydrogen': 'Gemini 4 Hydrogen', GEMINI_NEON_MODEL: 'Gemini 4 Neon'}
+                models['gemini'] = labels.get(settings.GEMINI_MODEL, settings.GEMINI_MODEL)
+            if settings.GEMINI_NEON_ENABLED:
+                models['gemini-neon'] = 'Gemini 4 Neon'
     return models
 
 
 def get_llm(temperature: float = 0.7, **kwargs):
     provider = active_llm_provider()
-    if provider == "gemini":
+    if provider in GEMINI_PROVIDERS:
+        if provider == 'gemini-neon' and not settings.GEMINI_NEON_ENABLED:
+            raise ValueError("启用 Gemini 4 Neon 前请设置 GEMINI_NEON_ENABLED=true")
         if not settings.GEMINI_API_KEY:
             raise ValueError("启用 Gemini 前请配置 GEMINI_API_KEY")
-        if not settings.GEMINI_MODEL:
+        model = settings.ACTIVE_LLM_MODEL
+        if not model:
             raise ValueError("GEMINI_MODEL 不能为空")
         thinking_level = active_thinking_level()
         if thinking_level not in THINKING_LEVELS:
@@ -219,10 +241,10 @@ def get_llm(temperature: float = 0.7, **kwargs):
                 raise RuntimeError("启用 Gemini 前请安装 requirements-gemini.txt") from None
             raise
         kwargs.pop("extra_body", None)
-        return TracedGemini(model=settings.GEMINI_MODEL, api_key=settings.GEMINI_API_KEY,
+        return TracedGemini(model=model, api_key=settings.GEMINI_API_KEY,
                             vertexai=False, thinking_level=thinking_level, **kwargs)
     if provider != "deepseek":
-        raise ValueError("LLM_PROVIDER 必须为 deepseek 或 gemini")
+        raise ValueError("LLM_PROVIDER 必须为 deepseek、gemini 或 gemini-neon")
     # DeepSeek V4 系列的模型默认开启 thinking，会在多轮调用里要求回传 reasoning_content；
     # langchain-openai 当前版本不会自动保留 reasoning_content，所以显式关掉思考模式最稳
     extra_body = kwargs.pop("extra_body", {}) or {}

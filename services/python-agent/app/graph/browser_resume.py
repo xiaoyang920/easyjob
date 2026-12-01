@@ -39,5 +39,8 @@ async def browser_reobserve(state):
     observation = await browser_control.browser_tool(context)
     result = task_result(context, {'worker_results': [observation], 'citations': [], 'article_cards': []})
     result.update(tool_name=task.tool_name, browser_outcome=observation['browser_outcome'], source_context=True)
-    return {'browser_resume_context': {'outcome': result['browser_outcome'], 'lastAction': link.last_action},
-            'task_results': {task.task_id: result}, 'action_task_ids': [task.task_id], 'final_reply': ''}
+    update = {'browser_resume_context': {'outcome': result['browser_outcome'], 'lastAction': link.last_action},
+              'task_results': {task.task_id: result}, 'action_task_ids': [task.task_id], 'final_reply': ''}
+    if target := observation.get('browser_target_origin'):
+        update['browser_request'] = browser_control.browser_request(target + '/', '任务页已切到新的站点，继续前需要确认。')
+    return update

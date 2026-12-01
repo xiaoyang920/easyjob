@@ -2,6 +2,8 @@ package com.easyjob.coin;
 
 import com.easyjob.exception.BusinessException;
 import com.easyjob.mapper.CoinMapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -9,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -31,6 +34,7 @@ public class CoinTaskService {
     public static final int CHECKIN_BASE_REWARD = 1;
     public static final int CHECKIN_STREAK_CYCLE = 7;
     public static final int CHECKIN_STREAK_BONUS = 2;
+    public static final int CHECKIN_READ_SECONDS = 15;
     public static final int READ_LIGHT_SECONDS = 5 * 60;
     public static final int READ_DEEP_SECONDS = 15 * 60;
     public static final int READ_REWARD = 1;
@@ -39,6 +43,10 @@ public class CoinTaskService {
     private final CoinMapper store;
     private final CoinAccountService accountService;
     private final Clock clock;
+    private final Cache<CheckinDay, Boolean> settledCheckins = Caffeine.newBuilder()
+            .maximumSize(10_000).expireAfterWrite(Duration.ofDays(1)).build();
+
+    private record CheckinDay(Long userId, LocalDate day) {}
 
     @Autowired
     public CoinTaskService(CoinMapper store, CoinAccountService accountService) {
@@ -91,10 +99,11 @@ public class CoinTaskService {
 
         List<Map<String, Object>> tasks = new ArrayList<>();
         tasks.add(taskView("DAILY_CHECKIN", "每日签到",
-                "每日签到 +1 硬币，每连续签到 7 天额外 +2 硬币",
+                "阅读他人公开文章累计满 " + CHECKIN_READ_SECONDS + " 秒自动签到 +1 硬币，每连续签到 7 天额外 +2 硬币",
                 CHECKIN_BASE_REWARD, "DAILY",
-                checkedInToday ? "CLAIMED" : "CLAIMABLE",
-                checkedInToday ? 1 : 0, 1, "次"));
+                checkedInToday ? "CLAIMED"
+                        : (todayReadSeconds >= CHECKIN_READ_SECONDS ? "CLAIMABLE" : "LOCKED"),
+                Math.min(todayReadSeconds, CHECKIN_READ_SECONDS), CHECKIN_READ_SECONDS, "秒"));
         tasks.add(taskView("DAILY_READ_5M", "每日阅读 5 分钟",
                 "阅读他人公开文章累计满 5 分钟即可领取",
                 READ_REWARD, "DAILY",
@@ -123,6 +132,7 @@ public class CoinTaskService {
         checkin.put("baseReward", CHECKIN_BASE_REWARD);
         checkin.put("streakCycle", CHECKIN_STREAK_CYCLE);
         checkin.put("streakBonus", CHECKIN_STREAK_BONUS);
+        checkin.put("requiredReadSeconds", CHECKIN_READ_SECONDS);
 
         Map<String, Object> authorPool = new LinkedHashMap<>();
         authorPool.put("pendingReceivedCoins", pendingReceived);
@@ -146,16 +156,39 @@ public class CoinTaskService {
         return result;
     }
 
+    public boolean isAutoCheckinEligible(Long userId, LocalDate day) {
+        CheckinDay key = new CheckinDay(userId, day);
+        if (Boolean.TRUE.equals(settledCheckins.getIfPresent(key))) return false;
+
+        Map<String, Object> stat = store.findCheckinStat(userId);
+        LocalDate lastDate = toLocalDate(stat == null ? null : stat.get("last_checkin_date"));
+        if (lastDate != null && !lastDate.isBefore(day)) {
+            settledCheckins.put(key, true);
+            return false;
+        }
+        Long millis = store.findDailyReadMillis(userId, day);
+        return millis != null && millis / 1000L >= CHECKIN_READ_SECONDS;
+    }
+
     @Transactional
     public Map<String, Object> checkin(Long userId) {
+        return checkinForDay(userId, today());
+    }
+
+    @Transactional
+    public Map<String, Object> checkinForReadingDay(Long userId, LocalDate day) {
+        return checkinForDay(userId, day);
+    }
+
+    private Map<String, Object> checkinForDay(Long userId, LocalDate day) {
         Map<String, Object> account = accountService.lockActiveAccount(userId);
         int balance = intVal(account.get("current_coin_count"));
-        LocalDate today = today();
-        String dayKey = today.toString();
+        String dayKey = day.toString();
 
         Map<String, Object> stat = store.lockCheckinStat(userId);
         LocalDate lastDate = toLocalDate(stat == null ? null : stat.get("last_checkin_date"));
-        if (today.equals(lastDate)) {
+        // A delayed heartbeat cannot overwrite streak statistics for a later date.
+        if (lastDate != null && !lastDate.isBefore(day)) {
             Map<String, Object> view = new LinkedHashMap<>();
             view.put("alreadyCheckedIn", true);
             view.put("rewardCoins", 0);
@@ -168,7 +201,13 @@ public class CoinTaskService {
             return view;
         }
 
-        int nextStreak = today.minusDays(1).equals(lastDate) ? intVal(stat.get("current_streak")) + 1 : 1;
+        Long dailyReadMillis = store.findDailyReadMillis(userId, day);
+        long todayReadSeconds = dailyReadMillis == null ? 0L : dailyReadMillis / 1000L;
+        if (todayReadSeconds < CHECKIN_READ_SECONDS) {
+            throw new BusinessException(409, "今日有效阅读他人公开文章尚未满 " + CHECKIN_READ_SECONDS + " 秒");
+        }
+
+        int nextStreak = day.minusDays(1).equals(lastDate) ? intVal(stat.get("current_streak")) + 1 : 1;
         int nextLongest = Math.max(stat == null ? 0 : intVal(stat.get("longest_streak")), nextStreak);
         int nextTotal = (stat == null ? 0 : intVal(stat.get("total_days"))) + 1;
         int streakBonus = (nextStreak % CHECKIN_STREAK_CYCLE == 0) ? CHECKIN_STREAK_BONUS : 0;
@@ -186,7 +225,7 @@ public class CoinTaskService {
                         "连续签到 " + nextStreak + " 天额外奖励");
             }
         }
-        store.upsertCheckinStat(userId, today, nextStreak, nextLongest, nextTotal);
+        store.upsertCheckinStat(userId, day, nextStreak, nextLongest, nextTotal);
 
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("alreadyCheckedIn", false);

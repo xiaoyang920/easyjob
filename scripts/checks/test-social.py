@@ -56,8 +56,8 @@ async def main():
         print('Migration rehearsal passed: duplicate history retained, aliases valid, replay does not grant new consent.',flush=True)
         await database.disconnect();database=None
         env=os.environ.copy();env.update(SOCIAL_TEST_JDBC_URL=f'jdbc:mysql://{url.hostname}:{url.port or 3306}/{name}?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC',SOCIAL_TEST_USERNAME=unquote(url.username or ''),SOCIAL_TEST_PASSWORD=unquote(url.password or ''))
-        command=['mvn.cmd' if os.name=='nt' else 'mvn','-q','-Dnet.bytebuddy.experimental=true','-Dtest=SocialDatabaseTests,SocialPolicyTests,MessageDeliveryTests,ChatMultiSessionTests','test']
-        result=await asyncio.to_thread(subprocess.run,command,cwd=ROOT / "services/blog-service",env=env,check=False)
+        command=['mvn.cmd' if os.name=='nt' else 'mvn','-q','-pl','services/blog-service','-am','-Dsurefire.failIfNoSpecifiedTests=false','-Dnet.bytebuddy.experimental=true','-Dtest=SocialDatabaseTests,SocialPolicyTests,MessageDeliveryTests,ChatMultiSessionTests','test']
+        result=await asyncio.to_thread(subprocess.run,command,cwd=ROOT,env=env,check=False)
         if result.returncode:raise RuntimeError('Social test suite failed')
         print('Isolated social SQL/concurrency suite passed.',flush=True)
     finally:

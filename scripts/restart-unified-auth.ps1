@@ -20,6 +20,8 @@ $guard.StartInfo=$info
 $env:PYTHONUTF8='1'
 . (Join-Path $PSScriptRoot 'python-tracing.ps1')
 Set-PythonTracingEnvironment
+. (Join-Path $PSScriptRoot 'local-nacos.ps1')
+Set-LocalNacosEnvironment $root
 function Invoke-Restart([string]$name,[string]$script,[string]$artifact){
     & (Join-Path $root $script) -ValidatedJar $artifact
     if($LASTEXITCODE -ne 0){throw "$name restart failed; inspect its restart log."}

@@ -55,11 +55,12 @@ import { aiRunCount } from '@/utils/aiRuns'
 import { ElMessage } from 'element-plus'
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useSessionStore } from '@/stores/session'
 import { EditPen, Document, ChatDotRound, Bell, User, Menu, Close, SwitchButton, Lock, Monitor, Coin, Cpu } from '@element-plus/icons-vue'
 import request from '@/utils/request'
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
 import SpaceIcon from '@/components/SpaceIcon.vue'
-import { eventBus, EVENT_AUTH_CHANGED } from '@/utils/eventBus'
+import { eventBus, EVENT_AUTH_CHANGED, EVENT_AUTH_EXPIRED } from '@/utils/eventBus'
 import { notifyUnreadCount, fetchNotifyUnreadCount, connectNotifyStream, closeNotifyStream, resetNotifyState } from '@/utils/notification'
 
 type AccountStats = { followingCount: number; followerCount: number; articleCount: number }
@@ -68,8 +69,8 @@ const emit = defineEmits<{ login: []; register: []; logout: [] }>()
 const route = useRoute()
 const router = useRouter()
 const root = ref<HTMLElement>()
-const storedSignedIn = ref(!!localStorage.getItem('token'))
-const signedIn = computed(() => props.authenticated ?? storedSignedIn.value)
+const session = useSessionStore()
+const signedIn = computed(() => props.authenticated ?? session.signedIn)
 const mobileOpen = ref(false)
 const accountOpen = ref(false)
 const unread = ref(0)
@@ -154,9 +155,15 @@ function badge(path: string) { return path === '/chat' ? (props.unreadMessages ?
 function closeMenus() { cancelAccountClose(); mobileOpen.value = false; accountOpen.value = false }
 function clickOutside(event: PointerEvent) { if (!root.value?.contains(event.target as Node)) closeMenus() }
 async function syncAccount() {
-  storedSignedIn.value = !!localStorage.getItem('token')
-  const uid = localStorage.getItem('userId') || ''
-  if (accountUserId.value !== uid || !storedSignedIn.value) {
+  session.refresh()
+  const uid = session.userId
+  if (accountUserId.value !== uid || !session.signedIn) {
+    closeNotifyStream()
+    resetNotifyState()
+    stopChatRealtime?.()
+    stopChatRealtime = undefined
+    unread.value = 0
+    requestUnread.value = 0
     fetchedStats.value = undefined
     readingLevel.value = undefined
     administrator.value = false
@@ -164,7 +171,7 @@ async function syncAccount() {
   accountUserId.value = uid
   displayName.value = props.nickname || localStorage.getItem('nickName') || '用户'
   avatarUrl.value = (props.avatar || localStorage.getItem('avatar') || '').replace(/^https?:\/\/(?:localhost|127\.0\.0\.1):8080/, '')
-  if (!signedIn.value){unread.value=0;requestUnread.value=0;stopChatRealtime?.();stopChatRealtime=undefined;return}
+  if (!session.signedIn || !signedIn.value) return
   if(!stopChatRealtime)stopChatRealtime=subscribeChatEvents(chatEvent)
   connectNotifyStream()
   await Promise.allSettled([fetchNotifyUnreadCount(), syncMessageSummary()])
@@ -178,7 +185,7 @@ async function signOut() {
     if (failure) return
   }
   const revocation = signOutSession()
-  storedSignedIn.value = false
+  session.refresh()
   closeNotifyStream()
   resetNotifyState()
   emit('logout')
@@ -188,8 +195,24 @@ async function signOut() {
 // Route changes keep the same navigation instance and notification subscription.
 watch(() => route.path, closeMenus)
 watch(() => [props.authenticated, props.avatar, props.nickname], syncAccount)
-onMounted(() => { syncAccount(); document.addEventListener('pointerdown', clickOutside); eventBus.on(EVENT_AUTH_CHANGED, syncAccount);eventBus.on('chat:unread-changed',syncMessageSummary);window.addEventListener('focus',syncMessageSummary) })
-onUnmounted(() => { cancelAccountClose(); document.removeEventListener('pointerdown', clickOutside); eventBus.off(EVENT_AUTH_CHANGED, syncAccount);eventBus.off('chat:unread-changed',syncMessageSummary);window.removeEventListener('focus',syncMessageSummary);stopChatRealtime?.() })
+onMounted(() => {
+  void syncAccount()
+  document.addEventListener('pointerdown', clickOutside)
+  eventBus.on(EVENT_AUTH_CHANGED, syncAccount)
+  eventBus.on(EVENT_AUTH_EXPIRED, syncAccount)
+  eventBus.on('chat:unread-changed', syncMessageSummary)
+  window.addEventListener('focus', syncMessageSummary)
+})
+onUnmounted(() => {
+  cancelAccountClose()
+  document.removeEventListener('pointerdown', clickOutside)
+  eventBus.off(EVENT_AUTH_CHANGED, syncAccount)
+  eventBus.off(EVENT_AUTH_EXPIRED, syncAccount)
+  eventBus.off('chat:unread-changed', syncMessageSummary)
+  window.removeEventListener('focus', syncMessageSummary)
+  stopChatRealtime?.()
+  closeNotifyStream()
+})
 </script>
 
 <style>

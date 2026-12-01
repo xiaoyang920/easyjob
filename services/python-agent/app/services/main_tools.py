@@ -61,6 +61,7 @@ MAIN_TOOLS = {
     'browser_switch': MainToolSpec('browser_control', '切换浏览器标签页', browser_tool),
     'browser_fill': MainToolSpec('browser_control', '填写网页表单', browser_tool),
     'browser_visual_click': MainToolSpec('browser_control', '视觉定位并点击网页目标', browser_tool),
+    'browser_handover': MainToolSpec('browser_control', '暂停并请用户处理网页', browser_tool),
     'read_task_result': MainToolSpec('platform_read', '回读任务结果', read_task_result),
     'read_task_results': MainToolSpec('platform_read', '批量回读任务结果', read_task_results),
     'search_conversation_history': MainToolSpec('conversation_read', '搜索历史对话', conversation_history),

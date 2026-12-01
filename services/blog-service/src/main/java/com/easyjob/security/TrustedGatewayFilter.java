@@ -13,7 +13,7 @@ import java.io.IOException;
 import java.util.Enumeration;
 
 /** Verifies gateway assertions for every external HTTP entry, including optional-login reads. */
-@Component @Order(-100) @ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="true")
+@Component @Order(-100) @ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="true",matchIfMissing=true)
 public class TrustedGatewayFilter extends OncePerRequestFilter {
     public static final String ATTRIBUTE=TrustedGatewayFilter.class.getName()+".identity";
     private final JwtDecoder decoder;

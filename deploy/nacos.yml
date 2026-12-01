@@ -1,0 +1,62 @@
+# Shared by the default stack, the Windows launcher, and integration tests.
+services:
+  nacos:
+    image: nacos/nacos-server:v3.3.0
+    environment:
+      MODE: standalone
+      FUNCTION_MODE: microservice
+      JVM_XMS: 256m
+      JVM_XMX: 512m
+      JVM_XMN: 128m
+      NACOS_AUTH_ENABLE: "true"
+      NACOS_AUTH_TOKEN: ${NACOS_AUTH_TOKEN:?Set NACOS_AUTH_TOKEN for Nacos}
+      NACOS_AUTH_IDENTITY_KEY: ${NACOS_AUTH_IDENTITY_KEY:?Set NACOS_AUTH_IDENTITY_KEY for Nacos}
+      NACOS_AUTH_IDENTITY_VALUE: ${NACOS_AUTH_IDENTITY_VALUE:?Set NACOS_AUTH_IDENTITY_VALUE for Nacos}
+    cpus: 1
+    mem_limit: 1g
+    volumes:
+      - nacos-data:/home/nacos/data
+    healthcheck:
+      test: [CMD, curl, -fsS, "http://127.0.0.1:8848/nacos/v3/admin/core/state/readiness"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  nacos-init:
+    image: nacos/nacos-server:v3.3.0
+    depends_on:
+      nacos: {condition: service_healthy}
+    environment:
+      NACOS_USERNAME: ${EASYJOB_NACOS_USERNAME:-nacos}
+      NACOS_PASSWORD: ${EASYJOB_NACOS_PASSWORD:?Set EASYJOB_NACOS_PASSWORD for Nacos}
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        base=http://nacos:8848/nacos/v3/auth/user
+        verify_login() {
+          response=$$(curl -fsS --max-time 5 --data-urlencode "username=$$NACOS_USERNAME" \
+            --data-urlencode "password=$$NACOS_PASSWORD" "$$base/login" 2>/dev/null) || return 1
+          printf '%s' "$$response" | grep -qE '"accessToken"[[:space:]]*:[[:space:]]*"[A-Za-z0-9._-]+"'
+        }
+        if verify_login; then
+          exit 0
+        fi
+        if [ "$$NACOS_USERNAME" = nacos ]; then
+          # The server only allows bootstrap before the first administrator exists.
+          curl -fsS --max-time 5 --data-urlencode "password=$$NACOS_PASSWORD" \
+            "$$base/admin" >/dev/null 2>&1 || true
+        fi
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+          if verify_login; then
+            exit 0
+          fi
+          sleep 2
+        done
+        echo 'Nacos login failed. Check credentials for the current Nacos data volume.' >&2
+        exit 1
+    restart: "no"
+
+volumes:
+  nacos-data:

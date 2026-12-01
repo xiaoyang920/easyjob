@@ -2,8 +2,6 @@
 import json
 import logging
 import re
-from functools import lru_cache
-from pathlib import Path
 from time import monotonic
 
 import jwt
@@ -11,15 +9,14 @@ from starlette.responses import JSONResponse
 
 from app.config import settings
 from app.security.delegation import current_identity
+from app.security.key_files import public_key_from_file
 from app.services.logging_config import request_trace
 
 log = logging.getLogger(__name__)
 
 
-@lru_cache(maxsize=1)
 def public_key():
-    return jwt.PyJWK.from_dict(json.loads(
-        Path(settings.GATEWAY_IDENTITY_PUBLIC_KEY_FILE).read_text(encoding='utf-8'))).key
+    return public_key_from_file(settings.GATEWAY_IDENTITY_PUBLIC_KEY_FILE)
 
 
 def verify(token, method, path):
@@ -59,6 +56,7 @@ class GatewayIdentityMiddleware:
         identity = {'user_id': int(claims['sub']), 'sid': claims['sid'], 'version': claims['ver']}
         state = scope.setdefault('state', {})
         state['gateway_identity'] = identity
+        state['gateway_trace_id'] = claims.get('trace')
         location = claims.get('approximate_location')
         if isinstance(location, str) and 0 < len(location) <= 186 and location.isprintable():
             state['approximate_location'] = location
