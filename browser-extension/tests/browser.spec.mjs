@@ -223,6 +223,36 @@ test('a scoped grant reuses a task tab only when its current URL matches the req
   assert.equal(await worker.evaluate(() => active.tabId), reopened.snapshot.tabId)
 })
 
+test('a scoped grant adopts an existing background tab with the approved URL', async () => {
+  const url = origin + '/chat?topic=approved'
+  const existing = await context.newPage()
+  await existing.goto(url)
+  const unrelated = await context.newPage()
+  await unrelated.goto(origin + '/chat?topic=unrelated')
+  await page.bringToFront()
+  const existingId = await worker.evaluate(async ({ url, origin }) => {
+    const tabs = await chrome.tabs.query({})
+    const current = tabs.find(tab => tab.url === origin + '/')
+    active.scoped = true
+    active.windowId = current.windowId
+    active.allowedOrigins = new Set()
+    active.targets = new Map()
+    active.navigationOrigins.clear()
+    active.tabId = null
+    return tabs.find(tab => tab.url === url).id
+  }, { url, origin })
+
+  const before = context.pages().length
+  assert.equal((await action({ kind: 'grant_target', origin, url })).status, 'ok')
+  const observed = await action({ kind: 'observe' })
+  assert.equal(observed.status, 'ok')
+  assert.equal(observed.snapshot.tabId, existingId)
+  assert.deepEqual((await action({ kind: 'tabs' })).snapshot.tabs.map(tab => tab.id), [existingId])
+  assert.equal(context.pages().length, before)
+  const [foreground] = await worker.evaluate(() => chrome.tabs.query({ active: true }))
+  assert.equal(foreground.url, page.url())
+})
+
 test('trusted interaction on the task page hands control to the user and invalidates the screenshot', async () => {
   const shot = await action({ kind: 'capture' })
   assert.equal(shot.status, 'ok')

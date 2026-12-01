@@ -7,10 +7,14 @@
       :rules="rules"
       ref="formRef"
       label-width="0"
+      novalidate
+      @submit.prevent="handleRegister"
     >
       <el-form-item prop="nickName">
         <el-input
           v-model="formData.nickName"
+          name="nickname"
+          autocomplete="nickname"
           placeholder="请输入昵称"
           size="large"
           maxlength="20"
@@ -25,6 +29,9 @@
       <el-form-item prop="email">
         <el-input
           v-model="formData.email"
+          name="email"
+          type="email"
+          autocomplete="username"
           placeholder="请输入邮箱地址"
           size="large"
           clearable
@@ -40,6 +47,9 @@
         <div style="display: flex; gap: 10px;">
           <el-input
             v-model="formData.code"
+            name="verification-code"
+            autocomplete="one-time-code"
+            inputmode="numeric"
             placeholder="请输入邮箱验证码"
             size="large"
             maxlength="6"
@@ -63,6 +73,8 @@
       <el-form-item prop="password">
         <el-input
           v-model="formData.password"
+          name="password"
+          autocomplete="new-password"
           type="password"
           placeholder="请输入密码"
           size="large"
@@ -78,6 +90,8 @@
       <el-form-item prop="confirmPassword">
         <el-input
           v-model="formData.confirmPassword"
+          name="confirm-password"
+          autocomplete="new-password"
           type="password"
           placeholder="请再次输入密码"
           size="large"
@@ -96,7 +110,7 @@
           size="large"
           style="width: 100%"
           :loading="loading"
-          @click="handleRegister"
+          native-type="submit"
         >
           注册
         </el-button>

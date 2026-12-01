@@ -4,10 +4,13 @@
     
     <el-tabs v-model="loginMode" class="login-tabs">
       <el-tab-pane label="密码登录" name="password">
-        <el-form :model="formData" :rules="passwordRules" ref="passwordFormRef" label-width="0">
+        <el-form :model="formData" :rules="passwordRules" ref="passwordFormRef" label-width="0" novalidate @submit.prevent="handleLogin">
           <el-form-item prop="email">
             <el-input
               v-model="formData.email"
+              name="email"
+              type="email"
+              autocomplete="username"
               placeholder="请输入邮箱"
               size="large"
               clearable
@@ -21,6 +24,8 @@
           <el-form-item prop="password">
             <el-input
               v-model="formData.password"
+              name="password"
+              autocomplete="current-password"
               type="password"
               placeholder="请输入密码"
               size="large"
@@ -43,7 +48,7 @@
               size="large"
               style="width: 100%"
               :loading="loading"
-              @click="handleLogin"
+              native-type="submit"
             >
               登录
             </el-button>
@@ -52,10 +57,13 @@
       </el-tab-pane>
 
       <el-tab-pane label="邮箱验证码登录" name="code">
-        <el-form :model="codeFormData" :rules="codeRules" ref="codeFormRef" label-width="0">
+        <el-form :model="codeFormData" :rules="codeRules" ref="codeFormRef" label-width="0" novalidate @submit.prevent="handleCodeLogin">
           <el-form-item prop="email">
             <el-input
               v-model="codeFormData.email"
+              name="email"
+              type="email"
+              autocomplete="email"
               placeholder="请输入邮箱"
               size="large"
               clearable
@@ -70,6 +78,9 @@
             <div style="display: flex; gap: 10px; width: 100%">
               <el-input
                 v-model="codeFormData.code"
+                name="verification-code"
+                autocomplete="one-time-code"
+                inputmode="numeric"
                 placeholder="请输入6位验证码"
                 size="large"
                 maxlength="6"
@@ -96,7 +107,7 @@
               size="large"
               style="width: 100%"
               :loading="loading"
-              @click="handleCodeLogin"
+              native-type="submit"
             >
               登录
             </el-button>

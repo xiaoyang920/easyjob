@@ -24,7 +24,13 @@ const chatOptions = {
   },
 }
 
-const chatMarked = new Marked(chatOptions)
+const chatMarked = new Marked({
+  ...chatOptions,
+  tokenizer: {
+    // AI replies often use a single tilde for numeric ranges. Only ~~ marks deletion.
+    del: src => src.startsWith('~~') ? false : undefined,
+  },
+})
 const userChatMarked = new Marked({
   ...chatOptions,
   // A pasted code sample can start without indentation, then contain an

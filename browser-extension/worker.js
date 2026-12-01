@@ -549,8 +549,17 @@ async function grantTarget(session, action, deadline) {
   if (active !== session || session.paused || Date.now() >= deadline) return { status: 'denied' }
   const tabUrl = httpUrl(tab?.pendingUrl || tab?.url)
   if (tabUrl?.origin !== url.origin || (!useCurrent && tabUrl.href !== url.href)) {
-    tab = await chrome.tabs.create({ url: url.href, active: false,
-      ...(Number.isInteger(session.windowId) ? { windowId: session.windowId } : {}) })
+    const inTaskWindow = Number.isInteger(session.windowId)
+    const backgroundTabs = inTaskWindow
+      ? await chrome.tabs.query({ windowId: session.windowId, active: false })
+      : []
+    // Only consider the approved URL. Other tabs on the same site can be unrelated conversations.
+    const existing = backgroundTabs.find(candidate => !candidate.incognito && !candidate.pinned &&
+      httpUrl(candidate.url)?.href === url.href &&
+      (!candidate.pendingUrl || httpUrl(candidate.pendingUrl)?.href === url.href))
+    if (active !== session || session.paused || Date.now() >= deadline) return { status: 'denied' }
+    tab = existing ?? await chrome.tabs.create({ url: url.href, active: false,
+      ...(inTaskWindow ? { windowId: session.windowId } : {}) })
   }
   if (active !== session || session.paused || Date.now() >= deadline) return { status: 'denied' }
   session.redirect = null
