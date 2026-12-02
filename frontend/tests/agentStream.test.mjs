@@ -138,6 +138,16 @@ test('UTF-8 network fragments preserve Chinese, emoji and code escapes', async (
   assert.equal(frames[1], '[DONE]')
 })
 
+test('SSE acknowledges only complete events after the consumer receives them', async () => {
+  const response = new Response('id:r:generation:1\ndata:complete\n\nid:r:generation:2\ndata:truncated')
+  const cursors = []
+  const stream = readSse(response, id => cursors.push(id))
+  assert.equal((await stream.next()).value, 'complete')
+  assert.deepEqual(cursors, [])
+  assert.equal((await stream.next()).done, true)
+  assert.deepEqual(cursors, ['r:generation:1'])
+})
+
 test('parallel task updates are distinct, deduplicated and retained on completion', () => {
   const state = createAgentState()
   applyAgentEvent(state, { version: 1, kind: 'plan', tasks: [

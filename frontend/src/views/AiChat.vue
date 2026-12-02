@@ -1332,11 +1332,11 @@ async function consumeAgentStream(response: Response, msg: ChatMessage, session:
   const controller = session.abortController!
   const initialTraceId = traceIdFrom(response.headers)
   let finished = false
-  let runId = ''
+  let runId = msg.runId || ''
   let after = '0'
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      for await (const data of readSse(response)) {
+      for await (const data of readSse(response, id => { after = id })) {
         if (!mounted || controller.signal.aborted) throw new DOMException('已停止接收', 'AbortError')
         if (data.startsWith('__EVENT_ID__:')) {
           after = data.substring('__EVENT_ID__:'.length).trim()
@@ -1421,7 +1421,7 @@ async function consumeAgentStream(response: Response, msg: ChatMessage, session:
       await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)))
       if (!mounted || controller.signal.aborted) throw new DOMException('已停止', 'AbortError')
       timing?.invalidate()
-      response = await authenticatedFetch(`/api/agent/runs/${runId}/events?after=${after}`, {
+      response = await authenticatedFetch(`/api/agent/runs/${runId}/events?after=${encodeURIComponent(after)}`, {
         headers: { Accept: 'text/event-stream' }, signal: controller.signal,
       })
     }

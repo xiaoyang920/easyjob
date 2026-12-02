@@ -15,8 +15,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from app import main
 from app.security.principal import Principal
 from app.services.executor_heartbeat import maintain_executor, cancel_local_run, _executors
-from app.services.stream_delivery import StreamDelivery
-from test_runtime_operations import FrameDatabase
+from test_runtime_operations import FrameDatabase, make_stream_delivery
 
 
 class RunCancellationTests(unittest.IsolatedAsyncioTestCase):
@@ -50,7 +49,7 @@ class RunCancellationTests(unittest.IsolatedAsyncioTestCase):
         finish_other = asyncio.Event()
         database = FrameDatabase()
         repo = SimpleNamespace(get=AsyncMock(side_effect=lambda rid: dict(states[rid])), fail=AsyncMock())
-        delivery = StreamDelivery(database, SimpleNamespace(release=AsyncMock()), repo)
+        delivery = make_stream_delivery(database, SimpleNamespace(release=AsyncMock()), repo)
 
         async def chat(request, principal):
             cid, rid = request.conversation_id, ids[request.conversation_id]
@@ -141,7 +140,7 @@ class RunCancellationTests(unittest.IsolatedAsyncioTestCase):
         state = {'run_id': 'stop-run', 'status': 'running', 'execution_token': 'token',
                  'deadline': datetime.utcnow() + timedelta(minutes=1)}
         repo = SimpleNamespace(get=AsyncMock(side_effect=lambda rid: dict(state)), fail=AsyncMock())
-        delivery = StreamDelivery(database, admission, repo)
+        delivery = make_stream_delivery(database, admission, repo)
         waiting, interrupted, other_waiting, finish_other = [asyncio.Event() for _ in range(4)]
 
         async def source():

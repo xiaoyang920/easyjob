@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from app.services.execution_admission import ExecutionAdmission
@@ -41,9 +42,17 @@ class GateDatabase:
                        for row in self.leases.values())
         return len(self.leases)
 
+    async def fetch_all(self, sql, params=None):
+        return [SimpleNamespace(_mapping={'ticket': ticket, 'user_id': row['uid'], 'state': row['state']})
+                for ticket, row in self.leases.items()]
+
     async def execute(self, sql, params=None):
         if sql.startswith('INSERT INTO agent_execution_lease'):
             self.leases[params['ticket']] = {'uid': params['uid'], 'state': params['state']}
+        elif sql.startswith('UPDATE agent_execution_lease'):
+            row = self.leases.get(params['ticket'])
+            if row and row['state'] == 'waiting':
+                row['state'] = 'active'
         elif 'WHERE ticket=:ticket' in sql:
             self.leases.pop(params['ticket'], None)
 
@@ -113,6 +122,82 @@ class IdleRestartTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
         self.assertFalse(database.lock.locked())
+
+
+class QueueWakeTests(unittest.IsolatedAsyncioTestCase):
+    async def enqueue(self, admission, uid, waiting):
+        task = asyncio.create_task(admission.acquire(uid))
+        self.addCleanup(task.cancel)
+        async with asyncio.timeout(2):
+            while len(admission.waiters) < waiting:
+                await asyncio.sleep(0)
+        return task
+
+    async def test_release_wakes_oldest_eligible_request_across_instances(self):
+        from app.config import settings
+
+        class Notifications:
+            def __init__(self):
+                self.messages = asyncio.Queue()
+                self.subscribed = asyncio.Event()
+
+            @asynccontextmanager
+            async def pubsub(self):
+                yield self
+
+            async def subscribe(self, channel):
+                self.subscribed.set()
+
+            async def publish(self, channel, tickets):
+                self.messages.put_nowait({'data': tickets})
+
+            async def get_message(self, **options):
+                return await self.messages.get()
+
+        database, notifications = GateDatabase(), Notifications()
+        publisher = ExecutionAdmission(database, SimpleNamespace(get=lambda: notifications))
+        follower = ExecutionAdmission(database, publisher.notifications)
+        self.addAsyncCleanup(follower.shutdown)
+        with (patch.object(settings, 'EXECUTION_GLOBAL_LIMIT', 2),
+              patch.object(settings, 'EXECUTION_USER_LIMIT', 1),
+              patch('app.services.execution_admission.SWEEP_SECONDS', 30)):
+            a = await publisher.acquire(7)
+            b = await publisher.acquire(8)
+            capped = await self.enqueue(follower, 7, 1)
+            next_eligible = await self.enqueue(follower, 9, 2)
+            later = await self.enqueue(follower, 10, 3)
+            await asyncio.wait_for(notifications.subscribed.wait(), 1)
+            await publisher.release(b)
+            granted = await asyncio.wait_for(next_eligible, 1)
+            self.assertFalse(capped.done())
+            self.assertFalse(later.done())
+            await publisher.release(a)
+            await asyncio.wait_for(capped, 1)
+            self.assertFalse(later.done())
+            await publisher.release(granted)
+            await asyncio.wait_for(later, 1)
+
+    async def test_expired_slot_and_cancelled_waiter_are_handled_without_redis(self):
+        from app.config import settings
+
+        def offline():
+            raise OSError('Redis unavailable')
+
+        database = GateDatabase()
+        admission = ExecutionAdmission(database, SimpleNamespace(get=offline))
+        self.addAsyncCleanup(admission.shutdown)
+        with (patch.object(settings, 'EXECUTION_GLOBAL_LIMIT', 1),
+              patch('app.services.execution_admission.SWEEP_SECONDS', .02)):
+            holder = await admission.acquire(7)
+            cancelled = await self.enqueue(admission, 8, 1)
+            later = await self.enqueue(admission, 9, 2)
+            cancelled.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await cancelled
+            self.assertFalse(any(row['uid'] == 8 for row in database.leases.values()))
+            database.leases.pop(holder)  # Represent a lease expiring without release().
+            ticket = await asyncio.wait_for(later, 1)
+            self.assertEqual(database.leases[ticket], {'uid': 9, 'state': 'active'})
 
 
 class GuardProtocolTests(unittest.IsolatedAsyncioTestCase):

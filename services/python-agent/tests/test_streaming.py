@@ -44,6 +44,16 @@ def result(reply="hello", interrupted=None, draft=None):
 
 
 class StreamingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_replay_sends_run_id_even_when_event_storage_has_no_metadata(self):
+        async def follow(run_id, token, after):
+            self.assertEqual((run_id, token, after), (RUN_ID, 'token', '314'))
+            yield 'data:[DONE]\n\n'
+
+        with patch.object(main.stream_delivery, 'follow', follow):
+            response = main._replay_stream(RUN_ID, 'token', '314')
+            frames = [frame async for frame in response.body_iterator]
+        self.assertEqual(frames, [f'data:__RUN_ID__:{RUN_ID}\n\n', 'data:[DONE]\n\n'])
+
     async def test_stopped_decision_delivers_notice_without_claiming_request_completed(self):
         async def events(*args, **kwargs):
             if False:

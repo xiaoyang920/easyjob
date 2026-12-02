@@ -101,6 +101,58 @@ class FrameDatabase:
     async def fetch_all(self, sql, params): return [SimpleNamespace(_mapping=r) for r in self.frames if r['rid']==params['rid'] and r['token']==params['token'] and r['event_id']>params['after']]
 
 
+class FrameStream:
+    def __init__(self):
+        self.frames = {}
+        self.updated = asyncio.Event()
+
+    def pipeline(self, transaction=True):
+        stream = self
+
+        class Batch:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                pass
+
+            def xadd(self, key, fields, *, id, maxlen):
+                self.entry = key, id, fields
+
+            def expire(self, key, ttl):
+                pass
+
+            async def execute(self):
+                key, event_id, fields = self.entry
+                stream.frames.setdefault(key, []).append((event_id, fields))
+                stream.updated.set()
+
+        return Batch()
+
+    async def xread(self, cursors, *, count, block):
+        key, cursor = next(iter(cursors.items()))
+        while True:
+            rows = [row for row in self.frames.get(key, []) if int(row[0].split('-')[0]) > int(cursor.split('-')[0])]
+            if rows or block is None:
+                return [(key, rows[:count])] if rows else []
+            self.updated.clear()
+            try:
+                await asyncio.wait_for(self.updated.wait(), .01)
+            except TimeoutError:
+                return []
+
+
+def make_stream_delivery(database, admission, repository):
+    stream = FrameStream()
+    pool = SimpleNamespace(get=lambda: stream)
+    return StreamDelivery(database, admission, repository, writers=pool, readers=pool)
+
+
+def resume_cursor(token, offset):
+    from hashlib import sha256
+    return f'r:{sha256(token.encode()).hexdigest()[:32]}:{offset}'
+
+
 class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_pruned_stream_replay_keeps_incomplete_outcome_and_failure_notice(self):
         import json
@@ -110,7 +162,7 @@ class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 run = {'status': 'succeeded' if result.get('reply') else 'failed', 'execution_token': 't',
                     'deadline': datetime.utcnow() + timedelta(minutes=1), 'result_json': json.dumps(result)}
                 repo = SimpleNamespace(get=AsyncMock(return_value=run))
-                delivery = StreamDelivery(FrameDatabase(), SimpleNamespace(), repo)
+                delivery = make_stream_delivery(FrameDatabase(), SimpleNamespace(), repo)
                 with patch('app.services.stream_delivery.asyncio.sleep', AsyncMock()):
                     frames = ''.join([f async for f in delivery.follow('r', 't')])
                 self.assertNotIn('__PROGRESS__:done', frames)
@@ -125,7 +177,7 @@ class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
         database, admission = FrameDatabase(), SimpleNamespace(release=AsyncMock())
         repository = SimpleNamespace(get=AsyncMock(return_value={'status': 'running', 'execution_token': 't',
             'deadline': datetime.utcnow() + timedelta(minutes=1)}), fail=AsyncMock())
-        delivery = StreamDelivery(database, admission, repository)
+        delivery = make_stream_delivery(database, admission, repository)
         ready, resume = asyncio.Event(), asyncio.Event()
         def frame(value):
             return 'data:__ANSWER__:' + json.dumps(value, ensure_ascii=False) + '\n\n'
@@ -147,7 +199,7 @@ class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(('r', 't'), delivery.tasks)
         resume.set()
         await asyncio.gather(*list(delivery.tasks.values()))
-        replay = ''.join([f async for f in delivery.follow('r', 't', after=2)])
+        replay = ''.join([f async for f in delivery.follow('r', 't', after=resume_cursor('t', 2))])
         self.assertNotIn('"type": "start"', replay)
         self.assertNotIn('"seq": 0', replay)
         self.assertIn('"seq": 1', replay)
@@ -160,7 +212,7 @@ class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
         database = FrameDatabase()
         admission = SimpleNamespace(release=AsyncMock())
         repository = SimpleNamespace(get=AsyncMock(return_value={'status':'running','execution_token':'t','deadline':datetime.utcnow()+timedelta(minutes=1)}), fail=AsyncMock())
-        delivery = StreamDelivery(database, admission, repository)
+        delivery = make_stream_delivery(database, admission, repository)
         ready, continue_run = asyncio.Event(), asyncio.Event()
         async def source():
             yield 'data:first\n\n'
@@ -174,27 +226,113 @@ class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
         await reader.aclose()
         self.assertIn(('r','t'), delivery.tasks)
         continue_run.set(); await asyncio.gather(*list(delivery.tasks.values()))
-        replay = ''.join([frame async for frame in delivery.follow('r','t',after=1)])
+        replay = ''.join([frame async for frame in delivery.follow('r','t',after=resume_cursor('t', 1))])
         self.assertNotIn('first',replay); self.assertIn('second',replay); self.assertIn('[DONE]',replay)
         repository.fail.assert_not_awaited(); admission.release.assert_awaited_once_with('ticket')
 
     async def test_persisted_result_replay_does_not_execute_source_again(self):
         database=FrameDatabase(); admission=SimpleNamespace(release=AsyncMock()); repo=SimpleNamespace(fail=AsyncMock())
-        delivery=StreamDelivery(database,admission,repo)
-        await delivery.append('r','t','data:[DONE]\n\n')
+        delivery=make_stream_delivery(database,admission,repo)
+        await delivery.append('r','t',1,'data:[DONE]\n\n')
         executed=[]
         async def source(): executed.append(True); yield 'data:duplicate\n\n'
         delivery.start('r','t',source(),'ticket',replay=True)
-        await asyncio.gather(*list(delivery.tasks.values()))
-        self.assertEqual(executed,[]); self.assertEqual(len(database.frames),1)
+        await asyncio.gather(*list(delivery.cleanup_tasks))
+        self.assertEqual(executed, [])
+        self.assertEqual(len(delivery.writers.get().frames['agent:stream:r:t']), 1)
 
     async def test_old_execution_generation_is_not_replayed(self):
         database=FrameDatabase(); repo=SimpleNamespace(get=AsyncMock(return_value={'execution_token':'superseded'}))
-        delivery=StreamDelivery(database,SimpleNamespace(),repo)
-        await delivery.append('r','old','data:old secret\n\n')
+        delivery=make_stream_delivery(database,SimpleNamespace(),repo)
+        await delivery.append('r','old',1,'data:old secret\n\n')
         frames=''.join([frame async for frame in delivery.follow('r','new')])
         self.assertNotIn('old secret',frames)
         self.assertIn('[ERROR]',frames)
+
+
+    async def test_legacy_mysql_cursor_replays_without_redis(self):
+        database = FrameDatabase()
+        delivery = make_stream_delivery(database, SimpleNamespace(), SimpleNamespace())
+        for data in ('data:legacy prefix\n\n', 'data:legacy suffix\n\n', 'data:[DONE]\n\n'):
+            await database.execute('', {'rid': 'r', 'token': 't', 'data': data})
+        with patch.object(delivery.readers.get(), 'xread', AsyncMock(side_effect=AssertionError('legacy uses SQL'))):
+            frames = ''.join([f async for f in delivery.follow('r', 't', '1')])
+        self.assertNotIn('legacy prefix', frames)
+        self.assertIn('legacy suffix', frames)
+        self.assertIn('__EVENT_ID__:2', frames)
+
+    async def test_redis_write_failure_still_settles_and_reader_recovers_final_answer(self):
+        state = {'status': 'running', 'execution_token': 't'}
+        repo = SimpleNamespace(get=AsyncMock(return_value=state), fail=AsyncMock())
+        database = FrameDatabase()
+        admission = SimpleNamespace(release=AsyncMock())
+        delivery = make_stream_delivery(database, admission, repo)
+
+        async def source():
+            yield 'data:preview\n\n'
+            state.update(status='succeeded', result_json='{"reply":"finished"}')
+            yield 'data:[DONE]\n\n'
+
+        with patch.object(delivery, 'append', AsyncMock(side_effect=OSError('Redis unavailable'))) as write:
+            delivery.start('r', 't', source(), 'ticket')
+            await delivery.tasks['r', 't']
+        write.assert_awaited_once()
+        repo.fail.assert_not_awaited()
+        admission.release.assert_awaited_once_with('ticket')
+        self.assertFalse(database.frames)
+        frames = ''.join([f async for f in delivery.follow('r', 't')])
+        self.assertIn('__REPLY__:{"content": "finished"}', frames)
+        self.assertIn('[DONE]', frames)
+
+    async def test_missing_redis_stream_returns_settled_result_without_blocking(self):
+        repo = SimpleNamespace(get=AsyncMock(return_value={'status': 'succeeded',
+            'execution_token': 't', 'result_json': '{"reply":"finished"}'}))
+        delivery = make_stream_delivery(FrameDatabase(), SimpleNamespace(), repo)
+        for failure in (None, OSError('Redis unavailable')):
+            with self.subTest(failure=failure):
+                read = AsyncMock(return_value=[], side_effect=failure)
+                with patch.object(delivery.readers.get(), 'xread', read), \
+                        patch('app.services.stream_delivery.asyncio.sleep', AsyncMock()) as sleep:
+                    frames = ''.join([f async for f in delivery.follow('r', 't')])
+                read.assert_awaited_once_with({'agent:stream:r:t': '0-0'}, count=100, block=None)
+                sleep.assert_not_awaited()
+                self.assertIn('__REPLY__:', frames)
+                self.assertIn('[DONE]', frames)
+
+    async def test_trimmed_prefix_and_old_generation_recover_from_the_final_answer(self):
+        repo = SimpleNamespace(get=AsyncMock(return_value={'status': 'succeeded',
+            'execution_token': 'new', 'result_json': '{"reply":"complete answer"}'}))
+        delivery = make_stream_delivery(FrameDatabase(), SimpleNamespace(), repo)
+        await delivery.append('r', 'new', 2, 'data:partial suffix\n\n')
+        with patch('app.services.stream_delivery.asyncio.sleep', AsyncMock()) as sleep:
+            for cursor in ('0', resume_cursor('old', 1)):
+                with self.subTest(cursor=cursor):
+                    frames = ''.join([f async for f in delivery.follow('r', 'new', cursor)])
+                    self.assertNotIn('partial suffix', frames)
+                    self.assertIn('complete answer', frames)
+                    self.assertIn('[DONE]', frames)
+            sleep.assert_not_awaited()
+
+    async def test_close_failure_still_releases_admission(self):
+        for replay in (False, True):
+            with self.subTest(replay=replay):
+                admission = SimpleNamespace(release=AsyncMock())
+                repo = SimpleNamespace(fail=AsyncMock())
+                delivery = make_stream_delivery(FrameDatabase(), admission, repo)
+
+                class EmptySource:
+                    async def __anext__(self):
+                        raise StopAsyncIteration
+
+                    async def aclose(self):
+                        raise RuntimeError('close failed')
+
+                delivery.start('r', 't', EmptySource(), 'ticket', replay=replay)
+                task = next(iter(delivery.cleanup_tasks if replay else delivery.tasks.values()))
+                with self.assertRaisesRegex(RuntimeError, 'close failed'):
+                    await task
+                admission.release.assert_awaited_once_with('ticket')
+                self.assertFalse(delivery.tasks)
 
 
 class ReadinessTests(unittest.IsolatedAsyncioTestCase):

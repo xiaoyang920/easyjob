@@ -45,6 +45,21 @@ class PublicApiTests(unittest.TestCase):
     def call(self, method, path, *, changes=None, **kwargs):
         return self.client.request(method, path, headers={'X-Easyjob-Identity': self.token(path.split('?')[0], method, **(changes or {}))}, **kwargs)
 
+    def test_stream_replay_accepts_legacy_and_redis_cursors(self):
+        async def replay(*args):
+            return StreamingResponse(iter(['data:[DONE]\n\n']), media_type='text/event-stream')
+
+        self.application.replay_events = AsyncMock(side_effect=replay)
+        path = f'/api/agent/runs/{RUN}/events'
+        with patch.object(public_api, 'stream', side_effect=lambda response, request: response):
+            for cursor in ('0', '314', f'r:{"a" * 32}:2'):
+                response = self.call('GET', path, params={'after': cursor})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.application.replay_events.call_args.args[1], cursor)
+            invalid = self.call('GET', path, params={'after': 'r:invalid:2'})
+            self.assertEqual(invalid.status_code, 422)
+            self.assertEqual(self.application.replay_events.await_count, 3)
+
     def test_model_catalog_requires_identity_and_exposes_only_available_choices(self):
         path = '/api/agent/models'
         self.assertEqual(self.client.get(path).status_code, 401)

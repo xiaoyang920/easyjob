@@ -31,7 +31,7 @@ from app.services.memory import memory_service
 from app.services.run_service import RunService
 from app.services.executor_heartbeat import maintain_executor
 from app.services.execution_admission import execution_admission
-from app.services.stream_delivery import stream_delivery
+from app.services.stream_delivery import CURSOR_PATTERN, stream_delivery
 from app.services.answer_stream import DirectAnswerStream, live_answer_controls
 from app.services.tool_registry import tool_registry
 from app.security.principal import Principal, require_principal, match_user
@@ -57,7 +57,7 @@ async def lifespan(app: FastAPI):
              settings.SUMMARY_INPUT_MAX_TOKENS)
     async with AsyncExitStack() as cleanup:
         from app.clients.es_client import BaseEsClient, es_pool
-        from app.clients.redis_client import redis_pool
+        from app.clients.redis_client import redis_pool, stream_read_pool
         from app.security.stream_sessions import sessions
         from app.services.reranker import reranker_pool
         from app.tools.web_search import web_search_pool
@@ -66,13 +66,14 @@ async def lifespan(app: FastAPI):
         cleanup.push_async_callback(shutdown_tracing)
         await mysql_client.startup()
         cleanup.push_async_callback(mysql_client.shutdown)
-        for pool in (es_pool, redis_pool, reranker_pool, web_search_pool):
+        for pool in (es_pool, redis_pool, stream_read_pool, reranker_pool, web_search_pool):
             cleanup.push_async_callback(pool.shutdown)
         cleanup.push_async_callback(close_client)
         cleanup.push_async_callback(mcp_manager.shutdown)
         cleanup.push_async_callback(close_graph)
         cleanup.push_async_callback(run_service.shutdown)
         cleanup.push_async_callback(background_worker.shutdown)
+        cleanup.push_async_callback(execution_admission.shutdown)
         cleanup.push_async_callback(stream_delivery.shutdown)
         cleanup.push_async_callback(sessions.close)
         await check_message_schema(mysql_client.db)
@@ -256,10 +257,6 @@ def _stream_source(graph, graph_input, conv_id, user_id, config):
     async def generate():
         set_request_trace(conv_id)
         set_run_trace(config['configurable']['run_id'])
-        yield _sse(f"__CONV_ID__:{conv_id}")
-        yield _sse(f"__RUN_ID__:{config['configurable']['run_id']}")
-        if config['configurable'].get('user_message_id'):
-            yield _sse(f"__INPUT_ID__:{config['configurable']['user_message_id']}")
         started_nodes = set()
         answer_stream = DirectAnswerStream(min_interval=settings.STREAM_COALESCE_MS / 1000)
         try:
@@ -440,6 +437,11 @@ def _stream(graph, graph_input, cid, uid, config):
             _stream_source(graph, graph_input, cid, uid, config), cfg.get('admission_ticket'),
             replay=cfg.get('replay', False))
     async def follow():
+        # The browser needs these IDs to reconnect even if Redis is unavailable.
+        yield _sse(f'__CONV_ID__:{cid}')
+        yield _sse(f"__RUN_ID__:{cfg['run_id']}")
+        if cfg.get('user_message_id'):
+            yield _sse(f"__INPUT_ID__:{cfg['user_message_id']}")
         if cfg.get('checkpoint_recovery'):
             yield _sse('__RECOVERED_RUN__:' + json.dumps({'runId': cfg['run_id'],
                 'generation': cfg.get('recovery_generation', 0),
@@ -450,21 +452,29 @@ def _stream(graph, graph_input, cid, uid, config):
         media_type='text/event-stream', headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
 
 
+def _replay_stream(run_id, token, after='0'):
+    async def follow():
+        yield _sse(f'__RUN_ID__:{run_id}')
+        async for frame in stream_delivery.follow(str(run_id), token, after):
+            yield frame
+
+    return StreamingResponse(follow(), media_type='text/event-stream',
+        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+
+
 @app.get('/runs/{run_id}/events')
-async def replay_events(run_id: UUID, after: int = Query(default=0, ge=0), principal: Principal = Depends(require_principal)):
+async def replay_events(run_id: UUID, after: str = Query(default="0", pattern=CURSOR_PATTERN), principal: Principal = Depends(require_principal)):
     run = await run_repository.get(str(run_id))
     if not run or run['user_id'] != principal.user_id: raise HTTPException(404, '运行不存在')
     await conversation_service.require_owner(run['conversation_id'], principal.user_id)
-    return StreamingResponse(stream_delivery.follow(str(run_id), run['execution_token'], after),
-        media_type='text/event-stream', headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+    return _replay_stream(run_id, run['execution_token'], after)
 
 
 @app.post('/runs/{run_id}/recover')
 async def recover_run(run_id: UUID, principal: Principal = Depends(require_principal)):
     reconnect = await run_service.reconnect_config(str(run_id), principal.user_id)
     if reconnect:
-        return StreamingResponse(stream_delivery.follow(str(run_id), reconnect['configurable']['execution_token'], 0),
-            media_type='text/event-stream', headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+        return _replay_stream(run_id, reconnect['configurable']['execution_token'])
     graph = await get_graph()
     cid, config = await _prepare_recovery(str(run_id), principal.user_id, graph)
     return _stream(graph, None, cid, principal.user_id, config)

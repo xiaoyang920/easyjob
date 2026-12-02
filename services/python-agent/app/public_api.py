@@ -19,6 +19,7 @@ from app.models.draft import EditedDraft
 from app.security.principal import Principal
 from app.security.stream_sessions import sessions, guarded_frames
 from app.services.editor_tools import EditorSnapshot
+from app.services.stream_delivery import CURSOR_PATTERN
 from app.services.writing_conversations import WritingContext
 from app.services.memory_management import ProfileEdit, RecordEdit
 from app.services.browser_control import ID as BROWSER_ID, browser, extension_id
@@ -301,7 +302,7 @@ def router(application):
         return success(await application.run_status(rid, user))
 
     @api.get('/runs/{rid}/events')
-    async def events(rid: UUID, request: Request, user: User, after: int = Query(default=0, ge=0)):
+    async def events(rid: UUID, request: Request, user: User, after: str = Query(default='0', pattern=CURSOR_PATTERN)):
         return stream(await application.replay_events(rid, after, user), request)
 
     @api.post('/runs/{rid}/recover')

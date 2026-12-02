@@ -163,26 +163,35 @@ export function applyAnswerChunk(state: AgentStreamState, content: string, event
   return content
 }
 
+type SseFrame = { data: string; id?: string }
+
 export class SseDecoder {
   private buffer = ''
   push(text: string): string[] {
+    return this.pushFrames(text).map(frame => frame.data)
+  }
+  pushFrames(text: string): SseFrame[] {
     this.buffer += text
     const frames = this.buffer.split(/\r?\n\r?\n/)
     this.buffer = frames.pop() || ''
-    return frames.map(frame => this.parse(frame)).filter((data): data is string => data !== null)
+    return frames.map(frame => this.parse(frame)).filter((frame): frame is SseFrame => frame !== null)
   }
   finish(): string[] {
-    const data = this.parse(this.buffer)
+    const frame = this.parse(this.buffer)
     this.buffer = ''
-    return data === null ? [] : [data]
+    // An identified frame without a separator may have been cut off mid-event.
+    return frame === null || frame.id !== undefined ? [] : [frame.data]
   }
-  private parse(frame: string): string | null {
-    const lines = frame.split(/\r?\n/).filter(line => line.startsWith('data:'))
-    return lines.length ? lines.map(line => line.slice(5).replace(/^ /, '')).join('\n') : null
+  private parse(frame: string): SseFrame | null {
+    const lines = frame.split(/\r?\n/)
+    const data = lines.filter(line => line.startsWith('data:'))
+    if (!data.length) return null
+    const id = lines.find(line => line.startsWith('id:'))?.slice(3).trim()
+    return { data: data.map(line => line.slice(5).replace(/^ /, '')).join('\n'), id }
   }
 }
 
-export async function* readSse(response: Response): AsyncGenerator<string> {
+export async function* readSse(response: Response, consumed?: (id: string) => void): AsyncGenerator<string> {
   if (!response.ok) {
     let message = response.status === 409
       ? '草稿版本或运行状态已改变，请重新加载会话后操作'
@@ -203,9 +212,15 @@ export async function* readSse(response: Response): AsyncGenerator<string> {
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
-      for (const data of frames.push(decoder.decode(value, { stream: true }))) yield data
+      for (const { data, id } of frames.pushFrames(decoder.decode(value, { stream: true }))) {
+        yield data
+        if (id) consumed?.(id)
+      }
     }
-    for (const data of frames.push(decoder.decode())) yield data
+    for (const { data, id } of frames.pushFrames(decoder.decode())) {
+      yield data
+      if (id) consumed?.(id)
+    }
     for (const data of frames.finish()) yield data
   } finally {
     reader.releaseLock()

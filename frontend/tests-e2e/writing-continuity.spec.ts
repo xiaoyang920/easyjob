@@ -5,7 +5,8 @@ const association = 'easyjob:writing-conversation:7:'
 async function fixture(page: Page, scope = '42') {
   await page.setViewportSize({ width: 1440, height: 900 })
   const sent: any[] = [], errors: string[] = [], reads: string[] = []
-  const state = { failHistory: false, running: false, replayed: 0 }
+  const state = { failHistory: false, running: false, replayed: 0, interruptReplay: false }
+  const replayCursor = `r:${'a'.repeat(32)}:1`
   page.on('pageerror', error => errors.push(error.message))
   await page.addInitScript(() => {
     localStorage.setItem('token', `qa.${btoa(JSON.stringify({ sub: '7', exp: Math.floor(Date.now() / 1000) + 3600 }))}.writing`)
@@ -21,6 +22,14 @@ async function fixture(page: Page, scope = '42') {
     }
     if (path.endsWith('/writing-run/events')) {
       state.replayed += 1
+      if (state.interruptReplay && state.replayed === 1) {
+        expect(url.searchParams.get('after')).toBe('0')
+        return route.fulfill({ contentType: 'text/event-stream', body: `id:${replayCursor}\ndata:已收到前半段\n\n` })
+      }
+      if (state.interruptReplay) {
+        expect(url.searchParams.get('after')).toBe(replayCursor)
+        return route.fulfill({ contentType: 'text/event-stream', body: 'data:，续传后半段。\n\ndata:[DONE]\n\n' })
+      }
       expect(url.searchParams.get('after')).toBe('0')
       return route.fulfill({ contentType: 'text/event-stream', body: ['__REPLY__:{"content":"刷新后继续收到的回答。"}', '[DONE]'].map(data => `data:${data}\n\n`).join('') })
     }
@@ -128,6 +137,18 @@ test('reopened writing conversation reconnects its running response without star
   await page.reload(); await open()
   await expect(panel.locator('.message-bubble').last()).toContainText('刷新后继续收到的回答')
   expect(state.replayed).toBe(1)
+  expect(sent).toHaveLength(1)
+  expect(errors).toEqual([])
+})
+
+test('a stream reopened after refresh resumes again without a run ID frame', async ({ page }) => {
+  const { sent, errors, state, panel, open, send } = await fixture(page)
+  await open(); await send('正在执行的讨论')
+  state.running = true
+  state.interruptReplay = true
+  await page.reload(); await open()
+  await expect(panel.locator('.message-bubble').last()).toContainText('已收到前半段，续传后半段。')
+  expect(state.replayed).toBe(2)
   expect(sent).toHaveLength(1)
   expect(errors).toEqual([])
 })

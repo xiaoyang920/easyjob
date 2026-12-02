@@ -8,7 +8,7 @@ from app.clients.pool import ClientPool
 from app.config import settings
 
 
-def _connect():
+def _connect(**options):
     # Upstash 等云 Redis 强制 TLS；本地 Docker/WSL Redis 无 TLS
     # 通过 REDIS_SSL 环境变量控制，默认根据 host 自动判断
     use_ssl = getattr(settings, "REDIS_SSL", None)
@@ -24,10 +24,14 @@ def _connect():
         password=settings.REDIS_PASSWORD or None,
         ssl=use_ssl,
         decode_responses=True,
+        **options,
     )
 
 
 redis_pool = ClientPool(_connect, 'aclose')
+stream_read_pool = ClientPool(
+    lambda: _connect(max_connections=64, socket_timeout=7, socket_connect_timeout=2), 'aclose',
+)
 
 
 class RedisClient:
