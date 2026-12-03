@@ -1,32 +1,132 @@
-import {ensureAccessToken, openAuthenticatedSocket} from './authSession'
-import {eventBus,EVENT_AUTH_CHANGED,EVENT_AUTH_EXPIRED} from './eventBus'
+import { ensureAccessToken, openAuthenticatedSocket, recoverAccessToken } from './authSession'
+import { eventBus, EVENT_AUTH_CHANGED, EVENT_AUTH_EXPIRED } from './eventBus'
 
-type Listener=(event:any)=>void
-const listeners=new Set<Listener>()
-let socket:WebSocket|null=null,generation=0,connecting=false
-let retry:ReturnType<typeof setTimeout>|undefined,heartbeat:ReturnType<typeof setInterval>|undefined
-function emit(event:any){for(const listener of listeners){try{listener(event)}catch{/* One page must not stop the shared transport. */}}}
-function close(){generation++;connecting=false;clearTimeout(retry);clearInterval(heartbeat);const prior=socket;socket=null;if(prior){prior.onclose=null;prior.close();emit({type:'disconnected'})}}
-async function connect(){
-  if(!listeners.size || connecting || socket || !localStorage.getItem('token'))return
-  const run=generation;connecting=true
-  try{
-    const token=await ensureAccessToken();if(run!==generation || !listeners.size || !token)return
-    const transport=openAuthenticatedSocket('/ws/chat', token);socket=transport
-    transport.onopen=()=>{if(socket!==transport)return;emit({type:'connected'});heartbeat=setInterval(()=>{if(transport.readyState===WebSocket.OPEN)transport.send(JSON.stringify({type:'ping'}))},30000)}
-    transport.onmessage=event=>{if(socket!==transport)return;try{emit(JSON.parse(event.data))}catch{/* Ignore malformed frames; persisted API is authoritative. */}}
-    transport.onclose=()=>{if(socket!==transport)return;socket=null;clearInterval(heartbeat);retry=setTimeout(()=>void connect(),3000);emit({type:'disconnected'})}
-    transport.onerror=()=>transport.close()
-  }catch{if(run===generation)retry=setTimeout(()=>void connect(),3000)}finally{if(run===generation)connecting=false}
+type Listener = (event: any) => void
+const listeners = new Set<Listener>()
+let socket: WebSocket | null = null
+let generation = 0
+let connecting = false
+let failures = 0
+let blocked = false
+let recoveredPolicy = false
+let handshakeFailures = 0
+let retry: ReturnType<typeof setTimeout> | undefined
+let heartbeat: ReturnType<typeof setInterval> | undefined
+
+function emit(event: any) {
+  for (const listener of listeners) {
+    try { listener(event) } catch { /* One page must not stop the shared transport. */ }
+  }
 }
-export function subscribeChatEvents(listener:Listener){
+
+function close() {
+  generation++
+  connecting = false
+  failures = 0
+  blocked = false
+  recoveredPolicy = false
+  handshakeFailures = 0
+  clearTimeout(retry)
+  retry = undefined
+  clearInterval(heartbeat)
+  const prior = socket
+  socket = null
+  if (prior) {
+    prior.onclose = null
+    prior.close()
+    emit({ type: 'disconnected' })
+  }
+}
+
+function canConnect() {
+  return listeners.size > 0 && !blocked && navigator.onLine !== false && !!localStorage.getItem('token')
+}
+
+function scheduleRetry() {
+  if (!canConnect() || retry !== undefined) return
+  const ceiling = Math.min(30_000, 1_000 * 2 ** Math.min(failures++, 5))
+  retry = setTimeout(() => { retry = undefined; void connect() }, ceiling * (0.8 + Math.random() * 0.2))
+}
+
+async function connect(rejected?: string, stopOnFailure = true) {
+  if (!canConnect() || connecting || socket || retry !== undefined) return
+  const run = generation
+  const user = localStorage.getItem('userId')
+  connecting = true
+  try {
+    const token = rejected ? await recoverAccessToken(rejected, user) : await ensureAccessToken()
+    if (run !== generation || !canConnect() || !token) return
+    const transport = openAuthenticatedSocket('/ws/chat', token)
+    socket = transport
+    let openedAt = 0
+    transport.onopen = () => {
+      if (socket !== transport) return
+      openedAt = Date.now()
+      handshakeFailures = 0
+      heartbeat = setInterval(() => {
+        if (transport.readyState === WebSocket.OPEN) transport.send(JSON.stringify({ type: 'ping' }))
+      }, 30_000)
+      emit({ type: 'connected' })
+    }
+    transport.onmessage = event => {
+      if (socket !== transport) return
+      try { emit(JSON.parse(event.data)) } catch { /* Persisted API is authoritative. */ }
+    }
+    transport.onclose = event => {
+      if (socket !== transport) return
+      socket = null
+      clearInterval(heartbeat)
+      if (openedAt && Date.now() - openedAt >= 30_000) {
+        failures = 0
+        recoveredPolicy = false
+      }
+      if (event.code === 1008) {
+        if (recoveredPolicy) blocked = true
+        else {
+          recoveredPolicy = true
+          void connect(token)
+        }
+      } else if (!openedAt && ++handshakeFailures === 3) {
+        // Browsers hide rejected upgrade status codes. Recheck once after
+        // repeated handshake failures so revoked credentials can expire.
+        void connect(token, false)
+      } else scheduleRetry()
+      emit({ type: 'disconnected' })
+    }
+  } catch {
+    if (run === generation) {
+      if (rejected && stopOnFailure) blocked = true
+      else scheduleRetry()
+    }
+  } finally {
+    if (run === generation) connecting = false
+  }
+}
+
+const onOnline = () => void connect()
+function onOffline() {
+  clearTimeout(retry)
+  retry = undefined
+  socket?.close()
+}
+export function subscribeChatEvents(listener: Listener) {
+  if (!listeners.size) {
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+  }
   listeners.add(listener)
   void connect()
-  const current=socket
-  if(current?.readyState===WebSocket.OPEN)queueMicrotask(()=>{
-    if(listeners.has(listener) && socket===current && current.readyState===WebSocket.OPEN)listener({type:'connected'})
+  const current = socket
+  if (current?.readyState === WebSocket.OPEN) queueMicrotask(() => {
+    if (listeners.has(listener) && socket === current && current.readyState === WebSocket.OPEN) listener({ type: 'connected' })
   })
-  return()=>{listeners.delete(listener);if(!listeners.size)close()}
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size) return
+    window.removeEventListener('online', onOnline)
+    window.removeEventListener('offline', onOffline)
+    close()
+  }
 }
-eventBus.on(EVENT_AUTH_EXPIRED,close)
-eventBus.on(EVENT_AUTH_CHANGED,()=>{close();void connect()})
+eventBus.on(EVENT_AUTH_EXPIRED, close)
+eventBus.on(EVENT_AUTH_CHANGED, () => { close(); void connect() })

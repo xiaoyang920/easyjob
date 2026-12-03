@@ -50,10 +50,16 @@ public class SocialService {
     private static void afterCommit(Runnable task){Runnable safe=()->{try{task.run();}catch(RuntimeException unavailable){log.warn("Social change saved; realtime refresh unavailable",unavailable);}};if(TransactionSynchronizationManager.isSynchronizationActive())TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){@Override public void afterCommit(){safe.run();}});else safe.run();}
     private void changed(long a,long b){afterCommit(()->{for(long uid:new long[]{a,b}){ChatWebSocketHandler.sendToUser(uid,Map.of("type","social_update"));ChatWebSocketHandler.refreshPresence(uid);}});}
 
-    @PostConstruct public void presencePolicy(){ChatWebSocketHandler.presenceAudience=this::presenceAudience;}
+    @PostConstruct public void presencePolicy() {
+        ChatWebSocketHandler.presenceAudience = this::presenceAudience;
+        ChatWebSocketHandler.presenceRecipients = this::presenceRecipients;
+    }
     public Set<Long> presenceAudience(long uid){
         HashSet<Long> result=new HashSet<Long>();
         for(Map<String, Object> r:mapper.presenceAudience(args("me",uid)))result.add(n(r,"uid"));return result;
+    }
+    public Set<Long> presenceRecipients(long uid) {
+        return new HashSet<>(mapper.presenceRecipients(uid));
     }
     public Map<String,Object> relationship(long me,long target){
         Map<String, Object> row=required(mapper.findPerson(args("me",me,"target",target)));
@@ -153,7 +159,7 @@ public class SocialService {
     public ConversationVO conversation(long cid,long me){return view(required(mapper.conversation(args("me",me,"cid",canonical(cid)))),me);}
     public List<ConversationVO> conversations(long me,boolean requests){
         if(requests&&!enabled)return List.of();
-        return mapper.conversations(args("me",me,"requests",requests)).stream().filter(r->!requests||(!b(r,"isBlockedByMe")&&!b(r,"blockedOther")&&n(r,"accountStatus")==1)).map(r->view(r,me)).toList();
+        return mapper.conversations(args("me",me,"requests",requests)).stream().map(r->view(r,me)).toList();
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED) public ConversationVO handleRequest(long cid,long me,String action){
         lockChat(cid,me);cid=canonical(cid);long target=other(cid,me);Map<String, Object> d=lockPair(me,target);
@@ -172,17 +178,48 @@ public class SocialService {
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED) public ConversationVO preferences(long cid,long me,Boolean top,Boolean muted){
         lockChat(cid,me);cid=canonical(cid);if(top!=null)mapper.pinConversation(args("v",top?1:0,"cid",cid,"me",me));if(muted!=null)mapper.muteConversation(args("v",muted?1:0,"cid",cid,"me",me));changed(me,other(cid,me));return conversation(cid,me);
     }
-    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED) public Map<String,Object> read(long cid,long me,Long through){
-        lockChat(cid,me);cid=canonical(cid);required(mapper.lockConversation(args("cid",cid)));
-        if(through!=null){
-            if(mapper.countMessage(args("cid",cid,"id",through))!=1)throw new BusinessException(400,"已读消息不属于当前会话");
-            mapper.advanceReadCursor(args("cid",cid,"me",me,"id",through));
-            mapper.recountUnread(args("cid",cid,"me",me));
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public Map<String, Object> read(long cid, long me, Long through) {
+        long conversationId = canonical(cid);
+        Map<String, Object> member = args("cid", conversationId, "me", me);
+        Map<String, Object> row = mapper.unreadState(member);
+        if (row == null) throw new BusinessException(403, "用户不是会话成员");
+        long cursor = n(row, "lastReadMessageId");
+        if (through == null || (cursor > 0 && through == cursor)) return row;
+
+        if (through < cursor) {
+            requireReadMessage(conversationId, through);
+            return row;
         }
-        Map<String, Object> row=required(mapper.unreadState(args("cid",cid,"me",me)));
-        final long id=cid;afterCommit(()->{HashMap<String, Object> event=new HashMap<String,Object>(row);event.put("type","unread_update");event.put("conversationId",Long.toString(id));ChatWebSocketHandler.sendToUser(me,event);});return row;
+
+        lockChat(conversationId, me);
+        required(mapper.lockConversation(args("cid", conversationId)));
+        requireReadMessage(conversationId, through);
+        row = required(mapper.unreadState(member));
+        if (through <= n(row, "lastReadMessageId")) return row;
+
+        mapper.advanceReadCursor(args("cid", conversationId, "me", me, "id", through));
+        mapper.recountUnread(member);
+        Map<String, Object> updated = required(mapper.unreadState(member));
+        afterCommit(() -> {
+            Map<String, Object> event = new HashMap<>(updated);
+            event.put("type", "unread_update");
+            event.put("conversationId", Long.toString(conversationId));
+            ChatWebSocketHandler.sendToUser(me, event);
+        });
+        return updated;
     }
-    public Map<String,Object> summary(long me){List<ConversationVO> normal=conversations(me,false);List<ConversationVO> pending=conversations(me,true);return Map.of("messageUnread",normal.stream().filter(c->!c.getIsMuted()).mapToInt(ConversationVO::getUnreadCount).sum(),"requestPending",pending.size(),"requestUnseen",pending.stream().filter(ConversationVO::getRequestUnseen).count());}
+
+    private void requireReadMessage(long cid, long messageId) {
+        if (mapper.countMessage(args("cid", cid, "id", messageId)) != 1) {
+            throw new BusinessException(400, "已读消息不属于当前会话");
+        }
+    }
+
+    public Map<String, Object> summary(long me) {
+        Map<String, Object> counts = mapper.unreadSummary(args("me", me, "requests", enabled));
+        return Map.of("messageUnread", n(counts, "messageUnread"), "requestUnseen", n(counts, "requestUnseen"));
+    }
     public Map<String,Object> article(long aid){
         List<Map<String, Object>> list=mapper.publicArticle(args("id",aid));
         if(list.isEmpty())return Map.of("articleId",Long.toString(aid),"available",false);

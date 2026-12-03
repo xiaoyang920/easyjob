@@ -9,6 +9,7 @@
       </Transition>
     </router-view>
     <AiRunPanel />
+    <AuthDialog />
   </div>
 </template>
 
@@ -16,6 +17,7 @@
 import './styles/theme.css'
 import './styles/night.css'
 import './styles/space-skins.css'
+import AuthDialog from './components/AuthDialog.vue'
 import AiRunPanel from './components/AiRunPanel.vue'
 import AppHeader from './components/AppHeader.vue'
 import { onMounted, onUnmounted } from 'vue'

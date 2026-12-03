@@ -147,10 +147,67 @@ const links = [
 ]
 const currentPath = computed(() => route.path.startsWith('/user-space') ? '/user-space' : route.path === '/edit-article' ? '/create-article' : route.path)
 const currentLabel = computed(() => links.find(item => item.path === currentPath.value)?.label || '导航')
-const requestUnread=ref(0)
-let stopChatRealtime:(()=>void)|undefined,summaryGeneration=0
-async function syncMessageSummary(){const run=++summaryGeneration,owner=localStorage.getItem('userId');if(!signedIn.value)return;try{const res:any=await request.get('/social/summary');if(run!==summaryGeneration||owner!==localStorage.getItem('userId'))return;unread.value=Number(res.data.messageUnread)||0;requestUnread.value=Number(res.data.requestUnseen)||0}catch{/* Refresh on the next event or focus. */}}
-function chatEvent(data:any){if(data.type==='social_update')eventBus.emit('social:updated');if(['connected','message','social_update','unread_update','recall'].includes(data.type))void syncMessageSummary()}
+const requestUnread = ref(0)
+let stopChatRealtime: (() => void) | undefined
+let summaryTimer: ReturnType<typeof setTimeout> | undefined
+let summaryRequest: AbortController | undefined
+let summaryDirty = false
+const seenReadCursors = new Map<string, bigint>()
+
+function scheduleMessageSummary() {
+  if (!signedIn.value || !accountUserId.value) return
+  summaryDirty = true
+  if (summaryRequest || summaryTimer !== undefined) return
+  summaryTimer = setTimeout(() => {
+    summaryTimer = undefined
+    void syncMessageSummary()
+  }, 60)
+}
+
+async function syncMessageSummary() {
+  if (!summaryDirty || !signedIn.value) return
+  summaryDirty = false
+  const owner = accountUserId.value
+  const run = new AbortController()
+  summaryRequest = run
+  try {
+    const { data } = await request.get<{ messageUnread: number; requestUnseen: number }>('/social/summary', { signal: run.signal })
+    if (summaryRequest !== run || owner !== localStorage.getItem('userId')) return
+    unread.value = Number(data.messageUnread) || 0
+    requestUnread.value = Number(data.requestUnseen) || 0
+  } catch { /* Refresh on the next event or focus. */ }
+  finally {
+    if (summaryRequest === run) {
+      summaryRequest = undefined
+      if (summaryDirty) scheduleMessageSummary()
+    }
+  }
+}
+
+function resetMessageSummary() {
+  clearTimeout(summaryTimer)
+  summaryTimer = undefined
+  summaryRequest?.abort()
+  summaryRequest = undefined
+  summaryDirty = false
+  seenReadCursors.clear()
+}
+
+function readConfirmed(event: { conversationId?: string; lastReadMessageId?: string }) {
+  const { conversationId, lastReadMessageId } = event
+  if (conversationId && typeof lastReadMessageId === 'string' && /^\d+$/.test(lastReadMessageId)) {
+    const cursor = BigInt(lastReadMessageId)
+    if (cursor <= (seenReadCursors.get(conversationId) ?? -1n)) return
+    seenReadCursors.set(conversationId, cursor)
+  }
+  scheduleMessageSummary()
+}
+
+function chatEvent(data: any) {
+  if (data.type === 'social_update') eventBus.emit('social:updated')
+  if (data.type === 'unread_update') readConfirmed(data)
+  else if (['connected', 'message', 'social_update', 'recall'].includes(data.type)) scheduleMessageSummary()
+}
 function badge(path: string) { return path === '/chat' ? (props.unreadMessages ?? unread.value)+requestUnread.value : path === '/notifications' ? notifyUnreadCount.value : path === '/ai-chat' ? aiRunCount.value : 0 }
 function closeMenus() { cancelAccountClose(); mobileOpen.value = false; accountOpen.value = false }
 function clickOutside(event: PointerEvent) { if (!root.value?.contains(event.target as Node)) closeMenus() }
@@ -158,6 +215,7 @@ async function syncAccount() {
   session.refresh()
   const uid = session.userId
   if (accountUserId.value !== uid || !session.signedIn) {
+    resetMessageSummary()
     closeNotifyStream()
     resetNotifyState()
     stopChatRealtime?.()
@@ -174,7 +232,8 @@ async function syncAccount() {
   if (!session.signedIn || !signedIn.value) return
   if(!stopChatRealtime)stopChatRealtime=subscribeChatEvents(chatEvent)
   connectNotifyStream()
-  await Promise.allSettled([fetchNotifyUnreadCount(), syncMessageSummary()])
+  scheduleMessageSummary()
+  await fetchNotifyUnreadCount()
 }
 function login() { emit('login'); if (props.authenticated === undefined) router.push({path:'/',query:{login:'true',redirect:route.fullPath}}) }
 function register() { emit('register'); if (props.authenticated === undefined) router.push({path:'/',query:{register:'true',redirect:route.fullPath}}) }
@@ -189,7 +248,6 @@ async function signOut() {
   closeNotifyStream()
   resetNotifyState()
   emit('logout')
-  eventBus.emit(EVENT_AUTH_CHANGED)
   try { await revocation } catch { ElMessage.warning('本地已退出，服务端注销失败，请联网后再次退出') }
 }
 // Route changes keep the same navigation instance and notification subscription.
@@ -200,16 +258,17 @@ onMounted(() => {
   document.addEventListener('pointerdown', clickOutside)
   eventBus.on(EVENT_AUTH_CHANGED, syncAccount)
   eventBus.on(EVENT_AUTH_EXPIRED, syncAccount)
-  eventBus.on('chat:unread-changed', syncMessageSummary)
-  window.addEventListener('focus', syncMessageSummary)
+  eventBus.on('chat:read-confirmed', readConfirmed)
+  window.addEventListener('focus', scheduleMessageSummary)
 })
 onUnmounted(() => {
+  resetMessageSummary()
   cancelAccountClose()
   document.removeEventListener('pointerdown', clickOutside)
   eventBus.off(EVENT_AUTH_CHANGED, syncAccount)
   eventBus.off(EVENT_AUTH_EXPIRED, syncAccount)
-  eventBus.off('chat:unread-changed', syncMessageSummary)
-  window.removeEventListener('focus', syncMessageSummary)
+  eventBus.off('chat:read-confirmed', readConfirmed)
+  window.removeEventListener('focus', scheduleMessageSummary)
   stopChatRealtime?.()
   closeNotifyStream()
 })

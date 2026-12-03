@@ -115,12 +115,13 @@
             <button v-if="tocItems.length" type="button" class="mobile-toc-toggle" @click="mobileTocOpen = true">目录</button>
             <button v-if="tocItems.length" type="button" @click="shareSection">分享本节</button>
           </div>
+          <!-- eslint-disable-next-line vue/no-v-html -- articleHtml passes through safeHtml before adding validated citation links. -->
           <div v-if="article.canReadFull !== false" class="article-content" v-html="articleHtml" ref="contentRef" @click="handleCodeAction"></div>
           <div v-else class="reading-lock">
             <span class="reading-level-badge">L{{ article.requiredLevel }} 阅读内容</span>
             <h2>继续阅读，解锁这篇文章</h2>
             <p>你的阅读等级为 L{{ article.readerLevel || 0 }}，还需累计有效阅读 {{ readingDuration(article.secondsToUnlock || 0) }}。</p>
-            <button class="nav-btn primary" @click="myUserId ? router.push('/') : showLoginDialog = true">{{ myUserId ? '去阅读公开文章' : '登录并开始累计' }}</button>
+            <button class="nav-btn primary" @click="myUserId ? router.push('/') : openAuthDialog()">{{ myUserId ? '去阅读公开文章' : '登录并开始累计' }}</button>
           </div>
           <div v-if="article.viewerAdmin" class="reading-admin">
             <label for="article-reading-level">最低阅读等级</label>
@@ -199,7 +200,7 @@
         <ArticleAnnotations v-if="article.articleId && article.canReadFull !== false" :key="String(article.articleId)" ref="annotationRef"
           :article-id="String(article.articleId)" :article-author-id="String(article.authorId || article.userId)" :root="contentRef"
           :ai-reference="canReferenceArticle" @reference-requested="queueArticleSelection"
-          @changed="commentRef?.refresh()" @login="showLoginDialog = true" @opened="showAiQuestion = false; commentRef?.close(false)" />
+          @changed="commentRef?.refresh()" @login="openAuthDialog()" @opened="showAiQuestion = false; commentRef?.close(false)" />
       </main>
 
       <!-- 右侧在线用户 -->
@@ -332,19 +333,12 @@
       :has-liked="!!article.hasLiked"
       @coined="handleArticleCoined"
     />
-    <!-- 登录弹窗 -->
-    <el-dialog v-model="showLoginDialog" title="" :width="dialogWidth" :close-on-click-modal="true" class="modern-dialog ej-dialog" append-to-body>
-      <LoginForm @success="handleLoginSuccess" @switchToRegister="switchToRegister" />
-    </el-dialog>
 
-    <!-- 注册弹窗 -->
-    <el-dialog v-model="showRegisterDialog" title="" :width="dialogWidth" :close-on-click-modal="true" class="modern-dialog ej-dialog" append-to-body>
-      <RegisterForm @success="handleRegisterSuccess" @switchToLogin="switchToLogin" />
-    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useAuthDialog } from '@/composables/useAuthDialog'
 import { localDateTime as formatDate } from '@/utils/displayDate'
 import { articleCoverUrl, DEFAULT_ARTICLE_COVER } from '@/utils/image'
 import ShareArticleDialog from '@/components/ShareArticleDialog.vue'
@@ -358,8 +352,6 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { goBackOr, goBackUnless } from '../utils/navigation'
 import ArticleComment from '../components/ArticleComment.vue'
 import ArticleAnnotations from '@/components/ArticleAnnotations.vue'
-import LoginForm from '../components/LoginForm.vue'
-import RegisterForm from '../components/RegisterForm.vue'
 import request from '../utils/request'
 import { useArticleChatSocket } from '@/composables/useArticleChatSocket'
 import { eventBus, EVENT_AUTH_EXPIRED } from '../utils/eventBus'
@@ -471,7 +463,7 @@ function flushArticleSelection() {
 }
 async function queueArticleSelection(selection: ArticleSelection) {
   if (!canReferenceArticle.value) return
-  if (!localStorage.getItem('token')) { showLoginDialog.value = true; return }
+  if (!localStorage.getItem('token')) { openAuthDialog(); return }
   const selections = [...pendingArticleSelections.value, selection]
   const error = writingReferencesError(selections.map(value => ({ kind: 'selection', text: value.text, truncated: false })))
   if (error) { ElMessage.warning(error); return }
@@ -511,7 +503,7 @@ const aiDrawerStyle = computed(() => aiDocked.value
 
 function openAiQuestion() {
   if (article.value.requiredLevel > 0) return
-  if (!localStorage.getItem('token')) { showLoginDialog.value = true; return }
+  if (!localStorage.getItem('token')) { openAuthDialog(); return }
   aiQuestionMounted.value = true
   commentRef.value?.close(false)
   annotationRef.value?.close(false)
@@ -929,15 +921,13 @@ function goToUserSpace(userId: string) {
 }
 
 // 登录弹窗状态
-const showLoginDialog = ref(false)
-const showRegisterDialog = ref(false)
-const dialogWidth = ref(window.innerWidth <= 480 ? '92%' : '420px')
+const openAuthDialog = useAuthDialog(mode => { handleLoginSuccess(); if (mode === 'register') ElMessage.success('注册成功，已自动登录') })
 
 // 检查登录（未登录弹出登录弹窗）
 function checkLogin(): boolean {
   const token = localStorage.getItem('token')
   if (!token) {
-    showLoginDialog.value = true
+    openAuthDialog()
     return false
   }
   return true
@@ -945,7 +935,6 @@ function checkLogin(): boolean {
 
 // 登录成功处理
 function handleLoginSuccess() {
-  showLoginDialog.value = false
   myUserId.value = localStorage.getItem('userId') || ''
   myNickName.value = localStorage.getItem('nickName') || ''
   myAvatar.value = localStorage.getItem('avatar') || ''
@@ -953,25 +942,6 @@ function handleLoginSuccess() {
   fetchArticle()
   // 重新连接 WebSocket
   void connectArticleChat()
-}
-
-// 注册成功处理
-function handleRegisterSuccess() {
-  showRegisterDialog.value = false
-  handleLoginSuccess()
-  ElMessage.success('注册成功，已自动登录')
-}
-
-// 切换到注册
-function switchToRegister() {
-  showLoginDialog.value = false
-  showRegisterDialog.value = true
-}
-
-// 切换到登录
-function switchToLogin() {
-  showRegisterDialog.value = false
-  showLoginDialog.value = true
 }
 
 // 处理 WebSocket 消息
@@ -1077,7 +1047,7 @@ function handleAuthExpired() {
   articleReferences.clear()
   showAiQuestion.value = false
   aiQuestionMounted.value = false
-  showLoginDialog.value = true
+  openAuthDialog()
 }
 
 onMounted(() => {

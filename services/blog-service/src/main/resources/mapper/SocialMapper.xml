@@ -47,12 +47,33 @@ LEFT JOIN message m ON m.message_id=c.last_message_id</sql>
   <update id="acceptPair">
     UPDATE direct_chat_state SET state='ACCEPTED',permission_source=#{source},handled_at=NOW(6) WHERE user_low_id=#{lo} AND user_high_id=#{hi}
   </update>
+  <sql id="presenceCandidates">
+    SELECT f.focus_user_id AS uid
+    FROM user_focus f
+    JOIN user_focus back ON back.user_id=f.focus_user_id AND back.focus_user_id=f.user_id
+    WHERE f.user_id=#{me}
+    UNION
+    SELECT d.user_high_id AS uid FROM direct_chat_state d
+    WHERE d.user_low_id=#{me} AND d.state='ACCEPTED'
+    UNION
+    SELECT d.user_low_id AS uid FROM direct_chat_state d
+    WHERE d.user_high_id=#{me} AND d.state='ACCEPTED'
+  </sql>
+  <sql id="presenceBlockFilter">
+    NOT EXISTS (SELECT 1 FROM user_block b WHERE b.user_id=#{me} AND b.blocked_user_id=candidates.uid)
+    AND NOT EXISTS (SELECT 1 FROM user_block b WHERE b.user_id=candidates.uid AND b.blocked_user_id=#{me})
+  </sql>
   <select id="presenceAudience" resultType="map" useCache="false" flushCache="true">
-    SELECT DISTINCT u.user_id uid FROM (
-  SELECT f.focus_user_id uid FROM user_focus f JOIN user_focus back ON back.user_id=f.focus_user_id AND back.focus_user_id=f.user_id WHERE f.user_id=#{me}
-  UNION SELECT IF(d.user_low_id=#{me},d.user_high_id,d.user_low_id) uid FROM direct_chat_state d WHERE (d.user_low_id=#{me} OR d.user_high_id=#{me}) AND d.state='ACCEPTED'
-) candidates JOIN user_info u ON u.user_id=candidates.uid WHERE u.status=1
-AND NOT EXISTS(SELECT 1 FROM user_block b WHERE (b.user_id=#{me} AND b.blocked_user_id=u.user_id) OR (b.user_id=u.user_id AND b.blocked_user_id=#{me}))
+    SELECT candidates.uid
+    FROM (<include refid="presenceCandidates"/>) candidates
+    JOIN user_info u ON u.user_id=candidates.uid
+    WHERE u.status=1 AND <include refid="presenceBlockFilter"/>
+  </select>
+  <select id="presenceRecipients" resultType="long" useCache="false" flushCache="true">
+    SELECT candidates.uid
+    FROM (<include refid="presenceCandidates"/>) candidates
+    JOIN user_info subject ON subject.user_id=#{me} AND subject.status=1
+    WHERE <include refid="presenceBlockFilter"/>
   </select>
   <select id="findPerson" resultType="map" useCache="false" flushCache="true">
     SELECT CAST(u.user_id AS CHAR) userId,u.nick_name nickName,u.avatar,u.person_introduction personIntroduction,
@@ -228,15 +249,38 @@ LEFT JOIN message m ON m.message_id=c.last_message_id
     SELECT COUNT(*) FROM user_info u LEFT JOIN user_contact_setting cs ON cs.owner_id=#{me} AND cs.target_id=u.user_id
     <include refid="contactWhere"/>
   </select>
+  <sql id="visibleMessageConversation">
+    cm.is_deleted=0
+    AND NOT (d.state IN ('PENDING','DECLINED') AND d.initiator_id &lt;&gt; #{me} AND d.permission_source IS NULL)
+    AND NOT (d.state='NONE' AND c.creator_id &lt;&gt; #{me} AND c.last_message_id IS NULL)
+  </sql>
+  <sql id="visibleIncomingRequest">
+    d.state='PENDING' AND d.initiator_id &lt;&gt; #{me} AND u.status=1
+    AND NOT EXISTS (SELECT 1 FROM user_block b WHERE b.user_id=#{me} AND b.blocked_user_id=u.user_id)
+    AND NOT EXISTS (SELECT 1 FROM user_block b WHERE b.user_id=u.user_id AND b.blocked_user_id=#{me})
+  </sql>
   <select id="conversations" resultType="map" useCache="false" flushCache="true">
     <include refid="chat"/>
     <choose>
-      <when test="requests">WHERE d.state='PENDING' AND d.initiator_id &lt;&gt; #{me}</when>
-      <otherwise>WHERE cm.is_deleted=0
-        AND NOT (d.state IN ('PENDING','DECLINED') AND d.initiator_id &lt;&gt; #{me} AND d.permission_source IS NULL)
-        AND NOT (d.state='NONE' AND c.creator_id &lt;&gt; #{me} AND c.last_message_id IS NULL)
-      </otherwise>
+      <when test="requests">WHERE <include refid="visibleIncomingRequest"/></when>
+      <otherwise>WHERE <include refid="visibleMessageConversation"/></otherwise>
     </choose>
     ORDER BY cm.is_top DESC,c.last_message_time DESC,c.conversation_id DESC
+  </select>
+  <select id="unreadSummary" resultType="map" useCache="false" flushCache="true">
+    SELECT COALESCE(SUM(CASE WHEN cm.is_muted=0 AND (<include refid="visibleMessageConversation"/>)
+                THEN cm.unread_count ELSE 0 END),0) AS messageUnread,
+      <choose>
+        <when test="requests">
+          COUNT(CASE WHEN d.viewed_at IS NULL AND (<include refid="visibleIncomingRequest"/>) THEN 1 END)
+        </when>
+        <otherwise>0</otherwise>
+      </choose>
+      AS requestUnseen
+    FROM conversation_member cm
+    JOIN conversation c ON c.conversation_id=cm.conversation_id
+    JOIN direct_chat_state d ON d.conversation_id=c.conversation_id
+    JOIN user_info u ON u.user_id=IF(d.user_low_id=#{me},d.user_high_id,d.user_low_id)
+    WHERE cm.user_id=#{me}
   </select>
 </mapper>

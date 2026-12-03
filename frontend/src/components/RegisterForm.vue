@@ -130,7 +130,7 @@
 <script setup lang="ts">
 import { ref, reactive, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import request from '@/utils/request'
+import { registerAccount, sendAuthCode } from '@/services/auth'
 import { acceptAuthSession } from '@/utils/authSession'
 
 const emit = defineEmits(['success', 'switchToLogin'])
@@ -151,7 +151,8 @@ const formRef = ref()
 const loading = ref(false)
 const countdown = ref(0) // 新增：倒计时
 let timer: number | null = null // 新增：定时器
-onUnmounted(() => { if (timer) clearInterval(timer) })
+let disposed = false
+onUnmounted(() => { disposed = true; if (timer !== null) clearInterval(timer) })
 
 // 验证规则
 const validatePass = (_rule: any, value: any, callback: any) => {
@@ -196,7 +197,8 @@ async function sendCode() {
   }
 
   try {
-    const response = await request.post('/auth/send-code', { email: formData.email })
+    const response = await sendAuthCode(formData.email)
+    if (disposed) return
     if (response.status === 'success' || response.code === 200) {
       ElMessage.success('验证码已发送，请查收邮件')
       // 开始倒计时
@@ -227,7 +229,7 @@ async function handleRegister() {
 
     try {
       const { confirmPassword, ...registerData } = formData
-      const response = await request.post('/auth/register', registerData)
+      const response = await registerAccount(registerData)
 
       if (response.status === 'success' || response.code === 200) {
         acceptAuthSession(response.data)

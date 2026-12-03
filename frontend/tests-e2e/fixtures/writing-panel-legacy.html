@@ -5,6 +5,7 @@
   <div id="legacy-writing-host"></div>
   <script type="module">
     import { createApp, h } from 'vue'
+    import { createPinia } from 'pinia'
     import { createRouter, createMemoryHistory } from 'vue-router'
     import WritingAssistant from '/src/components/WritingAssistant.vue'
     import '/src/style.css'
@@ -19,7 +20,7 @@
           applyEdit: () => ({ ok: false, message: '' }),
           undoEdit: () => ({ ok: false, message: '' })
       })
-    }).use(router).mount('#legacy-writing-host')
+    }).use(createPinia()).use(router).mount('#legacy-writing-host')
   </script>
 </body>
 </html>

@@ -706,22 +706,26 @@ async def run_overview(principal: Principal = Depends(require_principal)):
     rows = await run_repository.overview(principal.user_id)
     items = []
     for row in rows:
-        # Reconcile expired leases and interrupted saves just as the detail API
-        # does. Do not expose result_json, execution tokens or draft contents.
+        # Most polls can use the snapshot as-is. Any repair still validates
+        # the current run inside the existing transaction.
         status = row
-        if row['status'] in ('running', 'awaiting_approval', 'awaiting_browser_resume'):
-            try:
+        try:
+            if row['status'] == 'running' and row['draft_article_id']:
                 status = await run_service.reconcile_saved(row)
+            elif (row['status'] in ('running', 'awaiting_approval', 'awaiting_browser_resume')
+                    and row['expiry_due'] and row['draft_article_id'] is None):
                 await run_repository.expire_existing(row['conversation_id'], principal.user_id, row['run_id'])
                 status = await run_repository.get(row['run_id'])
-            except HTTPException as error:
-                if error.status_code == 404: continue  # Conversation deleted during the poll.
-                raise
-            if not status: continue
+        except HTTPException as error:
+            if error.status_code == 404:  # Conversation deleted during reconciliation.
+                continue
+            raise
+        if not status:
+            continue
         items.append({'runId': row['run_id'], 'conversationId': str(row['conversation_id']),
                       'title': row['title'], 'status': status['status'],
                       'scope': 'writing' if row.get('is_writing') else 'article' if row.get('origin_article_id') else 'general',
-                      'generation': row.get('recovery_count', 0),
+                      'generation': status.get('recovery_count', 0),
                       'updatedAt': status['updated_at'].isoformat() + 'Z'})
     return {'items': items, 'serverTime': datetime.now(UTC).isoformat().replace('+00:00', 'Z')}
 

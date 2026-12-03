@@ -4,6 +4,9 @@ import { blockDepth, isOutlineBlock, outlinePasteDepth, type OutlineBlock } from
 import { feishuClipboardHtml } from './feishuClipboard'
 import { appendFeishuClipboardRecord, feishuClipboardRecord } from './feishuClipboardExport'
 
+import { clipboardTemplate } from './clipboardTemplate'
+import { safeHtml } from './safeHtml'
+
 const textBlock = (node: SlateNode) => SlateElement.isElement(node) && /^(paragraph|header[1-6]|blockquote)$/.test(DomEditor.getNodeType(node))
 
 /** Keep native rich fragments/marks/images, adding the paragraph wrapper that
@@ -23,9 +26,9 @@ export function installEditorClipboard(editor: IDomEditor): void {
       if (start.path[0] === end.path[0] && fragment.length === 1 && textBlock(fragment[0]!)) {
         const source = SlateEditor.node(editor, [start.path[0]!])[0]
         const wrapper = DomEditor.toDOMNode(editor, source).cloneNode(false) as HTMLElement
-        wrapper.innerHTML = html
+        wrapper.append(clipboardTemplate(html).content)
         contents.append(wrapper)
-      } else contents.innerHTML = html
+      } else contents.append(clipboardTemplate(html).content)
       // Editor-only wrapper spans hide the authored styles from HTML importers.
       // Keep styled spans, but unwrap structural spans in the clipboard clone.
       for (const element of contents.querySelectorAll<HTMLElement>('span[data-slate-node="text"],span[data-slate-leaf],span[data-slate-string],span[data-slate-zero-width]')) {
@@ -65,11 +68,20 @@ export function installEditorClipboard(editor: IDomEditor): void {
   editor.insertData = data => {
     const selection = editor.selection
     if (editor.isDisabled()) return
-    if (!selection) { paste(data); return }
+    const overrides = new Map<string, string>()
+    const html = feishuClipboardHtml(data) ?? data.getData('text/html')
+    if (html) overrides.set('text/html', safeHtml(html))
+    // Keep files and native clipboard methods while replacing the HTML payload.
+    const incoming = new Proxy(data, { get(object, key) {
+      if (key === 'getData') return (type: string) => overrides.get(type) ?? object.getData(type)
+      const value = Reflect.get(object, key, object)
+      return typeof value === 'function' ? value.bind(object) : value
+    } })
+    if (!selection) { paste(incoming); return }
     const path = [SlateRange.start(selection).path[0]!], target = SlateEditor.node(editor, path)[0]
     // Lists, code and table cells keep their own native paste semantics.
-    if (!isOutlineBlock(target) || selection.anchor.path.length < 2) { paste(data); return }
-    const preparedDepth = outlinePasteDepth(editor, path), overrides = new Map<string,string>()
+    if (!isOutlineBlock(target) || selection.anchor.path.length < 2) { paste(incoming); return }
+    const preparedDepth = outlinePasteDepth(editor, path)
     const encoded = data.getData('application/x-slate-fragment')
     let source: OutlineBlock | undefined
     const rebase = (depth: number, firstLine: number, base: number) => {
@@ -88,7 +100,7 @@ export function installEditorClipboard(editor: IDomEditor): void {
     if (encoded) {
       try {
         const fragment: SlateNode[] = JSON.parse(decodeURIComponent(atob(encoded)))
-        if (!Array.isArray(fragment) || !fragment.length) { paste(data); return }
+        if (!Array.isArray(fragment) || !fragment.length) { paste(incoming); return }
         const blocks = fragment.filter(isOutlineBlock)
         const base = blocks.length ? Math.min(...blocks.map(node => blockDepth(node) * TAB_INDENT_PX + (indentPixels(node.indent || '') || 0))) : 0
         const rebased = fragment.map(node => {
@@ -99,15 +111,15 @@ export function installEditorClipboard(editor: IDomEditor): void {
         })
         if (isOutlineBlock(rebased[0])) source = rebased[0]
         overrides.set('application/x-slate-fragment', btoa(encodeURIComponent(JSON.stringify(rebased))))
-      } catch { paste(data); return }
+      } catch { paste(incoming); return }
     } else {
-      const html = feishuClipboardHtml(data) ?? data.getData('text/html')
-      if (!html) { paste(data); return }
-      const contents = document.createElement('div'); contents.innerHTML = html
+      const html = overrides.get('text/html')
+      if (!html) { paste(incoming); return }
+      const contents = clipboardTemplate(html)
       const selector = 'p,h1,h2,h3,h4,h5,h6,blockquote'
-      const blocks = [...contents.querySelectorAll<HTMLElement>(selector)]
+      const blocks = [...contents.content.querySelectorAll<HTMLElement>(selector)]
         .filter(node => !node.parentElement?.closest(`${selector},pre,li,td,th`))
-      if (!blocks.length) { paste(data); return }
+      if (!blocks.length) { paste(incoming); return }
       const levels = blocks.map(node => (blockIndentPixels(node.style.marginLeft) || 0) / TAB_INDENT_PX)
       const firstLines = blocks.map(node => indentPixels(node.style.textIndent) || 0)
       const base = Math.min(...levels.map((depth,index) => depth * TAB_INDENT_PX + firstLines[index]!))
@@ -122,12 +134,6 @@ export function installEditorClipboard(editor: IDomEditor): void {
       })
       overrides.set('text/html', contents.innerHTML)
     }
-    // Preserve files and native clipboard methods while changing only rich data.
-    const incoming = new Proxy(data, { get(object, key) {
-      if (key === 'getData') return (type: string) => overrides.get(type) ?? object.getData(type)
-      const value = Reflect.get(object, key, object)
-      return typeof value === 'function' ? value.bind(object) : value
-    } })
     // Slate merges the first rich block into an empty target. Its first-line
     // formatting comes from the source, with explicit Tab paste using its
     // adjusted first-line position as well as its block offset.

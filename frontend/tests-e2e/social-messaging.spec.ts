@@ -3,7 +3,7 @@ import {test,expect,type Page} from '@playwright/test'
 async function fixture(page:Page){
   await page.addInitScript(()=>{localStorage.setItem('token',`qa.${btoa(JSON.stringify({sub:'7',exp:Math.floor(Date.now()/1000)+3600}))}.test`);localStorage.setItem('userId','7');localStorage.setItem('nickName','我')})
   await page.emulateMedia({reducedMotion:'reduce'})
-  const errors:string[]=[],sockets:any[]=[],sends:any[]=[],reads:any[]=[],shareRecords:any[]=[]
+  const errors:string[]=[],sockets:any[]=[],sends:any[]=[],reads:any[]=[],shareRecords:any[]=[],summaries:number[]=[]
   page.on('pageerror',e=>errors.push(e.message));await page.routeWebSocket('**/ws/**',socket=>{if(socket.url().includes('/ws/chat'))sockets.push(socket)})
   const people:any[]=[{userId:'8',nickName:'林同学',remark:'老同学',isFollowing:true,isFollowedBy:true,isFriend:true,isBlockedByMe:false},{userId:'9',nickName:'新读者',remark:'',isFollowing:false,isFollowedBy:true,isFriend:false,isBlockedByMe:false},{userId:'10',nickName:'陌生作者',remark:'',isFollowing:false,isFollowedBy:false,isFriend:false,isBlockedByMe:false}]
   const normal:any={conversationId:'101',otherUserId:'8',otherUserName:'林同学',remark:'老同学',unreadCount:2,isMuted:false,isTop:false,requestState:'ACCEPTED',requestIncoming:false,canMessage:true,canSendRich:true,lastMessage:'分享一篇文章',lastMessageTime:'2026-10-22T10:00:00'}
@@ -23,7 +23,11 @@ async function fixture(page:Page){
     else if(/^\/social\/relationships\/\d+\/block$/.test(path)){const person=people.find(p=>p.userId===path.split('/')[3]);person.isBlockedByMe=body.blocked;person.isFollowing=false;person.isFollowedBy=false;person.isFriend=false;normal.isBlockedByMe=body.blocked;normal.canMessage=!body.blocked;normal.canSendRich=!body.blocked;data=person}
     else if(path==='/social/contacts'){const q=url.searchParams.get('q')||'',blocked=url.searchParams.get('kind')==='blocked';const records=people.filter(p=>(blocked?p.isBlockedByMe:p.isFriend)&&`${p.nickName}${p.remark}`.includes(q));data={records,total:records.length,pages:1}}
     else if(path==='/social/settings'){if(method==='PUT')state.allow=body.allowMessageRequests;data={allowMessageRequests:state.allow}}
-    else if(path==='/social/summary')data={messageUnread:normal.isMuted?0:normal.unreadCount,requestPending:incoming.requestState==='PENDING'?1:0,requestUnseen:incoming.requestState==='PENDING'&&incoming.requestUnseen?1:0}
+    else if(path==='/social/summary'){
+      const messageUnread=normal.isMuted?0:normal.unreadCount
+      summaries.push(messageUnread)
+      data={messageUnread,requestUnseen:incoming.requestState==='PENDING'&&incoming.requestUnseen?1:0}
+    }
     else if(path==='/social/requests')data=incoming.requestState==='PENDING'?[incoming]:[]
     else if(/^\/social\/requests\/\d+\//.test(path)){const action=path.split('/').at(-1);incoming.requestUnseen=false;if(action==='accept'){incoming.requestState='ACCEPTED';incoming.sendReason=''}if(action==='decline')incoming.requestState='DECLINED';data=incoming}
     else if(/^\/social\/conversations\/\d+\/preferences$/.test(path)){Object.assign(normal,body);data=normal}
@@ -58,7 +62,7 @@ async function fixture(page:Page){
     else if(path==='/article/user/8')data={records:[],total:0,pages:1}
     await route.fulfill({json:{code:200,data}})
   })
-  return {errors,sockets,sends,reads,shareRecords,state,normal,incoming,people,rows}
+  return {errors,sockets,sends,reads,shareRecords,summaries,state,normal,incoming,people,rows}
 }
 
 test('friends use remark search, open the same chat and share one socket with navigation',async({page})=>{
@@ -108,8 +112,37 @@ test('quoted reply submits the original message ID and a recall updates its prev
   const f=await fixture(page);await page.goto('/chat?userId=8');await page.locator('[data-virtual-key="1"]').getByRole('button',{name:'回复',exact:true}).click();await expect(page.locator('.reply-draft')).toContainText('这篇文章可以一起讨论');await page.getByPlaceholder('输入消息...').fill('我们接着讨论');await page.getByPlaceholder('输入消息...').press('Enter');await expect.poll(()=>f.sends.length).toBe(1);expect(f.sends[0].replyToMessageId).toBe('1');await expect(page.locator('.message-quote')).toContainText('这篇文章可以一起讨论');await expect.poll(()=>f.sockets.length).toBe(1);f.sockets[0].send(JSON.stringify({type:'recall',messageId:'1',conversationId:'101',senderId:'8'}));await expect(page.locator('.message-quote')).toContainText('原消息已撤回');expect(f.errors).toEqual([])
 })
 
-test('read requests carry the displayed cursor and keep server-reported newer unread',async({page})=>{
-  const f=await fixture(page);f.state.readResult=1;await page.goto('/chat?userId=8');await page.locator('.input-wrapper textarea').click();await expect.poll(()=>f.reads.length).toBeGreaterThan(0);expect(f.reads.at(-1)).toEqual({lastReadMessageId:'2'});await expect(page.locator('.social-unread').first()).toHaveText('1');expect(f.errors).toEqual([])
+test('chat messages refresh the navigation summary once even with the chat page open', async ({ page }) => {
+  const f = await fixture(page)
+  await page.goto('/chat')
+  const link = page.locator('.app-nav-link[href="/chat"]')
+  await expect(link).toHaveAttribute('title', '私信未读 2，新消息请求 1')
+  await expect.poll(() => f.sockets.length).toBe(1)
+  f.summaries.length = 0
+  f.normal.unreadCount = 3
+  f.sockets[0].send(JSON.stringify({ type: 'message', conversationId: '101', messageId: '4', senderId: '8', content: '新消息' }))
+  await expect(link).toHaveAttribute('title', '私信未读 3，新消息请求 1')
+  await page.waitForTimeout(150)
+  expect(f.summaries).toEqual([3])
+})
+
+test('confirmed read cursors skip duplicate submissions and retain newer unread counts', async ({ page }) => {
+  const f = await fixture(page)
+  f.state.readResult = 1
+  await page.goto('/chat?userId=8')
+  await page.locator('.input-wrapper textarea').click()
+  const link = page.locator('.app-nav-link[href="/chat"]')
+  await expect(link).toHaveAttribute('title', '私信未读 1，新消息请求 1')
+  expect(f.reads).toEqual([{ lastReadMessageId: '2' }])
+  await expect(page.locator('.social-unread').first()).toHaveText('1')
+  f.summaries.length = 0
+  f.sockets[0].send(JSON.stringify({ type: 'unread_update', conversationId: '101', lastReadMessageId: '2', unreadCount: 1 }))
+  await page.waitForTimeout(150)
+  expect(f.summaries).toEqual([])
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect.poll(() => f.summaries.length).toBe(1)
+  expect(f.reads).toEqual([{ lastReadMessageId: '2' }])
+  expect(f.errors).toEqual([])
 })
 
 test('mobile friend navigation preserves the list search and avoids horizontal overflow',async({page})=>{

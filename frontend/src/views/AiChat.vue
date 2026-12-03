@@ -132,8 +132,10 @@
                   <span class="draft-review-status">{{ msg.interrupted ? '等待确认' : '预览' }}</span>
                 </header>
                 <AiDraftEditor v-if="msg.interrupted" v-model="msg.editedDraft" :initial="draftEditFrom(msg.interruptPayload || {},msg.content)" :disabled="resuming" :citations="msg.interruptPayload?.citations || msg.citations">
+                  <!-- eslint-disable-next-line vue/no-v-html -- renderDraftPreview passes model and draft content through safeHtml. -->
                   <template #default="{ content, format }"><div class="draft-review-body" v-html="renderDraftPreview(content,format,msg.interruptPayload?.citations || msg.citations)"></div></template>
                 </AiDraftEditor>
+                <!-- eslint-disable-next-line vue/no-v-html -- renderDraftPreview passes model and draft content through safeHtml. -->
                 <div v-else class="draft-review-body" v-html="renderDraftPreview(msg.editedDraft?.content || msg.content,msg.editedDraft?.content_format || msg.interruptPayload?.contentFormat,msg.interruptPayload?.citations || msg.citations)"></div>
                 <p v-if="msg.approvalNotice" class="interrupt-hint" role="status">{{ msg.approvalNotice }}</p>
                 <button v-if="msg.draftBackup || !msg.interrupted && msg.editedDraft" class="interrupt-btn" @click="copyEditedDraft(msg)">复制保留的手动修改</button>
@@ -378,39 +380,36 @@
     </div>
   </div>
 
-  <!-- 登录弹窗 -->
   <CodeViewer v-model="codeViewerOpen" :code="previewCode.text" :language="previewCode.language" :initial-font-size="16" />
-  <el-dialog v-model="showLoginDialog" title="" :width="dialogWidth" :close-on-click-modal="true" class="modern-dialog ej-dialog" append-to-body>
-    <LoginForm @success="handleLoginSuccess" @switchToRegister="switchToRegister" />
-  </el-dialog>
-  <el-dialog v-model="showRegisterDialog" title="" :width="dialogWidth" :close-on-click-modal="true" class="modern-dialog ej-dialog" append-to-body>
-    <RegisterForm @success="handleRegisterSuccess" @switchToLogin="switchToLogin" />
-  </el-dialog>
 </template>
 
 <script setup lang="ts">
+import { isBrowserInterrupt, useChatInterrupts } from '@/composables/useChatInterrupts'
+import { useAuthDialog } from '@/composables/useAuthDialog'
 import { createDeliveryTiming } from '@/utils/deliveryTiming'
 import { useVirtualMessages } from '@/composables/useVirtualMessages'
 import AiConversationSidebar from '@/components/AiConversationSidebar.vue'
 import ContextUsageIndicator from '@/components/ContextUsageIndicator.vue'
 import { parseContextUsage } from '@/utils/contextUsage'
-import { historyPage, mergeHistory, questionPreviews } from '@/utils/historyPaging'
+import { loadHistoryWindow as fetchHistoryWindow, loadQuestionIndex as fetchQuestionIndex, toChatMessage } from '@/utils/chatHistory'
+import type { Citation, ChatMessage, SelectedImage } from '@/utils/chatMessage'
+import { historyPage, questionPreviews } from '@/utils/historyPaging'
 import { aiConversationStatus, aiRunItems, isAiRunRead, markAiRunRead, setViewedAiConversation, trackAiRun, refreshAiRuns } from '@/utils/aiRuns'
 import { createChatSession, bindConversationId, beginChatOperation, finishChatOperation, releaseChatSessions, type ChatSession } from '@/utils/chatSessions'
-import { authenticatedFetch } from '@/utils/authSession'
+import * as agentApi from '@/services/agent'
 import { approvalRecovery } from '@/utils/approvalRecovery'
 import { adoptCheckpointTurn, isContinuationCommand } from '@/utils/checkpointContinuation'
 import AiDraftEditor from '@/components/AiDraftEditor.vue'
-import { draftEditFrom,draftEditError,type DraftEdit } from '@/utils/draftEdit'
+import { draftEditFrom } from '@/utils/draftEdit'
 import { ref, shallowRef, shallowReactive, reactive, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useChatModels, type ModelProvider, type ThinkingLevel } from '@/composables/useChatModels'
-import { parseEditorProposals, type EditorSnapshot, type EditorProposal } from '@/utils/editorTools'
+import { parseEditorProposals, type EditorSnapshot } from '@/utils/editorTools'
 import WritingReferenceCard from '@/components/WritingReferenceCard.vue'
 import AppButton from '@/components/AppButton.vue'
 import ModelPicker from '@/components/ModelPicker.vue'
 import { readWritingConversation, saveWritingConversation, migrateWritingConversation, knownWritingConversations, writingBindingKey, rememberNewWritingTopic, hasNewWritingTopic } from '@/utils/writingConversations'
 import { conversationScope, conversationCategory, writingSourceTitle, type ConversationScope } from '@/utils/conversationScope'
-import { mentionAt, readWritingMessage, validWritingReference, writingMessage, writingReferencesError, writingQuestionPreview, type WritingReference, type WritingReferenceKind, type AttachedWritingReference } from '@/utils/writingReferences'
+import { mentionAt, validWritingReference, writingMessage, writingReferencesError, type WritingReference, type WritingReferenceKind, type AttachedWritingReference } from '@/utils/writingReferences'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AnswerFeedback from '@/components/AnswerFeedback.vue'
@@ -420,15 +419,14 @@ import { renderChatMarkdown, renderUserChatMarkdown } from '@/utils/chatMarkdown
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
 import { safeHtml } from '@/utils/safeHtml'
 import { draftBodyHtml, formatCitationHtml, type SourceLink } from '../utils/citationLinks'
-import LoginForm from '@/components/LoginForm.vue'
-import RegisterForm from '@/components/RegisterForm.vue'
 import AgentActivity from '@/components/AgentActivity.vue'
 import QuestionRail from '@/components/QuestionRail.vue'
 import BrowserControl from '@/components/BrowserControl.vue'
 import BrowserAuthorizationCard from '@/components/BrowserAuthorizationCard.vue'
 import BrowserPauseCard from '@/components/BrowserPauseCard.vue'
-import { createAgentState, applyAgentEvent, applyAnswerChunk, readSse, setRunStatus, restoreAgentState } from '@/utils/agentStream'
-import { traceErrorMessage, traceIdFrom } from '@/utils/traceId'
+import { createAgentState, applyAgentEvent, applyAnswerChunk, setRunStatus, restoreAgentState } from '@/utils/agentStream'
+import { traceErrorMessage } from '@/utils/traceId'
+import { followAgentStream } from '@/utils/followAgentStream'
 import type { AgentStreamState } from '@/utils/agentStream'
 import request from '@/utils/request'
 import { savedArticlePath } from '@/utils/articleLifecycle'
@@ -470,7 +468,7 @@ async function bindWritingConversation(id: string, articleId: string | null, sco
   const key = `${id}:${articleId || 'new'}`
   let pending = writingBindRequests.get(key)
   if (!pending) {
-    pending = request.put(`/agent/conversations/${encodeURIComponent(id)}/writing-context`, { articleId }).then(response => {
+    pending = agentApi.bindWritingContext(id, articleId).then(response => {
       if (response.code !== 200) throw new Error('无法同步写作会话')
       if (!mounted || writingOwner !== localStorage.getItem('userId')) return {}
       writingBindings.set(id, articleId)
@@ -539,7 +537,15 @@ const currentConversationId = sessionField('conversationId')
 const browserRefreshKey = ref(0)
 const { chatModels, selectedModelProvider, selectedThinkingLevel, rememberedThinkingLevel, chatModelsLoading, chatModelsFailed, thinkingLevelOptions, loadChatModels, selectChatModel } = useChatModels()
 const browserLink = ref<{ state: string; id: string | null }>({ state: 'disconnected', id: null })
-const browserCardBusy = ref(false)
+const { browserCardBusy, handleResume, focusPausedBrowser, resumePausedBrowser, endPausedBrowser } = useChatInterrupts({
+  currentSession: () => activeSession.value,
+  active: () => mounted,
+  scrollToBottom,
+  reconnectActiveRun,
+  consumeAgentStream,
+  finishSession,
+  browserRefreshKey,
+})
 function updateBrowserLink(state: string, id: string | null) { browserLink.value = { state, id } }
 const selectedConversation = ref<any | null>(null)
 const currentOriginArticleId = sessionField('originArticleId')
@@ -589,127 +595,17 @@ let historyLoadVersion = 0
 let mounted = false
 
 // 消息状态
-interface ArticleCard {
-  articleId: string  // 雪花ID用string避免精度丢失
-  title: string
-  coverImage: string
-  authorName: string
-  summary: string
-  viewCount: number
-  likeCount: number
-}
-
-interface Citation {
-  id: string
-  articleId: string
-  title: string
-  chunkIndex: number
-  excerpt: string
-  url?: string
-}
-
 function openCitation(citation: Citation) {
   if (citation.articleId) openArticle(citation.articleId)
   else if (citation.url && /^https?:\/\//i.test(citation.url)) window.open(citation.url, '_blank', 'noopener,noreferrer')
 }
 
-interface ChatMessage {
-  itemId?: string
-  messageId?: string
-  turnId?: string
-  role: 'user' | 'assistant'
-  content: string
-  provisional?: boolean
-  image?: string | null
-  articles?: ArticleCard[]  // 文章卡片数据
-  citations?: Citation[]
-  editorEdits?: EditorProposal[]
-  writingReferences?: (WritingReference & { id?: string })[]
-  agent?: AgentStreamState
-  runId?: string
-  runGeneration?: number
-  recoverable?: boolean
-  draftRevision?: string
-  editedDraft?: DraftEdit
-  draftBackup?: DraftEdit
-  approvalNotice?: string
-  interrupted?: boolean  // 是否被 interrupt 暂停
-  interruptPayload?: Record<string, any>  // interrupt 携带的数据（如草稿内容）
-  isDraft?: boolean  // 当前内容是否为草稿
-  draftArticleId?: string  // HITL 草稿确认后关联的 article_info.article_id，用 string 避免 JS 精度丢失
-  draftTitle?: string  // 草稿标题，显示在"编辑草稿"按钮旁边
-}
-
 const railQuestions = computed(() => questionPreviews(activeSession.value.questionIndex, messages.value))
 const questionIndexFailed = sessionField('questionIndexFailed')
 
-async function loadQuestionIndex(session: Session) {
-  if (!session.conversationId) return
-  const version = ++session.questionVersion
-  let after: string | undefined, snapshot: string | undefined
-  const items: Session['questionIndex'] = []
-  try {
-    do {
-      const response = await request.get(`/agent/conversations/${session.conversationId}/questions`, { params: { limit: 200, after, snapshot } })
-      if (!mounted || version !== session.questionVersion) return
-      if (Array.isArray(response.data)) return // Older server compatibility.
-      if (response.code !== 200 || !Array.isArray(response.data?.items)) throw new Error('提问导航加载失败')
-      items.push(...response.data.items.map((item: Session['questionIndex'][number]) => ({ ...item, question: writingQuestionPreview(item.question) })))
-      if (!response.data.hasMore) break
-      const next = response.data.nextCursor
-      if (!next || next === after) throw new Error('提问导航游标无效')
-      after = next; snapshot = response.data.snapshot
-    } while (true)
-    session.questionIndex = items
-    session.questionIndexFailed = false
-  } catch {
-    if (mounted && version === session.questionVersion) session.questionIndexFailed = true
-  }
-}
-
-// Keep the reactive objects used by the stream reader when replacing a window.
-function retainLiveMessages(session: Session, incoming: ChatMessage[], latest: boolean) {
-  if (!session.loading || !session.liveMessages.length) return incoming
-  const user = session.liveMessages.find(m => m.role === 'user')
-  const answer = session.liveMessages.find(m => m.role === 'assistant')
-  const turnId = user?.messageId || answer?.turnId
-  if (!latest && !incoming.some(m => turnId && m.turnId === turnId)) return incoming
-  for (const live of session.liveMessages) {
-    const index = incoming.findIndex(m => m.itemId === live.itemId ||
-      (live.messageId && m.messageId === live.messageId) ||
-      (live.role === 'assistant' && m.role === 'assistant' &&
-        ((live.runId && (m.runId === live.runId || m.interruptPayload?.runId === live.runId)) || (turnId && m.turnId === turnId))))
-    if (index >= 0) incoming[index] = live
-    else incoming.push(live)
-  }
-  return incoming
-}
-
-async function loadHistoryWindow(session: Session, params: Record<string, string> = {}, mode: 'replace' | 'older' | 'newer' = 'replace') {
-  if (!session.conversationId) return false
-  const version = ++session.historyVersion
-  session.historyBusy = true
-  try {
-    const response = await request.get(`/agent/conversations/${session.conversationId}/messages`, { params: { limit: 20, ...params } })
-    if (!mounted || version !== session.historyVersion) return false
-    if (response.code !== 200) throw new Error('加载历史消息失败')
-    const page = historyPage(response.data)
-    const incoming = page.items.map(toChatMessage)
-    if (mode === 'replace') {
-      session.messages = retainLiveMessages(session, incoming, !page.hasNewer)
-      const { items: _, ...window } = page
-      session.historyWindow = window
-    } else {
-      session.messages = mergeHistory(session.messages, incoming, mode === 'older')
-      if (mode === 'older') Object.assign(session.historyWindow, { beforeCursor: page.beforeCursor, hasOlder: page.hasOlder })
-      else Object.assign(session.historyWindow, { afterCursor: page.afterCursor, hasNewer: page.hasNewer })
-    }
-    session.historyLoaded = true
-    return true
-  } finally {
-    if (version === session.historyVersion) session.historyBusy = false
-  }
-}
+const loadQuestionIndex = (session: Session) => fetchQuestionIndex(session, () => mounted)
+const loadHistoryWindow = (session: Session, params?: Record<string, string>, mode?: 'replace' | 'older' | 'newer') =>
+  fetchHistoryWindow(session, () => mounted, params, mode)
 
 async function showEarlierMessages() {
   const session = activeSession.value, el = messageListRef.value
@@ -761,23 +657,6 @@ async function resolveQuestion(id: string) {
   } catch { ElMessage.warning('无法定位该提问，请重新尝试'); return false }
 }
 
-function toChatMessage(msg: any): ChatMessage {
-  const content = msg.role === 'user' ? readWritingMessage(msg.content || '') : { content: msg.content || '' }
-  return {
-    role: msg.role, content: content.content,
-    writingReferences: 'references' in content && content.references ? content.references : 'reference' in content && content.reference ? [content.reference] : undefined,
-    itemId: msg.itemId || (msg.messageId ? `message:${msg.messageId}` : msg.runId ? `run:${msg.runId}` : crypto.randomUUID()),
-    messageId: msg.messageId, turnId: msg.turnId,
-    runId: msg.runId, recoverable: !!msg.recoverable, agent: restoreAgentState(msg),
-    runGeneration: msg.runGeneration,
-    image: msg.imagePaths?.length ? `/uploads/${msg.imagePaths[0]}` : null,
-    articles: msg.articleCards || [], citations: msg.citations || [],
-    editorEdits: parseEditorProposals(msg.editorEdits),
-    interrupted: msg.interrupted || false, interruptPayload: msg.interruptPayload,
-    isDraft: msg.isDraft || false, draftArticleId: msg.draftArticleId || undefined,
-    draftTitle: msg.draftTitle || '', draftRevision: ''
-  }
-}
 const messages = sessionField('messages')
 const userInput = sessionField('userInput')
 const loading = computed(() => activeSession.value.loading || activeSession.value.cancelling)
@@ -871,11 +750,6 @@ const autoScrollToBottom = ref(true)
 const SCROLL_BOTTOM_THRESHOLD = 80
 
 // 图片相关状态
-interface SelectedImage {
-  file: File
-  preview: string
-  path: string  // 上传后的服务器路径
-}
 const selectedImages = sessionField('selectedImages')  // 支持多图
 const imageInput = ref<HTMLInputElement>()
 const uploadingImage = ref(false)  // 图片上传中状态
@@ -915,7 +789,7 @@ async function loadConversations() {
   loadingConversations.value=true
   try {
     const scopes:ConversationScope[]=['general','article','writing']
-    const results=await Promise.all(scopes.map(scope=>request.get('/agent/library',{params:{scope,keyword:libraryKeyword.value,page:1,size:20}})))
+    const results=await Promise.all(scopes.map(scope=>agentApi.listConversationLibrary({scope,keyword:libraryKeyword.value,page:1,size:20})))
     if(!mounted || generation!==libraryGeneration)return
     conversations.value=[...new Map(results.flatMap(r=>r.data?.rows || []).map(row=>[String(row.conversationId),row])).values()]
     scopes.forEach((scope,i)=>{libraryPages[scope]=1;hasMoreByScope.value[scope]=results[i].data.total>20})
@@ -927,7 +801,7 @@ async function loadMoreConversations(scope:ConversationScope) {
   const generation=libraryGeneration,page=libraryPages[scope]+1
   loadingMoreConversations.value=true
   try{
-    const r=await request.get('/agent/library',{params:{scope,keyword:libraryKeyword.value,page,size:20}})
+    const r=await agentApi.listConversationLibrary({scope,keyword:libraryKeyword.value,page,size:20})
     if(!mounted || generation!==libraryGeneration)return
     const ids=new Set(conversations.value.map(c=>c.conversationId))
     conversations.value.push(...r.data.rows.filter((c:any)=>!ids.has(c.conversationId)))
@@ -940,7 +814,7 @@ async function editConversation(conv:any,edit:Record<string,unknown>){
   if(updatingConversationIds.has(id))return
   updatingConversationIds.add(id)
   try{
-    const result=await request.patch(`/agent/conversations/${id}`,{...edit,version:conv.metadataVersion ?? 0})
+    const result=await agentApi.updateConversation(id, {...edit,version:conv.metadataVersion ?? 0})
     const updated={...conv,metadataVersion:result.data?.version ?? (conv.metadataVersion ?? 0)+1,
       ...(typeof edit.title==='string'?{title:edit.title}:{}),...(typeof edit.pinned==='boolean'?{isPinned:Number(edit.pinned)}:{})}
     Object.assign(conv,updated)
@@ -1059,7 +933,7 @@ async function deleteConversation(conversationId: string) {
   if(updatingConversationIds.has(conversationId))return
   updatingConversationIds.add(conversationId)
   try {
-    const res = await request.delete(`/agent/conversations/${conversationId}`)
+    const res = await agentApi.deleteConversation(conversationId)
     if (res.code === 200) {
       conversations.value = conversations.value.filter(c => String(c.conversationId) !== String(conversationId))
       if (session) for (const [key, value] of sessions) if (value === session) sessions.delete(key)
@@ -1125,46 +999,14 @@ async function uploadImage(file: File) {
   uploadProgress.value = 0
   uploadingPreview.value = URL.createObjectURL(file)
   
-  const formData = new FormData()
-  formData.append('file', file)
-  
   try {
-    const token = localStorage.getItem('token')
-    
-    // 使用 XMLHttpRequest 获取上传进度
-    const result = await new Promise<any>((resolve, reject) => {
-      const xhr = new XMLHttpRequest()
-      
-      xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable) {
-          uploadProgress.value = Math.round((event.loaded / event.total) * 100)
-        }
-      }
-      
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            resolve(JSON.parse(xhr.responseText))
-          } catch {
-            reject(new Error('响应解析失败'))
-          }
-        } else if (xhr.status === 401) {
-          reject(new Error('登录已过期'))
-        } else {
-          reject(new Error(`上传失败: ${xhr.status}`))
-        }
-      }
-      
-      xhr.onerror = () => reject(new Error('网络错误'))
-      xhr.ontimeout = () => reject(new Error('上传超时'))
-      
-      xhr.open('POST', '/api/file/upload-ai-chat')
-      xhr.setRequestHeader('Authorization', `Bearer ${token}`)
-      xhr.timeout = 60000  // 60秒超时
-      xhr.send(formData)
-    })
-    
-    if (result.code === 200) {
+    const result = await agentApi.uploadChatImage(file, percent => { uploadProgress.value = percent })
+    if (!mounted) {
+      URL.revokeObjectURL(uploadingPreview.value)
+      return
+    }
+
+    if (result.code === 200 && result.data?.path) {
       selectedImages.value.push({
         file,
         preview: uploadingPreview.value,
@@ -1291,10 +1133,9 @@ async function sendMessage() {
 
 // SSE流式接收，标准SSE解析
 async function streamChat(message: string, imagePaths: string[], msg: ChatMessage, session: Session, timing: ReturnType<typeof createDeliveryTiming>, modelProvider: ModelProvider | '', thinkingLevel: ThinkingLevel | '', editorContext?: EditorSnapshot | null) {
-  const token = localStorage.getItem('token')
   session.abortController = new AbortController()
   
-  const body: Record<string, any> = {
+  const body: agentApi.ChatRequest = {
     requestId: crypto.randomUUID(),
     message: message || '',
     conversationId: session.conversationId
@@ -1310,16 +1151,7 @@ async function streamChat(message: string, imagePaths: string[], msg: ChatMessag
     body.imagePaths = imagePaths
   }
   
-  const response = await authenticatedFetch('/api/agent/chat/stream', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      'Accept': 'text/event-stream'
-    },
-    body: JSON.stringify(body),
-    signal: session.abortController.signal
-  })
+  const response = await agentApi.startChatStream(body, session.abortController.signal)
   
   await consumeAgentStream(response, msg, session, timing)
 }
@@ -1330,102 +1162,79 @@ function ensureAgent(msg: ChatMessage): AgentStreamState {
 
 async function consumeAgentStream(response: Response, msg: ChatMessage, session: Session, timing?: ReturnType<typeof createDeliveryTiming>) {
   const controller = session.abortController!
-  const initialTraceId = traceIdFrom(response.headers)
-  let finished = false
-  let runId = msg.runId || ''
-  let after = '0'
-  for (let attempt = 0; attempt < 4; attempt++) {
-    try {
-      for await (const data of readSse(response, id => { after = id })) {
-        if (!mounted || controller.signal.aborted) throw new DOMException('已停止接收', 'AbortError')
-        if (data.startsWith('__EVENT_ID__:')) {
-          after = data.substring('__EVENT_ID__:'.length).trim()
-          continue
+  await followAgentStream(response, {
+    signal: controller.signal,
+    active: () => mounted,
+    initialRunId: msg.runId,
+    reconnect: (runId, after) => {
+      timing?.invalidate()
+      return agentApi.followRunEvents(runId, controller.signal, after)
+    },
+    async onFailure(runId) {
+      try {
+        const status = await agentApi.getAgentRun(runId)
+        if (mounted && !controller.signal.aborted) msg.recoverable = !!status.data?.recoverable
+      } catch { /* Keep the original stream error if status is unavailable. */ }
+    },
+    async onFrame(data, runId, traceId) {
+      if (data.startsWith('[ERROR]')) {
+        if (msg.provisional) {
+          msg.content = ''
+          msg.provisional = false
+          ensureAgent(msg).answerReceiving = false
         }
-        if (data === '[DONE]') { finished = true; continue }
-        if (data.startsWith('[ERROR]')) {
-          if (msg.provisional) {
-            msg.content = ''
-            msg.provisional = false
-            ensureAgent(msg).answerReceiving = false
-          }
-          const error = new Error(traceErrorMessage(data.substring(7).trim(), initialTraceId))
-          Object.assign(error, { terminal: true })
-          throw error
-        }
-        if (data.startsWith('__RECOVERED_RUN__:')) {
-          runId = JSON.parse(data.substring('__RECOVERED_RUN__:'.length)).runId
-        }
-        if (data.startsWith('__RUN_ID__:')) {
-          runId = data.substring('__RUN_ID__:'.length).trim()
-          if (session.conversationId) trackAiRun(runId, session.conversationId)
-        }
-        if (data.startsWith('__CONV_ID__:')) {
-          const id = data.substring('__CONV_ID__:'.length).trim()
-          const isNew = !session.conversationId
-          bindConversationId(sessions, session, id)
-          if (props.writing) {
-            session.isWriting = true
-            if (isNew) {
-              const sourceId = submittedWritingIds.get(session) ?? null
-              writingBindings.set(id, sourceId); session.writingArticleId = sourceId
-            }
-            syncWritingLater(session)
-          }
-          if (runId) trackAiRun(runId, id)
-          if (activeSession.value === session) persistSelection(id)
-          if (isNew && !props.embedded) loadConversations()
-        } else if (handleResultEvent(data, msg, session)) {
-          // Both live and replay streams use the same state transitions.
-        } else if (data.startsWith('__PROGRESS__:')) {
-          handleProgress(msg, data.substring('__PROGRESS__:'.length).trim())
-        } else if (!data.startsWith('__') && !(data.startsWith('{') && data.includes('conversationId'))) {
-          msg.content += data.replace(/\\n/g, '\n')
-        }
-        if (activeSession.value !== session) timing?.invalidate()
-        if (activeSession.value === session) scrollToBottom()
-        // Several events can arrive in one TCP read. Yield to rendering instead
-        // of processing the entire buffer before Vue can paint any text.
-        if (data.startsWith('__ANSWER__:') && activeSession.value === session) {
-          await nextTick()
-          if (typeof requestAnimationFrame === 'function' && document.visibilityState === 'visible') {
-            await new Promise<void>(resolve => {
-              const frame = requestAnimationFrame(() => { clearTimeout(fallback); resolve() })
-              // Hiding the tab can suspend animation frames after scheduling.
-              const fallback = setTimeout(() => { cancelAnimationFrame(frame); resolve() }, 50)
-            })
-          }
-          if (timing && runId && msg.content.trim()) {
-            const list = messageListRef.value
-            const bubble = list?.querySelector<HTMLElement>(`[data-virtual-key="${CSS.escape(msg.itemId || msg.messageId || '')}"] .message-bubble`)
-            const bounds = bubble?.getBoundingClientRect(), viewport = list?.getBoundingClientRect()
-            const visible = !!bounds && !!viewport && bounds.height > 0 && bounds.width > 0 &&
-              bounds.bottom > Math.max(viewport.top, 0) && bounds.top < Math.min(viewport.bottom, window.innerHeight)
-            const firstAnswerMs = timing.sample(visible)
-            if (firstAnswerMs !== null) void request.post(`/agent/runs/${runId}/delivery-metrics`, { firstAnswerMs }).catch(() => {})
-          }
-        }
-      }
-      if (finished) return
-      throw new Error('连接提前结束')
-    } catch (error: any) {
-      if (error.name === 'AbortError' || error.terminal || !runId || attempt === 3) {
-        if (error.name !== 'AbortError' && runId) {
-          try {
-            const status: any = await request.get(`/agent/runs/${runId}`)
-            msg.recoverable = !!status.data?.recoverable
-          } catch { /* Keep the original stream error if status is unavailable. */ }
-        }
+        const error = new Error(traceErrorMessage(data.substring(7).trim(), traceId))
+        Object.assign(error, { terminal: true })
         throw error
       }
-      await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)))
-      if (!mounted || controller.signal.aborted) throw new DOMException('已停止', 'AbortError')
-      timing?.invalidate()
-      response = await authenticatedFetch(`/api/agent/runs/${runId}/events?after=${encodeURIComponent(after)}`, {
-        headers: { Accept: 'text/event-stream' }, signal: controller.signal,
-      })
-    }
-  }
+      if (data.startsWith('__RUN_ID__:') && session.conversationId) trackAiRun(runId, session.conversationId)
+      if (data.startsWith('__CONV_ID__:')) {
+        const id = data.substring('__CONV_ID__:'.length).trim()
+        const isNew = !session.conversationId
+        bindConversationId(sessions, session, id)
+        if (props.writing) {
+          session.isWriting = true
+          if (isNew) {
+            const sourceId = submittedWritingIds.get(session) ?? null
+            writingBindings.set(id, sourceId); session.writingArticleId = sourceId
+          }
+          syncWritingLater(session)
+        }
+        if (runId) trackAiRun(runId, id)
+        if (activeSession.value === session) persistSelection(id)
+        if (isNew && !props.embedded) loadConversations()
+      } else if (handleResultEvent(data, msg, session)) {
+        // Both live and replay streams use the same state transitions.
+      } else if (data.startsWith('__PROGRESS__:')) {
+        handleProgress(msg, data.substring('__PROGRESS__:'.length).trim())
+      } else if (!data.startsWith('__') && !(data.startsWith('{') && data.includes('conversationId'))) {
+        msg.content += data.replace(/\\n/g, '\n')
+      }
+      if (activeSession.value !== session) timing?.invalidate()
+      if (activeSession.value === session) scrollToBottom()
+      // Several events can arrive in one TCP read. Yield to rendering instead
+      // of processing the entire buffer before Vue can paint any text.
+      if (data.startsWith('__ANSWER__:') && activeSession.value === session) {
+        await nextTick()
+        if (typeof requestAnimationFrame === 'function' && document.visibilityState === 'visible') {
+          await new Promise<void>(resolve => {
+            const frame = requestAnimationFrame(() => { clearTimeout(fallback); resolve() })
+            // Hiding the tab can suspend animation frames after scheduling.
+            const fallback = setTimeout(() => { cancelAnimationFrame(frame); resolve() }, 50)
+          })
+        }
+        if (timing && runId && msg.content.trim()) {
+          const list = messageListRef.value
+          const bubble = list?.querySelector<HTMLElement>(`[data-virtual-key="${CSS.escape(msg.itemId || msg.messageId || '')}"] .message-bubble`)
+          const bounds = bubble?.getBoundingClientRect(), viewport = list?.getBoundingClientRect()
+          const visible = !!bounds && !!viewport && bounds.height > 0 && bounds.width > 0 &&
+            bounds.bottom > Math.max(viewport.top, 0) && bounds.top < Math.min(viewport.bottom, window.innerHeight)
+          const firstAnswerMs = timing.sample(visible)
+          if (firstAnswerMs !== null) void agentApi.reportDeliveryMetrics(runId, firstAnswerMs).catch(() => {})
+        }
+      }
+    },
+  })
 }
 
 async function reconnectActiveRun(session: Session = activeSession.value) {
@@ -1433,7 +1242,7 @@ async function reconnectActiveRun(session: Session = activeSession.value) {
   if (!cid) return
   const windowVersion = session.historyVersion
   // The server owns the active run. Tab-local storage disappears when a tab closes.
-  const response = await request.get(`/agent/conversations/${cid}/run`)
+  const response = await agentApi.getConversationRun(cid)
   if (!mounted || session.conversationId !== cid || session.abortController || session.cancelling) return
   if (windowVersion !== session.historyVersion && session.historyWindow.hasNewer) return
   const run = response.data
@@ -1487,7 +1296,7 @@ async function reconnectActiveRun(session: Session = activeSession.value) {
       // Settlement can race the first history read. Restore the durable reply
       // and its activities before falling back to the run's reply text.
       try {
-        const history = await request.get(`/agent/conversations/${cid}/messages`, { params: { limit: 20 } })
+        const history = await agentApi.getConversationMessages(cid, { limit: 20 })
         if (!mounted || session.conversationId !== cid || session.abortController || session.cancelling) return
         const page = historyPage(history.data)
         if (!session.historyWindow.hasNewer && history.code === 200 && page.items.some((msg: any) => msg.role === 'assistant' && msg.runId === rid)) {
@@ -1532,9 +1341,7 @@ async function reconnectActiveRun(session: Session = activeSession.value) {
   const operation = beginChatOperation(session)
   session.abortController = new AbortController()
   try {
-    const response = await authenticatedFetch(`/api/agent/runs/${rid}/events?after=0`, {
-      headers: { Accept: 'text/event-stream' }, signal: session.abortController.signal,
-    })
+    const response = await agentApi.followRunEvents(rid, session.abortController.signal)
     await consumeAgentStream(response, msg, session)
   } catch (error: any) {
     if (error.name !== 'AbortError' && mounted) {
@@ -1558,9 +1365,7 @@ async function recoverCheckpointRun(msg: ChatMessage) {
   session.liveMessages = [msg]
   session.abortController = new AbortController()
   try {
-    const response = await authenticatedFetch(`/api/agent/runs/${msg.runId}/recover`, {
-      method: 'POST', headers: { Accept: 'text/event-stream' }, signal: session.abortController.signal,
-    })
+    const response = await agentApi.recoverRun(msg.runId, session.abortController.signal)
     if (!response.ok) {
       await response.body?.cancel()
       if (response.status === 409 || response.status === 404) msg.recoverable = false
@@ -1625,7 +1430,7 @@ async function handleCancel() {
   }
   try {
     // 1. 通知后端取消
-    const response = await request.post(`/agent/chat/${session.conversationId}/cancel`)
+    const response = await agentApi.cancelAgentRun(session.conversationId)
     if (response.data?.status === 'saving') {
       ElMessage.info(response.data.message || '草稿正在保存，完成后可在草稿箱查看')
       syncStatus()
@@ -1672,85 +1477,6 @@ async function copyEditedDraft(msg: ChatMessage) {
     ElMessage.success('已复制修改内容，可粘贴到文章编辑器')
   } catch { ElMessage.warning('复制失败，请选中预览正文手动复制') }
 }
-async function handleResume(action: string, msg: ChatMessage) {
-  const session = activeSession.value
-  if (!session.conversationId || session.resuming || session.loading || session.cancelling) return
-  if(action!=='reject' && msg.editedDraft){const error=draftEditError(msg.editedDraft);if(error){ElMessage.warning(error);return}}
-  session.resuming = true
-  const preview = { content: msg.content, isDraft: msg.isDraft, interrupted: msg.interrupted }
-  const approvalConversation = session.conversationId
-  const approvalRun = msg.interruptPayload?.runId
-  const approvalHash = msg.interruptPayload?.draftHash
-  msg.approvalNotice = ''
-
-  // ─── 就地覆盖模式 ───
-  // 不新建 assistant 消息，直接在当前这条 interrupt 气泡上更新：
-  //   - 隐藏审批按钮
-  //   - 撕掉"草稿预览"徽章
-  //   - 清空旧 draft 内容，让 resume 流式 content += 时从空串开始拼
-  // 这样"同一个气泡状态流转"，切会话回来也能和后端 ai_message 表一一对应
-  msg.interrupted = false
-  msg.isDraft = false
-  msg.content = ''
-  if (msg.agent) setRunStatus(msg.agent, 'working')
-
-  const aiMsgIndex = session.messages.indexOf(msg)
-  if (aiMsgIndex < 0) {
-    console.error('handleResume: 找不到 msg 在 messages 里的位置')
-    session.resuming = false
-    return
-  }
-
-  const operation = beginChatOperation(session)
-  session.liveMessages = [msg]
-  if (activeSession.value === session) scrollToBottom(true)
-
-  try {
-    await streamResume(action, msg, session)
-  } catch (error: any) {
-    if (error.name === 'AbortError' || !mounted) return
-    Object.assign(msg, preview)
-    try {
-      if (!approvalRun) throw new Error('审批运行缺失')
-      const response = await request.get(`/agent/runs/${approvalRun}`)
-      if (session.conversationId !== approvalConversation) return
-      const recovered = approvalRecovery(response.data)
-      msg.interrupted = recovered.interrupted
-      msg.approvalNotice = recovered.notice
-      setRunStatus(ensureAgent(msg), recovered.status)
-      if (recovered.articleId) msg.draftArticleId = recovered.articleId
-      if (recovered.payload) {
-        if (recovered.payload.draftHash !== approvalHash && msg.editedDraft) {
-          msg.draftBackup = msg.editedDraft
-          msg.editedDraft = undefined
-          msg.approvalNotice += ' 预览版本已变化，旧的手动修改已单独保留，可复制后合并到新版。'
-        }
-        msg.interruptPayload = recovered.payload
-        msg.citations = recovered.payload.citations || msg.citations || []
-        if (recovered.payload.draft) msg.content = recovered.payload.draft
-      }
-      if (recovered.status === 'working') {
-        session.abortController = new AbortController()
-        const events = await authenticatedFetch(`/api/agent/runs/${approvalRun}/events?after=0`, {
-          headers: { Accept: 'text/event-stream' }, signal: session.abortController.signal,
-        })
-        await consumeAgentStream(events, msg, session)
-      }
-      if (error.name !== 'AbortError' && recovered.status !== 'working') {
-        if (recovered.status === 'complete') ElMessage.success(recovered.notice)
-        else ElMessage.warning(recovered.notice)
-      }
-    } catch {
-      msg.interrupted = false
-      msg.approvalNotice = '暂时无法核对审批状态，预览已保留。请重新加载会话后再操作。'
-      if (session.conversationId === approvalConversation) setRunStatus(ensureAgent(msg), 'error')
-      if (error.name !== 'AbortError') ElMessage.error(msg.approvalNotice)
-    }
-  } finally {
-    finishSession(session, operation)
-  }
-}
-
 // 跳转到草稿编辑页
 async function editDraft(articleId: string) {
   try {
@@ -1759,97 +1485,6 @@ async function editDraft(articleId: string) {
   } catch (error: any) {
     ElMessage.error(error.message || '文章已删除或无法访问')
   }
-}
-
-// SSE 流式 resume
-async function streamResume(action: string, msg: ChatMessage, session: Session) {
-  const token = localStorage.getItem('token')
-  session.abortController = new AbortController()
-
-  const response = await authenticatedFetch('/api/agent/chat/resume/stream', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      'Accept': 'text/event-stream'
-    },
-    body: JSON.stringify({
-      conversationId: session.conversationId,
-      action,
-      runId: msg.interruptPayload?.runId,
-      draftHash: msg.interruptPayload?.draftHash,
-      editedDraft: action==='reject' ? undefined : msg.editedDraft
-    }),
-    signal: session.abortController.signal
-  })
-
-  await consumeAgentStream(response, msg, session)
-}
-
-async function focusPausedBrowser(msg: ChatMessage) {
-  const conversationId = activeSession.value.conversationId
-  if (!conversationId || !msg.interruptPayload?.browserSessionId || browserCardBusy.value) return
-  browserCardBusy.value = true
-  try {
-    await request.post('/agent/browser/focus', { conversationId, sessionId: msg.interruptPayload.browserSessionId })
-  } catch (error: any) {
-    ElMessage.warning(error.message || '无法打开任务页')
-  } finally { browserCardBusy.value = false }
-}
-
-function isBrowserInterrupt(kind: unknown) {
-  return kind === 'browser_takeover' || kind === 'browser_authorization'
-}
-
-async function resumePausedBrowser(msg: ChatMessage, decision?: 'allow' | 'deny') {
-  const session = activeSession.value
-  const payload = msg.interruptPayload
-  if (!session.conversationId || !payload?.pauseId || session.loading || session.resuming || browserCardBusy.value) return
-  session.resuming = true
-  const operation = beginChatOperation(session)
-  session.abortController = new AbortController()
-  session.liveMessages = [msg]
-  try {
-    const endpoint = decision ? '/api/agent/browser/authorization/stream' : '/api/agent/browser/resume/stream'
-    const response = await authenticatedFetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify({ conversationId: session.conversationId, runId: payload.runId, pauseId: payload.pauseId,
-        ...(decision ? { decision } : {}) }),
-      signal: session.abortController.signal,
-    })
-    if (!response.ok) {
-      const error = await response.json().catch(() => null)
-      throw new Error(error?.msg || error?.message || '无法继续浏览器任务')
-    }
-    msg.interrupted = false
-    msg.interruptPayload = undefined
-    msg.content = ''
-    setRunStatus(ensureAgent(msg), 'working')
-    await consumeAgentStream(response, msg, session)
-  } catch (error: any) {
-    if (error.name === 'AbortError' || !mounted) return
-    ElMessage.warning(error.message || '无法继续浏览器任务')
-    session.abortController = null
-    await reconnectActiveRun(session).catch(() => {})
-  } finally { browserRefreshKey.value++; finishSession(session, operation) }
-}
-
-async function endPausedBrowser(msg: ChatMessage) {
-  const cid = activeSession.value.conversationId
-  if (!cid || !msg.interruptPayload?.runId || browserCardBusy.value) return
-  browserCardBusy.value = true
-  try {
-    const response = await request.post(`/agent/chat/${cid}/cancel`, null, { params: { runId: msg.interruptPayload.runId } })
-    if (['cancelled', 'failed', 'expired'].includes(response.data?.status)) {
-      msg.interrupted = false
-      msg.interruptPayload = undefined
-      msg.content = '浏览器任务已结束。'
-      setRunStatus(ensureAgent(msg), 'cancelled')
-    }
-  } catch (error: any) {
-    ElMessage.warning(error.message || '暂时无法结束任务')
-  } finally { browserCardBusy.value = false }
 }
 
 function handleResultEvent(data: string, msg: ChatMessage, session: Session): boolean {
@@ -2109,9 +1744,7 @@ function handleResize() {
 }
 
 // 登录弹窗状态
-const showLoginDialog = ref(false)
-const showRegisterDialog = ref(false)
-const dialogWidth = ref(window.innerWidth <= 480 ? '92%' : '420px')
+const openAuthDialog = useAuthDialog(() => location.reload())
 
 // 登录过期处理：跳转首页并弹出登录弹窗
 function handleAuthExpired() {
@@ -2128,7 +1761,7 @@ function handleAuthExpired() {
 
 function requestLogin() {
   if (props.embedded) emit('loginRequired')
-  else showLoginDialog.value = true
+  else openAuthDialog()
 }
 
 async function initializeConversation() {
@@ -2146,12 +1779,12 @@ async function initializeConversation() {
       const localId = readWritingConversation(localStorage, writingOwner, props.writingScope || '')
       let conversation: any = null
       if (localId) {
-        const res = await request.get(`/agent/conversations/${encodeURIComponent(localId)}`)
+        const res = await agentApi.getConversation(localId)
         if (!mounted || version !== historyLoadVersion || writingOwner !== localStorage.getItem('userId')) return
         if (res.code !== 200 || !res.data || String(res.data.conversationId) !== localId || res.data.originArticleId) throw new Error('无法加载写作会话')
         conversation = res.data
       } else if (writingArticleId() && !hasNewWritingTopic(localStorage, writingOwner, props.writingScope || '')) {
-        const res = await request.get('/agent/conversations', { params: { scope: 'writing', writingArticleId: writingArticleId(), limit: 1 } })
+        const res = await agentApi.listConversations({ scope: 'writing', writingArticleId: writingArticleId(), limit: 1 })
         if (!mounted || version !== historyLoadVersion || writingOwner !== localStorage.getItem('userId')) return
         if (res.code !== 200 || !Array.isArray(res.data)) throw new Error('无法加载写作会话')
         conversation = res.data[0] || null
@@ -2172,7 +1805,7 @@ async function initializeConversation() {
       // creates a conversation when the user actually sends their first question.
       currentOriginArticleId.value = props.originArticleId || null
       currentOriginArticleTitle.value = props.originArticleTitle
-      const res = await request.get('/agent/conversations', { params: { scope: 'article', originArticleId: props.originArticleId, limit: 1 } })
+      const res = await agentApi.listConversations({ scope: 'article', originArticleId: props.originArticleId, limit: 1 })
       if (!mounted || version !== historyLoadVersion) return
       if (res.code !== 200 || !Array.isArray(res.data)) throw new Error('无法加载会话')
       if (res.data.length) await switchConversation(res.data[0])
@@ -2182,7 +1815,7 @@ async function initializeConversation() {
       const key = selectionStorageKey()
       const id = queryId || (!queryArticleId && key ? localStorage.getItem(key) : null)
       if (id) {
-        const res = await request.get(`/agent/conversations/${encodeURIComponent(id)}`)
+        const res = await agentApi.getConversation(id)
         if (!mounted || version !== historyLoadVersion) return
         if (res.code !== 200 || !res.data) throw new Error('无法加载会话')
         await switchConversation(res.data)
@@ -2211,26 +1844,6 @@ function expandInAssistant() {
     return
   }
   router.push({ path: '/ai-chat', query: { conversationId: currentConversationId.value } })
-}
-
-function handleLoginSuccess() {
-  showLoginDialog.value = false
-  location.reload()
-}
-
-function handleRegisterSuccess() {
-  showRegisterDialog.value = false
-  showLoginDialog.value = true
-}
-
-function switchToRegister() {
-  showLoginDialog.value = false
-  showRegisterDialog.value = true
-}
-
-function switchToLogin() {
-  showRegisterDialog.value = false
-  showLoginDialog.value = true
 }
 
 onMounted(async () => {

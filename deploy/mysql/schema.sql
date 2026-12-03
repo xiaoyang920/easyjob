@@ -597,7 +597,8 @@ CREATE TABLE IF NOT EXISTS direct_chat_state (
   permission_source VARCHAR(20) NULL, requested_by BIGINT NULL, requested_at DATETIME(6) NULL,
   handled_at DATETIME(6) NULL, viewed_at DATETIME(6) NULL,
   PRIMARY KEY(user_low_id,user_high_id), UNIQUE KEY uq_direct_conversation(conversation_id),
-  KEY ix_request_sender(requested_by,requested_at)
+  KEY ix_request_sender(requested_by,requested_at),
+  KEY ix_direct_chat_high_state(user_high_id,state,user_low_id)
 );
 CREATE TABLE IF NOT EXISTS direct_chat_alias (
   old_conversation_id BIGINT NOT NULL, conversation_id BIGINT NOT NULL,

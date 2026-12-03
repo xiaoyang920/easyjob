@@ -921,12 +921,17 @@ async function shareComment(comment: any) {
 function showShareToast(message: string) {
   const toast = document.createElement('div')
   toast.className = 'share-toast'
-  toast.innerHTML = `
-    <svg viewBox="0 0 24 24" width="18" height="18" style="fill: var(--ej-accent)">
-      <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z"/>
-    </svg>
-    <span>${message}</span>
-  `
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('width', '18')
+  svg.setAttribute('height', '18')
+  svg.style.fill = 'var(--ej-accent)'
+  const checkmark = document.createElementNS(svg.namespaceURI, 'path')
+  checkmark.setAttribute('d', 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z')
+  svg.append(checkmark)
+  const label = document.createElement('span')
+  label.textContent = message
+  toast.append(svg, label)
   document.body.appendChild(toast)
   
   setTimeout(() => {

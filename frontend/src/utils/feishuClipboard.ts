@@ -1,4 +1,5 @@
 import { articleTextStyle, MAX_BLOCK_DEPTH, TAB_INDENT_PX } from './articleTextStyle.ts'
+import { clipboardTemplate } from './clipboardTemplate.ts'
 import { safeHtml } from './safeHtml.ts'
 
 type Snapshot = { type?: string; parent_id?: string; text_indent?: number; align?: string }
@@ -20,7 +21,7 @@ function recordId(node: Element): string | undefined {
 export function feishuClipboardHtml(data: Pick<DataTransfer, 'getData'>): string | null {
   const html = data.getData('text/html')
   if (!html || !/data-lark-html-role|data-lark-record-data|old-record-id-/.test(html)) return null
-  const source = document.createElement('div'); source.innerHTML = html
+  const source = clipboardTemplate(html).content
   // Our outbound HTML already contains its original semantic blocks/styles.
   // The appended Feishu payload must not route a return paste through Feishu's HTML importer.
   if (source.querySelector('[data-ej-feishu-copy="1"]')) return null
@@ -28,8 +29,10 @@ export function feishuClipboardHtml(data: Pick<DataTransfer, 'getData'>): string
   const record = readRecord(data.getData('docx/record'))
     ?? readRecord(metadata?.getAttribute('data-lark-record-data') || '')
   source.querySelectorAll('.lark-record-clipboard,[data-lark-record-data],meta,script,style').forEach(node => node.remove())
-  const root = source.querySelector('[data-lark-html-role="root"]') || source
-  const output = document.createElement('div')
+  const wrapper = source.querySelector('[data-lark-html-role="root"]')
+  const root = wrapper || source
+  const inertDocument = source.ownerDocument
+  const output = inertDocument.createElement('div')
   const snapshot = (id?: string): Snapshot | undefined => {
     const value = id ? record?.recordMap?.[id]?.snapshot : undefined
     if (!value || typeof value !== 'object') return undefined
@@ -60,16 +63,16 @@ export function feishuClipboardHtml(data: Pick<DataTransfer, 'getData'>): string
   function inline(node: Node, into: Node, nested: HTMLElement[], inheritedStyle: string,
       marks: Marks = {}, link?: { href: string; title: string }) {
     if (node.nodeType === 3) {
-      const span = document.createElement('span')
+      const span = inertDocument.createElement('span')
       const style = articleTextStyle('span',inheritedStyle)
       if (style) span.setAttribute('style',style)
       let contents: HTMLElement = span
       for (const tag of ['strong','em','u','s','code','sup','sub'] as const) if (marks[tag]) {
-        const mark = document.createElement(tag); contents.append(mark); contents = mark
+        const mark = inertDocument.createElement(tag); contents.append(mark); contents = mark
       }
       contents.append(node.cloneNode())
       if (link) {
-        const anchor = document.createElement('a'); anchor.setAttribute('href',link.href)
+        const anchor = inertDocument.createElement('a'); anchor.setAttribute('href',link.href)
         if (link.title) anchor.title = link.title
         anchor.append(span); into.appendChild(anchor)
       } else into.appendChild(span)
@@ -78,7 +81,7 @@ export function feishuClipboardHtml(data: Pick<DataTransfer, 'getData'>): string
     if (!(node instanceof HTMLElement)) return
     if (node.matches(`${line},${structural}`)) { nested.push(node); return }
     if (node.matches('img,br')) {
-      const element = document.createElement(node.tagName.toLowerCase())
+      const element = inertDocument.createElement(node.tagName.toLowerCase())
       for (const name of ['src','alt','title']) {
         const value = node.getAttribute(name); if (value !== null) element.setAttribute(name,value)
       }
@@ -98,7 +101,7 @@ export function feishuClipboardHtml(data: Pick<DataTransfer, 'getData'>): string
   }
   function visit(node: Node, inherited = '', nestedDepth = 0) {
     if (!(node instanceof HTMLElement)) {
-      if (node.textContent?.trim()) { const paragraph = document.createElement('p'); paragraph.textContent = node.textContent; output.append(paragraph) }
+      if (node.textContent?.trim()) { const paragraph = inertDocument.createElement('p'); paragraph.textContent = node.textContent; output.append(paragraph) }
       return
     }
     if (node.matches(structural)) {
@@ -120,11 +123,11 @@ export function feishuClipboardHtml(data: Pick<DataTransfer, 'getData'>): string
     const blockRecord = snapshot(recordId(node))
     const heading = blockRecord?.type?.match(/^heading([1-6])$/)?.[1] || node.tagName.match(/^H([1-6])$/)?.[1]
     const tag = heading ? `h${heading}` : 'p'
-    const block = document.createElement(tag), children: HTMLElement[] = []
+    const block = inertDocument.createElement(tag), children: HTMLElement[] = []
     // Preserve authored sizes only. A semantic heading without a size uses the
     // site's heading typography, instead of persisting a guessed Feishu size.
     for (const child of node.childNodes) inline(child,block,children,inheritedStyle)
-    const walker = document.createTreeWalker(block,NodeFilter.SHOW_TEXT), firstText = walker.nextNode()
+    const walker = inertDocument.createTreeWalker(block,NodeFilter.SHOW_TEXT), firstText = walker.nextNode()
     const prefix = firstText?.textContent?.match(/^\u00a0+/)?.[0].length || 0
     const depth = Math.min(MAX_BLOCK_DEPTH, absoluteDepth(recordId(node), Math.max(nestedDepth,Math.floor(prefix/2))))
     // Feishu emits two NBSPs per structural level, in addition to its metadata.
@@ -142,6 +145,6 @@ export function feishuClipboardHtml(data: Pick<DataTransfer, 'getData'>): string
     if (block.textContent || block.querySelector('img,br') || !children.length) output.append(block)
     for (const child of children) visit(child,inherited,depth+1)
   }
-  for (const child of root.childNodes) visit(child,root.getAttribute('style') || '')
+  for (const child of root.childNodes) visit(child,wrapper?.getAttribute('style') || '')
   return output.childNodes.length ? safeHtml(output.innerHTML) : null
 }

@@ -1,6 +1,8 @@
 import { Boot, DomEditor, SlateEditor, SlateElement, SlateRange, SlateText, SlateTransforms, type IDomEditor } from '@wangeditor/editor'
 import { articleTextStyle, blockIndentPixels, indentPixels, MAX_BLOCK_DEPTH, TAB_INDENT_PX } from './articleTextStyle'
 
+import { clipboardTemplate } from './clipboardTemplate'
+
 export type OutlineBlock = SlateElement & { type: string; blockIndent?: number; indent?: string; textAlign?: string; lineHeight?: string; blockFontSize?: string }
 // Two explicit Tabs in an empty block opt into destination-relative paste.
 // Inheriting indentation through Enter/loading does not express that intent.
@@ -114,7 +116,7 @@ export function registerEditorOutline() {
     },
     styleToHtml(node, html) {
       if (!isOutlineBlock(node) || (!blockDepth(node) && !node.blockFontSize)) return html
-      const template = document.createElement('template'); template.innerHTML = html
+      const template = clipboardTemplate(html)
       const element = template.content.firstElementChild as HTMLElement | null
       if (element) {
         if (blockDepth(node)) element.style.marginLeft = `${blockDepth(node) * TAB_INDENT_PX}px`

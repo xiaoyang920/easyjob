@@ -58,6 +58,33 @@ test('refresh 503 keeps login state and does not replay the task', async () => {
   assert.equal(auth.values.get('token'), before)
 })
 
+test('refresh expires the current session on HTTP 401 even with an empty or HTML body', async () => {
+  for (const body of [null, '<html>Unauthorized</html>']) {
+    const auth = await fixture(() => new Response(body, { status: 401 }))
+    await assert.rejects(auth.ensureAccessToken(true), { message: '登录已过期，请重新登录' })
+    assert.equal(auth.values.get('token'), undefined)
+    assert.equal(auth.values.get('userId'), undefined)
+  }
+})
+
+test('HTML gateway errors during refresh preserve the current session', async () => {
+  const auth = await fixture(() => new Response('<html>Unavailable</html>', { status: 503 }))
+  const before = auth.values.get('token')
+  await assert.rejects(auth.ensureAccessToken(true), { message: '续签暂不可用，请稍后重试' })
+  assert.equal(auth.values.get('token'), before)
+})
+
+test('logout clears local credentials and reports unconfirmed server logout for non-JSON bodies', async () => {
+  for (const body of [null, '<html>Unauthorized</html>']) {
+    let calls = 0
+    const auth = await fixture(() => ++calls === 1 ? new Response(body, { status: 401 }) : json({ code: 200 }))
+    await assert.rejects(auth.signOutSession(), { message: '退出登录未完成，请重试' })
+    assert.equal(auth.values.get('token'), undefined)
+    await auth.signOutSession()
+    assert.equal(calls, 2)
+  }
+})
+
 test('successful stream is opened once without background replay', async () => {
   let calls = 0
   const auth = await fixture(async () => { calls++; return new Response('data:answer\n\n') })

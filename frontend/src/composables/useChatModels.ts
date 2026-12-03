@@ -1,14 +1,9 @@
-import { computed, ref } from 'vue'
-import request from '@/utils/request'
+import { computed, ref, watch } from 'vue'
+import { useSessionStore } from '@/stores/session'
+import { accountPreferenceKey } from '@/utils/accountStorage'
 
-export type ModelProvider = 'deepseek' | 'gemini' | 'gemini-neon'
-export type ThinkingLevel = 'low' | 'medium' | 'high' | 'xhigh'
-type ChatModel = {
-  provider: ModelProvider
-  label: string
-  thinkingLevels?: ThinkingLevel[]
-  defaultThinkingLevel?: ThinkingLevel | null
-}
+import { getChatModels, type ChatModel, type ModelProvider, type ThinkingLevel } from '@/services/agent'
+export type { ModelProvider, ThinkingLevel } from '@/services/agent'
 
 export function useChatModels() {
   const thinkingLevelLabels: Record<ThinkingLevel, string> = {
@@ -17,14 +12,21 @@ export function useChatModels() {
     high: '高',
     xhigh: '极高',
   }
+  const session = useSessionStore()
+  const preferredModelKey = 'easyjob:chat-model'
+  const preferredThinkingKey = 'easyjob:chat-thinking-level'
+  function readPreference(key: string) {
+    try { return localStorage.getItem(accountPreferenceKey(key)) } catch { return null }
+  }
+  function savePreference(key: string, value: string) {
+    try { localStorage.setItem(accountPreferenceKey(key), value) } catch { /* Model selection still works in the current view. */ }
+  }
   const chatModels = ref<ChatModel[]>([])
   const selectedModelProvider = ref<ModelProvider | ''>('')
   const selectedThinkingLevel = ref<ThinkingLevel | ''>('')
-  const rememberedThinkingLevel = ref<ThinkingLevel | ''>((localStorage.getItem('easyjob:chat-thinking-level') as ThinkingLevel | null) || '')
+  const rememberedThinkingLevel = ref<ThinkingLevel | ''>((readPreference(preferredThinkingKey) as ThinkingLevel | null) || '')
   const chatModelsLoading = ref(false)
   const chatModelsFailed = ref(false)
-  const preferredModelKey = 'easyjob:chat-model'
-  const preferredThinkingKey = 'easyjob:chat-thinking-level'
   const currentChatModel = computed(() => chatModels.value.find(model => model.provider === selectedModelProvider.value))
   const thinkingLevelOptions = computed(() =>
     (currentChatModel.value?.thinkingLevels || []).map(level => ({ value: level, label: thinkingLevelLabels[level] || level }))
@@ -36,22 +38,31 @@ export function useChatModels() {
       selectedThinkingLevel.value = ''
       return
     }
-    const saved = (rememberedThinkingLevel.value || localStorage.getItem(preferredThinkingKey)) as ThinkingLevel | null
+    const saved = (rememberedThinkingLevel.value || readPreference(preferredThinkingKey)) as ThinkingLevel | null
     selectedThinkingLevel.value = (saved && levels.includes(saved))
       ? saved
       : (model?.defaultThinkingLevel && levels.includes(model.defaultThinkingLevel) ? model.defaultThinkingLevel : levels[0])
   }
 
+  let defaultProvider: ModelProvider | null = null
+  function applyPreference() {
+    rememberedThinkingLevel.value = (readPreference(preferredThinkingKey) as ThinkingLevel | null) || ''
+    const saved = readPreference(preferredModelKey)
+    const preferred = chatModels.value.find(model => model.provider === saved)
+    selectedModelProvider.value = preferred?.provider ?? defaultProvider ?? ''
+    syncThinkingLevel(currentChatModel.value)
+  }
+  watch(() => session.userId, applyPreference, { flush: 'sync' })
+
   async function loadChatModels() {
     chatModelsLoading.value = true
     chatModelsFailed.value = false
     try {
-      const { data }: { data: { models: ChatModel[]; defaultProvider: ModelProvider | null } } = await request.get('/agent/models')
+      const { data } = await getChatModels()
       if (!Array.isArray(data?.models)) throw new Error('模型列表格式无效')
       chatModels.value = data.models
-      const preferred = data.models.find(model => model.provider === localStorage.getItem(preferredModelKey))
-      selectedModelProvider.value = preferred?.provider ?? data.defaultProvider ?? ''
-      syncThinkingLevel(data.models.find(model => model.provider === selectedModelProvider.value))
+      defaultProvider = data.defaultProvider
+      applyPreference()
     } catch {
       chatModelsFailed.value = true
     } finally {
@@ -61,11 +72,11 @@ export function useChatModels() {
 
   function selectChatModel(provider: string, thinkingLevel: string) {
     selectedModelProvider.value = provider as ModelProvider
-    localStorage.setItem(preferredModelKey, selectedModelProvider.value)
+    savePreference(preferredModelKey, selectedModelProvider.value)
     if (thinkingLevel) {
       selectedThinkingLevel.value = thinkingLevel as ThinkingLevel
       rememberedThinkingLevel.value = thinkingLevel as ThinkingLevel
-      localStorage.setItem(preferredThinkingKey, thinkingLevel)
+      savePreference(preferredThinkingKey, thinkingLevel)
     } else {
       syncThinkingLevel(currentChatModel.value)
     }

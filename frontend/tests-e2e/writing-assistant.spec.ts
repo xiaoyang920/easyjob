@@ -95,7 +95,7 @@ test('writing panel drag resizes the article, remembers its width and supports k
   await page.getByRole('button', { name: '问 AI', exact: true }).click()
   await expect(handle).toHaveAttribute('aria-valuenow', '594')
   await expect(panel.getByRole('textbox', { name: '消息内容' })).toHaveValue('调整宽度不丢掉输入')
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('easyjob:writing-assistant-width'))).toBe('594')
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('easyjob:writing-assistant-width:user:7'))).toBe('594')
   await page.reload()
   await expect(page.locator('[data-slate-editor]')).toBeVisible()
   await page.getByRole('button', { name: '问 AI', exact: true }).click()

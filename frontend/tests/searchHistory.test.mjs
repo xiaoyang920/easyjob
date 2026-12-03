@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SEARCH_HISTORY_PREFIX, searchHistoryKey, readSearchHistory, rememberSearch, deleteSearch, clearSearchHistory, clearAccountStorage } from '../src/utils/searchHistory.ts'
+import { SEARCH_HISTORY_PREFIX, searchHistoryKey, readSearchHistory, rememberSearch, deleteSearch, clearSearchHistory } from '../src/utils/searchHistory.ts'
+
+import { accountPreferenceKey, clearAccountStorage } from '../src/utils/accountStorage.ts'
 
 class MemoryStorage {
   values = new Map()
@@ -87,4 +89,33 @@ test('login cleanup removes credentials but preserves account and guest search h
   store.setItem('userId', '1')
   assert.deepEqual(readSearchHistory(store), ['private account query'])
   assert.equal([...store.values.keys()].filter(key => key.startsWith(SEARCH_HISTORY_PREFIX)).length, 2)
+})
+
+
+test('legacy preferences migrate to the signed-in owner and are isolated after logout', () => {
+  const store = new MemoryStorage()
+  const modelKey = 'easyjob:chat-model'
+  const panelKey = 'easyjob:writing-assistant-width'
+  store.setItem('token', 'account-a')
+  store.setItem('userId', '7')
+  store.setItem(modelKey, 'gemini')
+  store.setItem(panelKey, '580')
+  store.setItem('easyjob-display-mode', 'dark')
+
+  clearAccountStorage(store)
+  assert.equal(store.getItem(modelKey), null)
+  assert.equal(store.getItem(panelKey), null)
+  assert.equal(store.getItem('easyjob-display-mode'), 'dark')
+
+  store.setItem('token', 'account-b')
+  store.setItem('userId', '8')
+  assert.equal(store.getItem(accountPreferenceKey(modelKey, store)), null)
+  assert.equal(store.getItem(accountPreferenceKey(panelKey, store)), null)
+  store.setItem(accountPreferenceKey(modelKey, store), 'deepseek')
+  clearAccountStorage(store)
+
+  store.setItem('token', 'account-a-again')
+  store.setItem('userId', '7')
+  assert.equal(store.getItem(accountPreferenceKey(modelKey, store)), 'gemini')
+  assert.equal(store.getItem(accountPreferenceKey(panelKey, store)), '580')
 })

@@ -1,6 +1,7 @@
 package com.easyjob.mapper;
 
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,7 @@ public interface SocialMapper {
     long countFollows(Map<String, ?> params);
     int acceptPair(Map<String, ?> params);
     List<Map<String, Object>> presenceAudience(Map<String, ?> params);
+    List<Long> presenceRecipients(@Param("me") long subjectId);
     Map<String, Object> findPerson(Map<String, ?> params);
     List<Map<String, Object>> findPeople(Map<String, ?> params);
     int insertFollow(Map<String, ?> params);
@@ -57,4 +59,5 @@ public interface SocialMapper {
     List<Map<String, Object>> contacts(Map<String, ?> params);
     long countContacts(Map<String, ?> params);
     List<Map<String, Object>> conversations(Map<String, ?> params);
+    Map<String, Object> unreadSummary(Map<String, ?> params);
 }

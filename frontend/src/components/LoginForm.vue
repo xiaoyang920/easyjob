@@ -128,9 +128,9 @@
 
 <script setup lang="ts">
 import { acceptAuthSession } from '@/utils/authSession'
-import { ref, reactive } from 'vue'
+import { ref, reactive, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import request from '@/utils/request'
+import { loginWithPassword, loginWithEmailCode, sendAuthCode } from '@/services/auth'
 
 const emit = defineEmits(['success', 'switchToRegister'])
 
@@ -181,6 +181,8 @@ const codeSending = ref(false)
 const countdown = ref(0)
 const codeButtonText = ref('获取验证码')
 let countdownTimer: number | null = null
+let disposed = false
+onUnmounted(() => { disposed = true; if (countdownTimer !== null) clearInterval(countdownTimer) })
 
 // 密码登录
 async function handleLogin() {
@@ -192,7 +194,7 @@ async function handleLogin() {
     loading.value = true
     
     try {
-      const response = await request.post('/auth/login', formData)
+      const response = await loginWithPassword(formData)
       
       // 兼容多种响应格式
       if (response.status === 'success' || response.code === 200) {
@@ -228,11 +230,8 @@ async function sendVerificationCode() {
   codeButtonText.value = '发送中...'
   
   try {
-    const response = await request.post('/auth/send-code', {
-      email: codeFormData.email
-    }, {
-      timeout: 30000  // 发送邮件耗时较长，设置30秒超时
-    })
+    const response = await sendAuthCode(codeFormData.email)
+    if (disposed) return
     
     
     // 兼容多种响应格式
@@ -276,7 +275,7 @@ async function handleCodeLogin() {
     loading.value = true
     
     try {
-      const response = await request.post('/auth/login-by-email', codeFormData)
+      const response = await loginWithEmailCode(codeFormData)
       
       // 兼容多种响应格式
       if (response.status === 'success' || response.code === 200) {

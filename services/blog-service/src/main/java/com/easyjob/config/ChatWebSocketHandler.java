@@ -28,6 +28,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements SubPro
     static volatile Predicate<Long> presence;
     static volatile Supplier<Set<Long>> onlineUsers;
     public static volatile Function<Long,Set<Long>> presenceAudience;
+    public static volatile Function<Long,Set<Long>> presenceRecipients;
     static volatile BiConsumer<Long,Boolean> presenceChanged;
     private static Long user(WebSocketSession session){Object id=session.getAttributes().get("userId");return id instanceof Number n?n.longValue():null;}
     @Override public void afterConnectionEstablished(WebSocketSession session){
@@ -79,10 +80,25 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements SubPro
     static Set<Long> localUsers(){return Set.copyOf(SESSIONS.keySet());}
     public static Set<Long> getOnlineUserIds(){HashSet<Long> ids=new HashSet<>(localUsers());if(onlineUsers!=null)ids.addAll(onlineUsers.get());return ids;}
     private static void changePresence(Long uid,boolean online){if(presenceChanged!=null)presenceChanged.accept(uid,online);else presenceLocal(uid,online);}
-    private static Set<Long> audience(Long uid){try{return presenceAudience==null?Set.of():presenceAudience.apply(uid);}catch(RuntimeException unavailable){return Set.of();}}
-    private static List<String> visibleOnline(Long uid){Set<Long> allowed=audience(uid);return getOnlineUserIds().stream().filter(allowed::contains).map(Object::toString).toList();}
+    private static Set<Long> resolvePresenceUsers(Function<Long, Set<Long>> lookup, Long uid) {
+        try {
+            return lookup == null ? Set.of() : lookup.apply(uid);
+        } catch (RuntimeException unavailable) {
+            log.debug("Chat presence visibility lookup unavailable", unavailable);
+            return Set.of();
+        }
+    }
+    private static List<String> visibleOnline(Long uid){Set<Long> allowed=resolvePresenceUsers(presenceAudience,uid);return getOnlineUserIds().stream().filter(allowed::contains).map(Object::toString).toList();}
     public static void refreshPresence(Long uid){sendToUser(uid,Map.of("type","online_users","userIds",visibleOnline(uid)));}
-    static void presenceLocal(Long uid,boolean online){String data=JSON.toJSONString(Map.of("type",online?"online":"offline","userId",uid.toString()));SESSIONS.forEach((id,sessions)->{if(!id.equals(uid)&&audience(id).contains(uid))sessions.forEach(s->sendSafe(s,data));});}
+    static void presenceLocal(Long uid, boolean online) {
+        if (SESSIONS.isEmpty()) return;
+        Set<Long> recipients = resolvePresenceUsers(presenceRecipients, uid);
+        if (recipients.isEmpty()) return;
+        String data = JSON.toJSONString(Map.of("type", online ? "online" : "offline", "userId", uid.toString()));
+        for (Long recipient : recipients) {
+            if (!uid.equals(recipient)) deliverLocal(recipient, data);
+        }
+    }
     static void disconnectLocal(Long uid,String sid){Set<WebSocketSession> sessions=SESSIONS.get(uid);if(sessions!=null)for(WebSocketSession session:List.copyOf(sessions))if(sid==null || sid.equals(session.getAttributes().get("authSessionId")))try{session.close(CloseStatus.POLICY_VIOLATION);}catch(IOException e){log.warn("Cannot close revoked socket");}}
     public void disconnectUser(Long uid){disconnectLocal(uid,null);if(revokeRelay!=null)revokeRelay.accept(uid,"");}
     public static void disconnectSession(Long uid,String sid){disconnectLocal(uid,sid);if(revokeRelay!=null)revokeRelay.accept(uid,sid);}

@@ -13,7 +13,7 @@ test('normal copy provides a native Feishu record and an equivalent HTML fallbac
     marks: [...block.querySelectorAll('strong,em,u,s,code,a')].map(mark => ({ tag: mark.tagName, text: mark.textContent, href: mark.getAttribute('href') })),
   })))
   const before = await source()
-  await editor.click(); await page.keyboard.press('Control+a'); await page.keyboard.press('Control+c')
+  await editor.click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('ControlOrMeta+c')
   const html = await page.evaluate(async () => {
     const items = await navigator.clipboard.read(), item = items.find(item => item.types.includes('text/html'))!
     return (await item.getType('text/html')).text()
@@ -33,14 +33,14 @@ test('normal copy provides a native Feishu record and an equivalent HTML fallbac
   expect(html).toContain('data-ej-feishu-copy="1"')
   expect(await source()).toEqual(before)
   // Return paste uses the original Slate fragment, not the outbound metadata.
-  await page.keyboard.press('Control+End'); await page.keyboard.press('Enter'); await page.keyboard.press('Control+v')
+  await editor.evaluate(el => window.getSelection()?.collapse(el, el.childNodes.length)); await page.keyboard.press('Enter'); await page.keyboard.press('ControlOrMeta+v')
   await expect(editor.locator('h1')).toHaveCount(2)
   await expect(editor.locator('p').filter({ hasText: '正文第二行' }).last()).toHaveCSS('margin-left', '96px')
   await expect(editor.locator('p').filter({ hasText: '正文第二行' }).last()).toHaveCSS('text-indent', '32px')
-  await page.keyboard.press('Control+z')
+  await page.keyboard.press('ControlOrMeta+z')
   await expect(editor.locator('h1')).toHaveCount(1)
   // HTML-only transfers must use our original styles rather than importing the hidden metadata as visible content.
-  await page.keyboard.press('Control+End')
+  await editor.evaluate(el => window.getSelection()?.collapse(el, el.childNodes.length))
   await editor.evaluate((el, html) => {
     const data = new DataTransfer()
     data.setData('text/html', html.replace(/\sdata-slate-fragment="[^"]*"/g, ''))
@@ -51,7 +51,7 @@ test('normal copy provides a native Feishu record and an equivalent HTML fallbac
   await expect(editor.locator('p').filter({ hasText: '正文第二行' }).last()).toHaveCSS('margin-left', '96px')
   await expect(editor.locator('p').filter({ hasText: '正文第二行' }).last()).toHaveCSS('text-indent', '32px')
   await expect(editor).not.toContainText('recordMap')
-  await page.keyboard.press('Control+z')
+  await page.keyboard.press('ControlOrMeta+z')
   await expect(editor.locator('h1')).toHaveCount(1)
 })
 
@@ -60,7 +60,7 @@ test('native Feishu clipboard returns through a real paste with its hierarchy an
   await page.goto('/tests-e2e/fixtures/editor-feishu-export.html')
   const editor = page.locator('[data-slate-editor]')
   await expect(editor).toContainText('正文第二行')
-  await editor.click(); await page.keyboard.press('Control+End')
+  await editor.click(); await editor.evaluate(el => window.getSelection()?.collapse(el, el.childNodes.length))
   await page.evaluate(async data => {
     const metadata = document.createElement('span')
     metadata.className = 'lark-record-clipboard'
@@ -70,7 +70,7 @@ test('native Feishu clipboard returns through a real paste with its hierarchy an
       'text/plain': new Blob([data['text/plain']], { type: 'text/plain' }),
     })])
   }, nativeReturn)
-  await page.keyboard.press('Control+v')
+  await page.keyboard.press('ControlOrMeta+v')
   await expect(editor.locator('h1')).toHaveCount(2)
   await expect(editor.locator('h2')).toHaveCount(2)
   await expect(editor.locator('p').filter({ hasText: '正文第二行' }).last()).toHaveCSS('margin-left', '96px')
@@ -78,8 +78,8 @@ test('native Feishu clipboard returns through a real paste with its hierarchy an
   await expect(editor.locator('a[href="https://example.org/guide"]')).toHaveCount(2)
   await expect(editor.locator('strong').filter({ hasText: '粗体' })).toHaveCount(2)
   await expect(editor).not.toContainText('recordMap')
-  await page.keyboard.press('Control+z')
+  await page.keyboard.press('ControlOrMeta+z')
   await expect(editor.locator('h1')).toHaveCount(1)
-  await page.keyboard.press('Control+y')
+  await page.keyboard.press('ControlOrMeta+Shift+z')
   await expect(editor.locator('h1')).toHaveCount(2)
 })

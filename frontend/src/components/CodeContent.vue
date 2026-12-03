@@ -1,4 +1,7 @@
-<template><div ref="root" class="code-content" v-html="html" @click="expand"></div></template>
+<template>
+<!-- eslint-disable-next-line vue/no-v-html -- The sole caller passes rendered Markdown through safeHtml and formatCitationHtml. -->
+<div ref="root" class="code-content" v-html="html" @click="expand"></div>
+</template>
 <script setup lang="ts">
 import { onMounted, onUpdated, ref } from 'vue'
 import { clickedCode, decorateCodeBlocks } from '@/utils/codeTools'

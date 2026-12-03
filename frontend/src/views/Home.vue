@@ -1,28 +1,6 @@
 <template>
   <div class="home-page">
-<!-- 登录弹窗 -->
-    <el-dialog
-      v-model="showLoginDialog"
-      title=""
-      :width="dialogWidth"
-      :show-close="true"
-      destroy-on-close
-      class="modern-dialog ej-dialog"
-     append-to-body>
-      <LoginForm @success="handleLoginSuccess" @switchToRegister="switchToRegister" />
-    </el-dialog>
 
-    <!-- 注册弹窗 -->
-    <el-dialog
-      v-model="showRegisterDialog"
-      title=""
-      :width="dialogWidth"
-      :show-close="true"
-      destroy-on-close
-      class="modern-dialog ej-dialog"
-     append-to-body>
-      <RegisterForm @success="handleRegisterSuccess" @switchToLogin="switchToLogin" />
-    </el-dialog>
 
     <!-- 主容器 -->
     <div class="container">
@@ -175,12 +153,11 @@
 </template>
 
 <script setup lang="ts">
+import { useAuthDialog } from '@/composables/useAuthDialog'
 import RecommendationPreferences from '@/components/RecommendationPreferences.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import LoginForm from '@/components/LoginForm.vue'
-import RegisterForm from '@/components/RegisterForm.vue'
 import HomeStudio from '@/components/HomeStudio.vue'
 import CoverPlaceholder from '@/components/CoverPlaceholder.vue'
 import request from '@/utils/request'
@@ -196,34 +173,19 @@ const router = useRouter()
 const route = useRoute()
 
 // 弹窗状态
-const showLoginDialog = ref(false)
-const showRegisterDialog = ref(false)
-const redirectPath = ref('')
-
-// 响应式弹窗宽度
-const dialogWidth = ref('420px')
-
-// 检测屏幕宽度并设置弹窗宽度
-function updateDialogWidth() {
-  if (window.innerWidth <= 480) {
-    dialogWidth.value = '90%'
-  } else {
-    dialogWidth.value = '420px'
-  }
+const showAuthDialog = useAuthDialog(mode => handleLoginSuccess(mode === 'register' ? '注册成功，已自动登录' : '登录成功'))
+let redirectPath = ''
+function openAuthDialog(mode: 'login' | 'register' = 'login', redirect = '') {
+  redirectPath = redirect
+  showAuthDialog(mode)
 }
 
-// 组件卸载时清理定时器和事件监听
+// 组件卸载时清理事件监听
 onUnmounted(() => {
-  // 清理未读消息轮询定时器
-  if (unreadTimer) {
-    clearInterval(unreadTimer)
-    unreadTimer = null
-  }
   // 移除登录过期事件监听
   eventBus.off(EVENT_AUTH_EXPIRED, handleAuthExpired)
   eventBus.off(EVENT_AUTH_CHANGED, handleAuthChanged)
   articleRequests.cancel()
-  window.removeEventListener('resize', updateDialogWidth)
 })
 
 // 状态
@@ -248,11 +210,6 @@ const userStats = ref({
   followerCount: 0,
   articleCount: 0
 })
-
-// 未读消息总数
-const totalUnreadCount = ref(0)
-let unreadTimer: number | null = null
-let isLoadingUnread = false  // 防抖标记
 
 // 分类和标签
 const categories = ref<any[]>([])
@@ -309,11 +266,6 @@ function init() {
   } else {
     nickName.value = '用户'
     avatar.value = ''
-    totalUnreadCount.value = 0
-    if (unreadTimer) {
-      clearInterval(unreadTimer)
-      unreadTimer = null
-    }
   }
 }
 
@@ -329,7 +281,7 @@ function handleAuthChanged() {
 // 401登录过期处理回调
 function handleAuthExpired() {
   handleAuthChanged()
-  showLoginDialog.value = true
+  openAuthDialog()
 }
 
 // Header buttons can change only the query while Home stays mounted. Consume
@@ -338,9 +290,7 @@ watch(() => route.query, query => {
   if (route.path !== '/') return
   const register = query.register === 'true'
   if (!register && query.login !== 'true') return
-  redirectPath.value = typeof query.redirect === 'string' ? query.redirect : ''
-  showRegisterDialog.value = register
-  showLoginDialog.value = !register
+  openAuthDialog(register ? 'register' : 'login', typeof query.redirect === 'string' ? query.redirect : '')
   const remainingQuery = { ...query }
   delete remainingQuery.login
   delete remainingQuery.register
@@ -355,20 +305,7 @@ onMounted(() => {
   eventBus.on(EVENT_AUTH_CHANGED, handleAuthChanged)
   loadCategories()  // 获取分类列表
   loadArticles()
-  if (isLogin.value) {
-    loadUserInfo()
-    loadUnreadCount()
-    // 定时轮询未读消息数（每60秒）
-    unreadTimer = window.setInterval(() => {
-      if (isLogin.value) {
-        loadUnreadCount()
-      }
-    }, 60000)
-  }
-  
-  // 初始化和监听窗口大小变化
-  updateDialogWidth()
-  window.addEventListener('resize', updateDialogWidth)
+  if (isLogin.value) void loadUserInfo()
 })
 
 async function loadArticles(page = currentPage.value, refresh = false) {
@@ -420,22 +357,6 @@ function refreshRecommendation() {
 function changeReadableFilter() {
   currentPage.value = 1
   loadArticles()
-}
-
-// 加载未读消息总数（带防抖）
-async function loadUnreadCount() {
-  if (isLoadingUnread) return  // 防止重复请求
-  isLoadingUnread = true
-  try {
-    const response = await request.get('/chat/total-unread-count')
-    if (response.code === 200) {
-      totalUnreadCount.value = response.data || 0
-    }
-  } catch (error) {
-    console.error('加载未读消息数失败:', error)
-  } finally {
-    isLoadingUnread = false
-  }
 }
 
 // 加载用户信息
@@ -523,8 +444,8 @@ function formatNumber(num: number) {
 // 导航函数
 function goToCreate() {
   if (!isLogin.value) {
-    redirectPath.value = '/create-article?new=true'
-    showLoginDialog.value = true
+    redirectPath = '/create-article?new=true'
+    openAuthDialog()
     return
   }
   router.push('/create-article?new=true')
@@ -545,8 +466,8 @@ watch(latestNotify, (msg) => {
 // 跳转到 AI 助手
 function goToAiChat() {
   if (!isLogin.value) {
-    redirectPath.value = '/ai-chat'
-    showLoginDialog.value = true
+    redirectPath = '/ai-chat'
+    openAuthDialog()
     return
   }
   router.push('/ai-chat')
@@ -554,45 +475,15 @@ function goToAiChat() {
 
 // 登录成功处理
 function handleLoginSuccess(message = '登录成功') {
-  showLoginDialog.value = false
-  if (isLogin.value) {
-    loadUserInfo()
-    loadUnreadCount()
-    // 启动定时轮询
-    if (!unreadTimer) {
-      unreadTimer = window.setInterval(() => {
-        if (isLogin.value) {
-          loadUnreadCount()
-        }
-      }, 60000)
-    }
-  }
+  if (isLogin.value) void loadUserInfo()
   ElMessage.success(message)
   
   // 如果有重定向路径，跳转到目标页面
-  if (redirectPath.value) {
-    const path = redirectPath.value
-    redirectPath.value = ''
+  if (redirectPath) {
+    const path = redirectPath
+    redirectPath = ''
     router.push(path)
   }
-}
-
-// 注册成功处理
-function handleRegisterSuccess() {
-  showRegisterDialog.value = false
-  handleLoginSuccess('注册成功，已自动登录')
-}
-
-// 切换到注册
-function switchToRegister() {
-  showLoginDialog.value = false
-  showRegisterDialog.value = true
-}
-
-// 切换到登录
-function switchToLogin() {
-  showRegisterDialog.value = false
-  showLoginDialog.value = true
 }
 
 function handleCoverError(e: Event, originalCover?: string) {

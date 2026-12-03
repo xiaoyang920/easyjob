@@ -214,25 +214,17 @@
       <div class="menu-item" @click="copyMessage">复制</div>
     </div>
 
-    <!-- 登录弹窗 -->
-    <el-dialog v-model="showLoginDialog" title="" :width="dialogWidth" :close-on-click-modal="true" class="modern-dialog ej-dialog" append-to-body>
-      <LoginForm @success="handleLoginSuccess" @switchToRegister="switchToRegister" />
-    </el-dialog>
-    <el-dialog v-model="showRegisterDialog" title="" :width="dialogWidth" :close-on-click-modal="true" class="modern-dialog ej-dialog" append-to-body>
-      <RegisterForm @success="handleRegisterSuccess" @switchToLogin="switchToLogin" />
-    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useAuthDialog } from '@/composables/useAuthDialog'
 import { useVirtualMessages } from '@/composables/useVirtualMessages'
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ChatSidebar from '@/components/ChatSidebar.vue'
 import FollowButton from '@/components/FollowButton.vue'
-import LoginForm from '@/components/LoginForm.vue'
-import RegisterForm from '@/components/RegisterForm.vue'
 import request from '@/utils/request'
 import { uploadFile } from '@/utils/upload'
 import { subscribeChatEvents } from '@/utils/chatRealtime'
@@ -593,17 +585,53 @@ async function handleImageUpload(e: Event) {
   target.value = ''
 }
 
-// 标记已读
-const readInFlight=new Set<string>()
-async function markAsRead(conversationId:string){
-  const element=messageListRef.value,conv=currentConversation.value
-  if(!element || !conv || conv.conversationId!==conversationId || document.hidden || !document.hasFocus() || replyContext.value || (window.innerWidth<=768 && showConversationList.value) || element.scrollHeight-element.scrollTop-element.clientHeight>45 || (conv.requestIncoming && conv.requestState==='PENDING'))return
-  const through=messages.value.at(-1)?.messageId
-  if(!through || readInFlight.has(conversationId))return
-  readInFlight.add(conversationId)
-  try{const res=await request.post(`/chat/conversation/${conversationId}/read`,{lastReadMessageId:through});const row=conversations.value.find(c=>c.conversationId===conversationId);if(row)row.unreadCount=res.data?.unreadCount ?? row.unreadCount;eventBus.emit('chat:unread-changed')}catch{/* Retry on the next visible scroll/focus. */}finally{readInFlight.delete(conversationId)}
+type ReadState = { unreadCount: number; lastReadMessageId: string }
+const readInFlight = new Set<string>()
+const confirmedReadCursors = new Map<string, bigint>()
+let readingDisposed = false
+
+function applyReadState(conversationId: string, state: ReadState) {
+  if (typeof state.lastReadMessageId === 'string' && /^\d+$/.test(state.lastReadMessageId)) {
+    const cursor = BigInt(state.lastReadMessageId)
+    if (cursor < (confirmedReadCursors.get(conversationId) ?? 0n)) return
+    confirmedReadCursors.set(conversationId, cursor)
+  }
+  const row = conversations.value.find(c => c.conversationId === conversationId)
+  if (row) row.unreadCount = state.unreadCount ?? row.unreadCount
 }
-function readVisible(){void nextTick(()=>{if(currentConversation.value)void markAsRead(currentConversation.value.conversationId)})}
+
+async function markAsRead(conversationId: string) {
+  const element = messageListRef.value, conv = currentConversation.value
+  const owner = localStorage.getItem('userId')
+  if (readingDisposed || !owner || owner !== myUserId.value || !element || !conv || conv.conversationId !== conversationId
+      || document.hidden || !document.hasFocus() || replyContext.value || (window.innerWidth <= 768 && showConversationList.value)
+      || element.scrollHeight - element.scrollTop - element.clientHeight > 45
+      || (conv.requestIncoming && conv.requestState === 'PENDING')) return
+  const through = messages.value.at(-1)?.messageId
+  if (!through || readInFlight.has(conversationId)) return
+  const known = BigInt(conv.lastReadMessageId || '0')
+  const requested = BigInt(through)
+  if (requested <= known || requested <= (confirmedReadCursors.get(conversationId) ?? 0n)) return
+
+  readInFlight.add(conversationId)
+  let confirmed = false
+  try {
+    const { data } = await request.post<ReadState>(`/chat/conversation/${conversationId}/read`, { lastReadMessageId: through })
+    if (readingDisposed || owner !== localStorage.getItem('userId') || !data?.lastReadMessageId) return
+    applyReadState(conversationId, data)
+    confirmed = true
+    eventBus.emit('chat:read-confirmed', { conversationId, lastReadMessageId: data.lastReadMessageId })
+  } catch { /* Retry on the next visible scroll or focus. */ }
+  finally { readInFlight.delete(conversationId) }
+
+  if (confirmed && currentConversation.value?.conversationId === conversationId && messages.value.at(-1)?.messageId !== through) {
+    readVisible()
+  }
+}
+
+function readVisible() {
+  void nextTick(() => { if (currentConversation.value) void markAsRead(currentConversation.value.conversationId) })
+}
 async function refreshSocial(){
   await fetchConversations()
   const cid=currentConversation.value?.conversationId
@@ -708,7 +736,7 @@ async function initWebSocket(){
 function handleWsMessage(data: any) {
   if (data.type === 'social_update') { void refreshSocial(); return }
   if (data.type === 'message') {
-    socialVersion.value++;eventBus.emit('chat:unread-changed');void fetchConversations()
+    socialVersion.value++;void fetchConversations()
     // 收到新消息
     if (currentConversation.value && data.conversationId === currentConversation.value.conversationId) {
       // 当前会话的消息
@@ -724,9 +752,6 @@ function handleWsMessage(data: any) {
         conv.lastMessageTime = data.createTime
         // 将会话移动到顶部
         moveConversationToTop(conv)
-      } else {
-        // 新会话，重新获取会话列表
-        fetchConversations()
       }
     }
   } else if (data.type === 'recall') {
@@ -749,11 +774,7 @@ function handleWsMessage(data: any) {
     // 初始化在线用户列表
     onlineUsers.value = new Set(data.userIds || [])
   } else if (data.type === 'unread_update') {
-    // 未读数更新
-    const conv = conversations.value.find(c => c.conversationId === data.conversationId)
-    if (conv) {
-      conv.unreadCount = data.unreadCount
-    }
+    applyReadState(data.conversationId, data)
   }
 }
 
@@ -904,39 +925,17 @@ watch(() => route.query.userId, (newUserId) => {
 })
 
 // 登录弹窗状态
-const showLoginDialog = ref(false)
-const showRegisterDialog = ref(false)
-const dialogWidth = ref(window.innerWidth <= 480 ? '92%' : '420px')
+const openAuthDialog = useAuthDialog(() => location.reload())
 
 // 登录过期处理：跳转首页并弹出登录弹窗
 function handleAuthExpired() {
   stopRealtime?.();stopRealtime=undefined
-  showLoginDialog.value = true
-}
-
-function handleLoginSuccess() {
-  showLoginDialog.value = false
-  location.reload()
-}
-
-function handleRegisterSuccess() {
-  showRegisterDialog.value = false
-  showLoginDialog.value = true
-}
-
-function switchToRegister() {
-  showLoginDialog.value = false
-  showRegisterDialog.value = true
-}
-
-function switchToLogin() {
-  showRegisterDialog.value = false
-  showLoginDialog.value = true
+  openAuthDialog()
 }
 
 onMounted(async () => {
   if (!localStorage.getItem('token')) {
-    showLoginDialog.value = true
+    openAuthDialog()
     return
   }
   
@@ -955,6 +954,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  readingDisposed = true
   // 移除登录过期事件监听
   eventBus.off(EVENT_AUTH_EXPIRED, handleAuthExpired)
   stopRealtime?.();stopRealtime=undefined

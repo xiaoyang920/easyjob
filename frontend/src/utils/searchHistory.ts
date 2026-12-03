@@ -50,11 +50,3 @@ export function deleteSearch(query: string, storage: HistoryStorage | undefined 
 export function clearSearchHistory(storage: HistoryStorage | undefined = browserStorage()): void {
   try { storage?.removeItem(searchHistoryKey(storage)) } catch { /* 不阻塞交互。 */ }
 }
-
-/** 保持原登录清理行为，同时保留按账号隔离的搜索记录。 */
-export function clearAccountStorage(storage: Storage = localStorage): void {
-  const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index))
-  for (const key of keys) {
-    if (key && !key.startsWith(SEARCH_HISTORY_PREFIX)) storage.removeItem(key)
-  }
-}

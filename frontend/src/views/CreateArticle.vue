@@ -210,17 +210,11 @@
     </div>
   </div>
 
-  <!-- 登录弹窗 -->
   <AdminCategoryCreator v-if="categoryAdmin" v-model="creatingCategory" @created="categoryCreated" />
-  <el-dialog v-model="showLoginDialog" title="" :width="dialogWidth" :close-on-click-modal="true" class="modern-dialog ej-dialog" append-to-body>
-    <LoginForm @success="handleLoginSuccess" @switchToRegister="switchToRegister" />
-  </el-dialog>
-  <el-dialog v-model="showRegisterDialog" title="" :width="dialogWidth" :close-on-click-modal="true" class="modern-dialog ej-dialog" append-to-body>
-    <RegisterForm @success="handleRegisterSuccess" @switchToLogin="switchToLogin" />
-  </el-dialog>
 </template>
 
 <script setup lang="ts">
+import { useAuthDialog } from '@/composables/useAuthDialog'
 import { articleCoverUrl } from '@/utils/image'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
@@ -229,8 +223,6 @@ import { categoryOptions,type CategoryRow } from '@/utils/categories'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { notify } from '@/utils/feedback'
 import { goBackOr, returnTo } from '../utils/navigation'
-import LoginForm from '../components/LoginForm.vue'
-import RegisterForm from '../components/RegisterForm.vue'
 import request from '../utils/request'
 import { editableArticleStatus } from '../utils/articleLifecycle'
 import { uploadFile } from '../utils/upload'
@@ -738,33 +730,11 @@ function handleKeydown(e: KeyboardEvent) {
 }
 
 // 登录弹窗状态
-const showLoginDialog = ref(false)
-const showRegisterDialog = ref(false)
-const dialogWidth = ref(window.innerWidth <= 480 ? '92%' : '420px')
+const openAuthDialog = useAuthDialog(() => location.reload())
 
 // 登录过期处理
 function handleAuthExpired() {
-  showLoginDialog.value = true
-}
-
-function handleLoginSuccess() {
-  showLoginDialog.value = false
-  location.reload()
-}
-
-function handleRegisterSuccess() {
-  showRegisterDialog.value = false
-  showLoginDialog.value = true
-}
-
-function switchToRegister() {
-  showLoginDialog.value = false
-  showRegisterDialog.value = true
-}
-
-function switchToLogin() {
-  showRegisterDialog.value = false
-  showLoginDialog.value = true
+  openAuthDialog()
 }
 
 watch(() => route.query.id, fetchArticle, { immediate: true })

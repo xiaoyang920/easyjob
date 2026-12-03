@@ -45,12 +45,33 @@ test('real chat component switches, receives parallel replies, resumes and cance
   await writeFile(sidebarPath, ts.transpileModule(sidebarScript, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
   }).outputText)
-  const modelsPath = fileURLToPath(new URL(`.chat-models-qa-${process.pid}.mjs`, import.meta.url))
-  const modelsScript = (await readFile(new URL('../src/composables/useChatModels.ts', import.meta.url), 'utf8'))
-    .replace(/^import request from ['"]@\/utils\/request['"]\s*$/m, 'const request = globalThis.__chatQa.request')
-  await writeFile(modelsPath, ts.transpileModule(modelsScript, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
-  }).outputText)
+  const generated = new Map()
+  const mockedImports = {
+    '@/utils/request': 'const request = globalThis.__chatQa.request',
+    '@/utils/authSession': 'const authenticatedFetch = globalThis.__chatQa.fetch',
+    '@/utils/upload': 'const uploadFile = () => { throw new Error("Unexpected upload") }',
+    'element-plus': 'const ElMessage = globalThis.__chatQa.message',
+  }
+  async function compileDependency(name) {
+    const input = path.resolve(path.dirname(source), '../', name.slice(2)) + '.ts'
+    const output = fileURLToPath(new URL(`.chat-dependency-${path.basename(input, '.ts')}-${process.pid}.mjs`, import.meta.url))
+    const contents = (await readFile(input, 'utf8')).replace(/^import (?!type ).* from ['"]([^'"]+)['"]$/gm, (line, specifier) => {
+      if (mockedImports[specifier]) return mockedImports[specifier]
+      if (generated.has(specifier)) return line.replace(specifier, generated.get(specifier))
+      if (specifier.startsWith('@/') || specifier.startsWith('.')) {
+        const dependency = specifier.startsWith('@/') ? path.resolve(path.dirname(source), '../', specifier.slice(2)) : path.resolve(path.dirname(input), specifier)
+        return line.replace(specifier, pathToFileURL(dependency.endsWith('.ts') ? dependency : dependency + '.ts').href)
+      }
+      return line
+    })
+    await writeFile(output, ts.transpileModule(contents, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
+    }).outputText)
+    generated.set(name, pathToFileURL(output).href)
+  }
+  for (const name of ['@/services/agent', '@/utils/chatHistory', '@/composables/useChatModels', '@/composables/useChatInterrupts', '@/composables/useAuthDialog']) {
+    await compileDependency(name)
+  }
   const streams = [], calls = [], notices = [], histories = new Map()
   let recovering = false
   const encoder = new TextEncoder()
@@ -118,8 +139,8 @@ test('real chat component switches, receives parallel replies, resumes and cance
   script = script.replace(/^import .* from ['"]@\/utils\/request['"]\s*$/gm, 'const request=globalThis.__chatQa.request')
   script = script.replace(/^import .* from ['"]@\/utils\/authSession['"]\s*$/gm, 'const authenticatedFetch=globalThis.__chatQa.fetch')
   script = script.replace(/^import .* from ['"]@\/utils\/aiRuns['"]\s*$/gm, 'const aiConversationStatus=()=>"", aiRunItems={value:[]}, isAiRunRead=()=>false, markAiRunRead=()=>{}, setViewedAiConversation=()=>{}, trackAiRun=()=>{}, refreshAiRuns=async()=>{}')
-  script = script.replace(/from ['"]@\/composables\/useChatModels['"]/, `from '${pathToFileURL(modelsPath).href}'`)
   script = script.replace(/from ['"](@\/[^'"]+|\.\.\/[^'"]+)['"]/g, (_,name) => {
+    if (generated.has(name)) return `from '${generated.get(name)}'`
     const file = name.startsWith('@/') ? path.resolve(path.dirname(source),'../',name.slice(2)) : path.resolve(path.dirname(source),name)
     return `from '${pathToFileURL(file+'.ts').href}'`
   })
@@ -144,6 +165,7 @@ test('real chat component switches, receives parallel replies, resumes and cance
   try {
     const component = (await import(pathToFileURL(modulePath).href)).default
     app=vue.createApp(component)
+    app.use((await import('pinia')).createPinia())
     app.config.warnHandler=()=>{}
     app.component('RouterLink',{template:'<a><slot/></a>'})
     app.component('el-dialog',{template:'<div v-if="false"/>'})
@@ -272,7 +294,7 @@ test('real chat component switches, receives parallel replies, resumes and cance
     await unlink(modulePath)
     await unlink(editorPath)
     await unlink(sidebarPath)
-    await unlink(modelsPath)
+    await Promise.all([...generated.values()].map(url => unlink(fileURLToPath(url))))
     dom.window.close()
     delete globalThis.__chatQa
   }

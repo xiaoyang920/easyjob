@@ -56,8 +56,9 @@ class RunRepository:
 
     async def overview(self, uid):
         rows = await self.db.fetch_all('''SELECT r.run_id,r.conversation_id,r.user_id,r.status,
-            r.execution_token,r.draft_article_id,r.deadline,r.executor_lease_until,r.updated_at,c.title,
-            c.is_writing,c.origin_article_id,r.recovery_count FROM agent_run r
+            r.execution_token,r.draft_article_id,r.updated_at,c.title,c.is_writing,c.origin_article_id,r.recovery_count,
+            (r.deadline<=UTC_TIMESTAMP(6) OR (r.status='running' AND r.executor_lease_until<=UTC_TIMESTAMP(6))) AS expiry_due
+            FROM agent_run r
             JOIN ai_conversation c ON c.conversation_id=r.conversation_id
             WHERE r.user_id=:uid AND c.user_id=:uid AND c.status=1
             AND NOT EXISTS (SELECT 1 FROM agent_run newer WHERE newer.conversation_id=r.conversation_id

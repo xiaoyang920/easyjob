@@ -1,5 +1,5 @@
 import { createAuthRenewal } from './authRenewal'
-import { clearAccountStorage } from './searchHistory'
+import { clearAccountStorage } from './accountStorage'
 import { eventBus, EVENT_AUTH_CHANGED, EVENT_AUTH_EXPIRED } from './eventBus'
 
 class SessionExpired extends Error {}
@@ -36,9 +36,10 @@ const renewal = createAuthRenewal({
       headers: { 'Authorization': `Bearer ${token}`, 'X-Auth-Refresh': '1' },
       signal: AbortSignal.timeout(10_000)
     })
-    const body = await response.json()
-    if (response.status === 401 || body.code === 401) throw new SessionExpired('登录已过期，请重新登录')
-    if (!response.ok || body.code !== 200) throw new Error(body.message || '续签暂不可用，请稍后重试')
+    if (response.status === 401) throw new SessionExpired('登录已过期，请重新登录')
+    const body = await response.json().catch(() => null)
+    if (body?.code === 401) throw new SessionExpired('登录已过期，请重新登录')
+    if (!response.ok || body?.code !== 200) throw new Error(body?.message || '续签暂不可用，请稍后重试')
     return body.data
   }
 })
@@ -97,9 +98,11 @@ export function signOutSession(): Promise<void> {
   logoutPending = renewal.settled().then(() => fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin',
     headers: { 'X-Auth-Refresh': '1' }, signal: AbortSignal.timeout(10_000) })
   )
-    .then(response => response.json()).then(body => {
-      if (body.code !== 200) throw new Error('退出登录未完成，请重试')
+    .then(async response => {
+      const body = await response.json().catch(() => null)
+      if (!response.ok || body?.code !== 200) throw new Error('退出登录未完成，请重试')
     }).finally(() => { logoutPending = null })
+  eventBus.emit(EVENT_AUTH_CHANGED)
   return logoutPending
 }
 

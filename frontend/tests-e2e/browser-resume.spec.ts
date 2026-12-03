@@ -37,7 +37,9 @@ test('recovers the browser pause card and resumes the same chat turn once', asyn
   await expect(card).toContainText('测试表单')
   await card.getByRole('button', { name: '查看任务页' }).click()
   await expect.poll(() => focuses).toEqual([{ conversationId: '101', sessionId: pause.browserSessionId }])
-  await card.getByRole('button', { name: '交还 AI 继续' }).evaluate((button: HTMLButtonElement) => {
+  const resume = card.getByRole('button', { name: '交还 AI 继续' })
+  await expect(resume).toBeEnabled()
+  await resume.evaluate((button: HTMLButtonElement) => {
     button.click()
     button.click()
   })

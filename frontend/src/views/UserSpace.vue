@@ -102,7 +102,7 @@
         <!-- 文章列表 -->
         <ContentState v-if="loading" kind="loading" title="正在加载内容" />
         <ContentState v-else-if="tabNeedsLogin" kind="empty" title="登录后查看收藏和点赞" description="收藏和点赞列表只对登录用户开放。">
-          <button type="button" class="content-state-retry" @click="showLoginDialog = true">登录</button>
+          <button type="button" class="content-state-retry" @click="openAuthDialog()">登录</button>
         </ContentState>
         <ContentState v-else-if="articleError" kind="error" title="内容暂时无法加载" :description="articleError" @retry="fetchArticles()" />
         <ContentState v-else-if="articles.length === 0" kind="empty" title="暂无内容" />
@@ -247,17 +247,11 @@
       </div>
     </div>
 
-    <!-- 登录弹窗 -->
-    <el-dialog v-model="showLoginDialog" title="" :width="dialogWidth" :close-on-click-modal="true" class="modern-dialog ej-dialog" append-to-body>
-      <LoginForm @success="handleLoginSuccess" @switchToRegister="switchToRegister" />
-    </el-dialog>
-    <el-dialog v-model="showRegisterDialog" title="" :width="dialogWidth" :close-on-click-modal="true" class="modern-dialog ej-dialog" append-to-body>
-      <RegisterForm @success="handleRegisterSuccess" @switchToLogin="switchToLogin" />
-    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useAuthDialog } from '@/composables/useAuthDialog'
 import FollowButton from '@/components/FollowButton.vue'
 import ContentState from '@/components/ContentState.vue'
 import CoverPlaceholder from '@/components/CoverPlaceholder.vue'
@@ -265,8 +259,6 @@ import { notify, errorMessage } from '@/utils/feedback'
 import { latestRequest } from '@/utils/latestRequest'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import LoginForm from '../components/LoginForm.vue'
-import RegisterForm from '../components/RegisterForm.vue'
 import request from '../utils/request'
 import ReadingProgress from '@/components/ReadingProgress.vue'
 import SpaceBanner from '@/components/SpaceBanner.vue'
@@ -446,7 +438,7 @@ async function startChat() {
   if (chatBusy.value) return
   const token = localStorage.getItem('token')
   if (!token) {
-    showLoginDialog.value = true
+    openAuthDialog()
     return
   }
   
@@ -516,19 +508,12 @@ watch(() => route.params.id, (newId, oldId) => {
 })
 
 // 登录弹窗状态
-const showLoginDialog = ref(false)
-const showRegisterDialog = ref(false)
-const dialogWidth = ref(window.innerWidth <= 480 ? '92%' : '420px')
+const openAuthDialog = useAuthDialog()
 
 // 登录过期处理
 function handleAuthExpired() {
   accountChanged()
-  showLoginDialog.value = true
-}
-
-function handleLoginSuccess() {
-  showLoginDialog.value = false
-  eventBus.emit(EVENT_AUTH_CHANGED)
+  openAuthDialog()
 }
 
 function accountChanged() {
@@ -537,21 +522,6 @@ function accountChanged() {
   fetchUserInfo()
   fetchFollowStatus()
   fetchArticles(true)
-}
-
-function handleRegisterSuccess() {
-  showRegisterDialog.value = false
-  showLoginDialog.value = true
-}
-
-function switchToRegister() {
-  showLoginDialog.value = false
-  showRegisterDialog.value = true
-}
-
-function switchToLogin() {
-  showRegisterDialog.value = false
-  showLoginDialog.value = true
 }
 
 onMounted(() => {

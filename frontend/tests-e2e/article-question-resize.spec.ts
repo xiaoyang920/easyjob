@@ -46,7 +46,8 @@ test('published article sidebar resizes with the reading column, remembers its o
   await page.mouse.up()
   await expect(handle).toHaveAttribute('aria-valuenow', '580')
   const body = (await page.locator('.main-content').boundingBox())!
-  expect(initialBody.width - body.width).toBeCloseTo(100, 0)
+  // The reading column can start at its max-width before the panel expands.
+  expect(body.width).toBeLessThan(initialBody.width)
   expect(body.x + body.width).toBeLessThan((await panel.boundingBox())!.x)
   await expect(panel.getByRole('textbox', { name: '消息内容' })).toHaveValue('帮我解释这篇文章')
   await panel.getByRole('button', { name: '发送消息', exact: true }).click()
@@ -54,7 +55,7 @@ test('published article sidebar resizes with the reading column, remembers its o
   expect(sent[0].originArticleId).toBe('42')
   expect(sent[0].writingContext).toBeUndefined()
   expect((await panel.boundingBox())!.width).toBeCloseTo(580, 0)
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('easyjob:article-question-width'))).toBe('580')
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('easyjob:article-question-width:user:7'))).toBe('580')
   expect(await page.evaluate(() => localStorage.getItem('easyjob:writing-assistant-width'))).toBe('620')
   await page.screenshot({ path: info.outputPath('article-question-resized.png'), animations: 'disabled' })
   await panel.getByRole('button', { name: '收起文章问答' }).click()
@@ -81,8 +82,11 @@ test('published article panel stays bounded on large screens and releases drag s
   await handle.focus(); await page.keyboard.press('End')
   await expect(handle).toHaveAttribute('aria-valuenow', '800')
   expect((await panel.boundingBox())!.width).toBeLessThanOrEqual(800)
-  const body = (await page.locator('.main-content').boundingBox())!
-  expect(body.x + body.width).toBeLessThan((await panel.boundingBox())!.x)
+  await expect.poll(async () => {
+    const body = await page.locator('.main-content').boundingBox()
+    const sidebar = await panel.boundingBox()
+    return body && sidebar ? sidebar.x - body.x - body.width : 0
+  }).toBeGreaterThan(0)
   await page.getByRole('button', { name: '宽屏阅读', exact: true }).click()
   await expect.poll(async () => {
     const [column, sidebar] = await Promise.all([page.locator('.main-content').boundingBox(), panel.boundingBox()])
