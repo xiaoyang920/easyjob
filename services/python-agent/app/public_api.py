@@ -23,6 +23,8 @@ from app.services.stream_delivery import CURSOR_PATTERN
 from app.services.writing_conversations import WritingContext
 from app.services.memory_management import ProfileEdit, RecordEdit
 from app.services.browser_control import ID as BROWSER_ID, browser, extension_id
+from app.services.plugins import PLUGIN_ID, plugin_service
+from app.services.mcp_plugins import MAX_PUBLISHED_TOOLS, PLUGIN_ID_PATTERN, TOOL_NAME_PATTERN, mcp_directory, user_plugin_catalog
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +96,32 @@ class DeliveryInput(Input):
     first_answer_ms: int = Field(ge=0, le=3600000, strict=True)
 
 
+class PluginEnable(Input):
+    enabled: bool = Field(strict=True)
+
+
+class McpEndpoint(Input):
+    endpoint: str = Field(min_length=1, max_length=512)
+
+
+class McpPublish(McpEndpoint):
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=240)
+    fingerprint: str = Field(pattern=r'^[a-f0-9]{64}$')
+    expected_version: int = Field(ge=0, strict=True)
+    tool_names: list[Annotated[str, Field(pattern=TOOL_NAME_PATTERN)]] = Field(
+        min_length=1, max_length=MAX_PUBLISHED_TOOLS)
+
+
+class McpUnpublish(Input):
+    expected_version: int = Field(gt=0, strict=True)
+
+
+class PluginOAuthCallback(Input):
+    state: str = Field(pattern=r'^[A-Za-z0-9_-]{43}$')
+    code: str = Field(min_length=1, max_length=512)
+
+
 class BrowserConnect(Input):
     conversation_id: int | None = Field(default=None, gt=0, lt=2**63)
 
@@ -107,6 +135,7 @@ def principal(request: Request):
 
 User = Annotated[Principal, Depends(principal)]
 PositiveId = Annotated[int, Path(gt=0, lt=2**63)]
+PluginId = Annotated[str, Path(pattern=PLUGIN_ID_PATTERN)]
 IDS = {'conversationId', 'userId', 'originArticleId', 'writingArticleId', 'messageId', 'draftArticleId', 'articleId'}
 CONVERSATION_FIELDS = set('conversationId userId originArticleId originArticleTitle isWriting writingArticleId writingArticleTitle writingArticleAvailable title isPinned metadataVersion messageCount createTime updateTime status'.split())
 MESSAGE_FIELDS = set('messageId conversationId role content tokenCount toolCalls imagePaths createTime articleCards draftArticleId citations interrupted interruptPayload isDraft runId runStatus runStartedAt runFinishedAt recoverable agentEvents'.split())
@@ -154,6 +183,48 @@ async def feature(kind, uid, name='', edit=None, state='', page=1, limit=20):
 
 def router(application):
     api = APIRouter(prefix='/api/agent')
+
+    @api.get('/plugins')
+    async def plugins(user: User):
+        return success(await user_plugin_catalog(user.user_id))
+
+    @api.put('/plugins/{plugin_id}')
+    async def enable_plugin(plugin_id: PluginId, body: PluginEnable, user: User):
+        if plugin_id == PLUGIN_ID:
+            await plugin_service.enabled(user.user_id, body.enabled)
+        else:
+            await mcp_directory.set_enabled(user.user_id, plugin_id, body.enabled)
+        return success(await user_plugin_catalog(user.user_id))
+
+    @api.get('/admin/mcp-plugins')
+    async def list_mcp_plugins(user: User):
+        return success(await mcp_directory.admin_list(user.user_id))
+
+    @api.post('/admin/mcp-plugins/inspect')
+    async def inspect_mcp_plugin(body: McpEndpoint, user: User):
+        return success(await mcp_directory.inspect(user.user_id, body.endpoint))
+
+    @api.put('/admin/mcp-plugins/{plugin_id}')
+    async def publish_mcp_plugin(plugin_id: PluginId, body: McpPublish, user: User):
+        return success(await mcp_directory.publish(user.user_id, plugin_id, body))
+
+    @api.post('/admin/mcp-plugins/{plugin_id}/unpublish')
+    async def unpublish_mcp_plugin(plugin_id: PluginId, body: McpUnpublish, user: User):
+        return success(await mcp_directory.unpublish(user.user_id, plugin_id, body.expected_version))
+
+    @api.post('/plugins/github/oauth/start')
+    async def start_github_oauth(user: User):
+        return success({'authorizationUrl': await plugin_service.begin(user.user_id)})
+
+    @api.post('/plugins/github/oauth/finish')
+    async def finish_github_oauth(body: PluginOAuthCallback, user: User):
+        await plugin_service.finish(user.user_id, body.state, body.code)
+        return success(await user_plugin_catalog(user.user_id))
+
+    @api.delete('/plugins/github/connection')
+    async def disconnect_github(user: User):
+        await plugin_service.disconnect(user.user_id)
+        return success(await user_plugin_catalog(user.user_id))
 
     @api.get('/models')
     async def chat_models(user: User):

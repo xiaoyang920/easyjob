@@ -281,9 +281,30 @@ BrowserToolCall = Annotated[
     BrowserObserve | BrowserWait | BrowserScroll | BrowserClick | BrowserPress | BrowserKeypress | BrowserFill | BrowserVisualClick |
     BrowserTabs | BrowserOpen | BrowserSwitch | BrowserHandover,
     Field(discriminator='name')]
-MainToolCall = Annotated[SearchKnowledge | ReadMemory | ReadDraft | ReadEditor | WebSearch |
+class PluginDiscoveryArgs(ToolArgs):
+    plugin_id: str = Field(pattern=r'^[a-z][a-z0-9_]{0,39}$')
+
+
+class DiscoverPluginTools(ToolRequest):
+    name: Literal['discover_plugin_tools']
+    args: PluginDiscoveryArgs
+
+
+class PluginArgs(PluginDiscoveryArgs):
+    tool_name: str = Field(pattern=r'^[A-Za-z0-9_.-]{1,128}$')
+    arguments_json: str = Field(min_length=2, max_length=4096)
+
+
+class CallPluginTool(ToolRequest):
+    name: Literal['call_plugin_tool']
+    args: PluginArgs
+
+
+BuiltinMainToolCall = Annotated[SearchKnowledge | ReadMemory | ReadDraft | ReadEditor | WebSearch |
     ReadWebpage | GetComments | GetUserArticles | GetTrendingTopics | ReadTaskResult | ReadTaskResults | SearchHistory | ReadHistory |
     BrowserToolCall, Field(discriminator='name')]
+DiscoveryMainToolCall = Annotated[BuiltinMainToolCall | DiscoverPluginTools, Field(discriminator='name')]
+MainToolCall = Annotated[DiscoveryMainToolCall | CallPluginTool, Field(discriminator='name')]
 tool_call_adapter = TypeAdapter(MainToolCall)
 
 
@@ -318,7 +339,9 @@ def task_fields(call):
              'browser_switch': '切换浏览器标签页',
              'browser_fill': '填写网页表单',
              'browser_visual_click': '视觉定位并点击网页目标',
-             'browser_handover': '暂停并请用户处理网页'}[call.name]
+             'browser_handover': '暂停并请用户处理网页',
+             'call_plugin_tool': '读取已授权插件资料',
+             'discover_plugin_tools': '载入插件工具说明'}[call.name]
     return common | dict(kind='tool', instruction=label)
 
 

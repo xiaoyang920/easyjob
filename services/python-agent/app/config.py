@@ -156,6 +156,12 @@ class Settings:
     AGENT_MYSQL_USER: str = os.getenv("AGENT_MYSQL_USER", "")
     AGENT_MYSQL_PASSWORD: str = os.getenv("AGENT_MYSQL_PASSWORD", "")
 
+    AGENT_GITHUB_CLIENT_ID: str = os.getenv('AGENT_GITHUB_CLIENT_ID', '')
+    AGENT_GITHUB_CLIENT_SECRET: str = os.getenv('AGENT_GITHUB_CLIENT_SECRET', '')
+    AGENT_GITHUB_CALLBACK_URL: str = os.getenv('AGENT_GITHUB_CALLBACK_URL', '')
+    AGENT_GITHUB_MCP_URL: str = os.getenv('AGENT_GITHUB_MCP_URL', 'https://api.githubcopilot.com/mcp/readonly')
+    AGENT_PLUGIN_KEYS_JSON: str = os.getenv('AGENT_PLUGIN_KEYS_JSON', '{}')
+    AGENT_PLUGIN_ACTIVE_KEY: str = os.getenv('AGENT_PLUGIN_ACTIVE_KEY', '')
     MCP_SERVERS_JSON: str = os.getenv("MCP_SERVERS_JSON", "{}")
     @property
     def mysql_url(self) -> str:

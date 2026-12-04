@@ -22,6 +22,7 @@ setuptools==80.9.0
 # Keep the version validated with the pinned MCP SDK below.
 pydantic==2.12.5
 jsonschema>=4.23,<5.0
+cryptography>=42,<51
 python-dotenv>=1.0.1,<2.0
 
 # MySQL 异步驱动

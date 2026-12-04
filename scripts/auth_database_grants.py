@@ -2,6 +2,8 @@
 import re
 import pymysql
 
+PLUGIN_TABLES = ('agent_plugin_connection', 'agent_mcp_plugin', 'agent_mcp_plugin_user')
+
 
 def identifier(value):
     if not re.fullmatch(r'[a-zA-Z0-9_]+', value):
@@ -108,14 +110,17 @@ def provision(connection, database, accounts, host='localhost'):
             for table in tables:
                 if table in ('user_info', 'excel_export_job', 'excel_template_head', 'excel_template_version') or table.startswith('auth_'):
                     continue
+                if table in PLUGIN_TABLES and role != 'agent':
+                    continue
                 if table in ('space_banner_review', 'blog_excel_report_snapshot') and role != 'blog':
                     continue
                 writable = (role == 'blog' and table != 'agent_schema_migration') or table in agent_owned
                 privileges = 'SELECT,INSERT,UPDATE,DELETE' if writable else 'SELECT'
                 cursor.execute(f'GRANT {privileges} ON {database}.{identifier(table)} TO {user}')
+    return tuple(table for table in PLUGIN_TABLES if table in tables)
 
 
-def verify(connection, role, database=None):
+def verify(connection, role, database=None, *, plugin_tables=()):
     """Empty reads and no-op writes exercise grants without changing any rows."""
     with connection.cursor() as probe:
         def denied(sql):
@@ -126,6 +131,15 @@ def verify(connection, role, database=None):
                     raise
             else:
                 raise RuntimeError(f'{role} passed a forbidden database operation')
+
+        for table in plugin_tables:
+            target = (f'{identifier(database)}.' if database else '') + identifier(table)
+            check = probe.execute if role == 'agent' else denied
+            check(f'SELECT plugin_id FROM {target} LIMIT 0')
+            check(f"UPDATE {target} SET plugin_id='permission_probe' WHERE 1=0")
+            if table == 'agent_plugin_connection':
+                check(f'SELECT credentials FROM {target} LIMIT 0')
+                check(f'UPDATE {target} SET credentials=NULL WHERE 1=0')
 
         if role == 'index':
             probe.execute("SELECT GET_LOCK('easyjob_index_grant_probe', 0)")

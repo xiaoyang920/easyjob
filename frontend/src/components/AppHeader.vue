@@ -95,7 +95,7 @@ function updateLens(width: number, height: number) {
   const encode = (image: ImageData) => { context.putImageData(image, 0, 0); return canvas.toDataURL() }
   lens.value = { map: encode(map), scale, rimMask: encode(rimMask), coreMask: encode(coreMask) }
 }
-const titles: Record<string,string> = { AiChat:'智能助手', Chat:'私信', Notifications:'消息通知', DraftBox:'草稿与审核', CreateArticle:'写文章', EditArticle:'编辑文章', EditProfile:'编辑资料', SpaceCustomization:'空间装扮', FollowersFollowing:'粉丝与关注', MemoryManagement:'长期记忆', AccountSecurity:'账号安全', PasswordReset:'找回密码', AdminConsole:'管理后台', ArticleDetail:'文章' }
+const titles: Record<string,string> = { AiChat:'智能助手', Chat:'私信', Notifications:'消息通知', DraftBox:'草稿与审核', CreateArticle:'写文章', EditArticle:'编辑文章', EditProfile:'编辑资料', SpaceCustomization:'空间装扮', FollowersFollowing:'粉丝与关注', MemoryManagement:'长期记忆', AiPlugins:'AI 插件', AiPluginCallback:'AI 插件', AccountSecurity:'账号安全', PasswordReset:'找回密码', AdminConsole:'管理后台', ArticleDetail:'文章' }
 const title = computed(() => route.name === 'GrowthShop' ? '硬币商城' : titles[String(route.name)] || '')
 const searchable = computed(() => ['Home','Search','UserSpace'].includes(String(route.name)))
 function search(value: string) { void router.push({ path:'/search', query:{ keyword:value } }) }

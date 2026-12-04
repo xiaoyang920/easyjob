@@ -47,6 +47,7 @@
         加载更多...
       </div>
     </div>
+    <RouterLink to="/ai-plugins" class="sidebar-memory-link"><span class="sidebar-memory-icon" aria-hidden="true">＋</span><span><strong>插件</strong><small>启用并连接外部工具</small></span><span aria-hidden="true">↗</span></RouterLink>
     <RouterLink to="/ai-memory" class="sidebar-memory-link"><span class="sidebar-memory-icon" aria-hidden="true">✦</span><span><strong>长期记忆</strong><small>管理记住的偏好与信息</small></span><span aria-hidden="true">↗</span></RouterLink>
   </div>
 </template>

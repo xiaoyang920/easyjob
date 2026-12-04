@@ -52,11 +52,11 @@ if args.refresh_space_grants or args.refresh_excel_grants:
     sys.exit(0)
 connection=pymysql.connect(**options,user=settings.MYSQL_USER,password=settings.MYSQL_PASSWORD)
 try:
-    provision(connection,settings.MYSQL_DB,data['users'])
+    plugin_tables=provision(connection,settings.MYSQL_DB,data['users'])
 finally:connection.close()
 for role,account in data['users'].items():
     connection=pymysql.connect(**options,user=account['name'],password=account['password'])
-    try:verify(connection,role)
+    try:verify(connection,role,settings.MYSQL_DB,plugin_tables=plugin_tables)
     finally:connection.close()
 for file,role in [('application-runtime.yml','blog'),('auth-runtime.yml','auth')]:
     path=ROOT/'temp'/file;config=yaml.safe_load(path.read_text(encoding='utf-8'));account=data['users'][role]

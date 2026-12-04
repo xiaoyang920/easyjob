@@ -5,6 +5,8 @@ from app.services.browser_control import BROWSER_TOOLS
 
 def task_capabilities(task) -> frozenset[str]:
     if task.actor == 'main' and task.kind == 'tool':
+        if task.tool_name in ('discover_plugin_tools', 'call_plugin_tool'):
+            return frozenset({'plugin_read'})
         if task.tool_name in BROWSER_TOOLS:
             return frozenset({'browser_control'})
         if task.tool_name in ('search_conversation_history', 'read_conversation_messages'):

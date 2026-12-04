@@ -103,7 +103,7 @@ def task_context(state, task):
         "citations": list(evidence.values()), "evidence_contents": evidence_contents, "allow_web": task.allow_web,
         "dependency_cards": [card for dep in dependencies.values() for card in dep.get("article_cards", [])],
         "execution_mode": "delegate" if task.actor == "subagent" else "direct",
-        "private_context": task.tool_name in BROWSER_TOOLS or task.tool_name in ('search_conversation_history', 'read_conversation_messages') or
+        "private_context": task.tool_name in BROWSER_TOOLS or task.tool_name in ('search_conversation_history', 'read_conversation_messages', 'call_plugin_tool') or
             task.retrieval_target in ('memory', 'drafts', 'editor') or
             any(r.get('private_context') or r.get('retrieval_target') in ('memory', 'drafts', 'editor')
                 for r in dependencies.values()),
@@ -174,7 +174,9 @@ def task_result(state, update, *, raw_retrieval=False):
     # not a freshly generated answer with public article evidence.
     # Original documents can quote footnotes and old chat references. They are
     # data, not newly authored citations; generated outputs still use this gate.
-    if task.kind == 'tool' and task.tool_name not in ('read_task_result', 'read_task_results') and (citations or cards):
+    plugin_sources = task.tool_name == 'call_plugin_tool' and not cards and all(
+        c.get('sourceType') == 'github' and not c.get('articleId') for c in citations)
+    if task.kind == 'tool' and task.tool_name not in ('read_task_result', 'read_task_results') and (citations or cards) and not plugin_sources:
         raise ValueError('普通工具资料不能自行授予正文引用或文章卡片')
     if status == "succeeded" and task.kind != 'tool' and not private_lookup and not raw_retrieval and invalid_references(result["result"], citations):
         status = "invalid_citation"

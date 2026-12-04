@@ -13,6 +13,7 @@ from app.services.agent_events import activity, publish_task_result
 from app.services.task_artifacts import task_artifacts, task_fingerprint
 from app.services.tool_recovery import ToolTaskError
 from app.services.tool_registry import tool_registry
+from app.services.plugins import DISCOVER_PLUGIN_TOOLS, PLUGIN_TOOL, discovery_grants
 from app.security.capabilities import require_capability
 from app.rpc.blog_client import ServiceError
 
@@ -65,6 +66,8 @@ async def execute_tool_node(state):
     context["history_messages"] = list(state.get("history_messages", []))
     if task.tool_name in ('read_task_result', 'read_task_results'):
         context['readable_task_results'] = state.get('task_results') or {}
+    if task.tool_name == PLUGIN_TOOL:
+        context['plugin_discoveries'] = discovery_grants(state.get('task_results'))
     memory_lookup = task.retrieval_target == "memory"
     editor_lookup = task.retrieval_target == 'editor'
     label = spec.label
@@ -97,6 +100,10 @@ async def execute_tool_node(state):
         result = runtime.task_result(context, update, raw_retrieval=spec.raw_evidence)
         if 'browser_outcome' in evidence:
             result['browser_outcome'] = evidence['browser_outcome']
+        if task.tool_name == PLUGIN_TOOL:
+            result['plugin_version'] = evidence['plugin_version']
+        if task.tool_name == DISCOVER_PLUGIN_TOOLS and 'plugin_discovery' in evidence:
+            result['plugin_discovery'] = evidence['plugin_discovery']
         target_origin = evidence.get('browser_target_origin')
     except ToolTaskError as exc:
         result = {**failed_result(task, "tool_error", str(exc)), "tool_failure": exc.report}
@@ -113,7 +120,14 @@ async def execute_tool_node(state):
         if task.tool_name not in CONTEXT_READ_TOOLS: raise
         result = failed_result(task, 'tool_error', '回查范围无效或资料版本已变化，请使用当前会话的真实编号或重新读取原资料。')
     await runtime.assert_run(state)
-    await activity(context, "task", label, "done" if result["status"] == "succeeded" else "error")
+    detail = ''
+    if task.tool_name == PLUGIN_TOOL and result.get('plugin_version'):
+        if result['status'] == 'succeeded':
+            detail = f"{task.tool_args['plugin_id']} · v{result['plugin_version']} · {task.tool_args['tool_name']}"
+        else:
+            detail = result['result']
+    status = "done" if result["status"] == "succeeded" else "error"
+    await activity(context, "task", label, status, **({"detail": detail} if detail else {}))
     result['tool_name'] = task.tool_name
     await publish_task_result(task.task_id, result)
     updates = {**observe(state, {task.task_id: result}),

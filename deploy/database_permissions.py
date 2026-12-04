@@ -12,14 +12,14 @@ def main():
         raise ValueError('Runtime database passwords must have at least 32 characters')
     with pymysql.connect(unix_socket='/var/run/mysqld/mysqld.sock', user='root',
                          password=os.environ['MYSQL_ROOT_PASSWORD'], database=database, autocommit=True) as connection:
-        provision(connection, database, accounts, host='%')
+        plugin_tables = provision(connection, database, accounts, host='%')
         with connection.cursor() as cursor:
             cursor.execute("ALTER USER IF EXISTS 'easyjob'@'%' ACCOUNT LOCK")
             cursor.execute("ALTER USER IF EXISTS 'root'@'%' ACCOUNT LOCK")
     for role, account in accounts.items():
         with pymysql.connect(host='mysql', port=3306, user=account['name'], password=account['password'],
                              database=None if role == 'index' else database, autocommit=True) as connection:
-            verify(connection, role, database)
+            verify(connection, role, database, plugin_tables=plugin_tables)
     print('Runtime database roles and denied-operation checks passed.')
 
 

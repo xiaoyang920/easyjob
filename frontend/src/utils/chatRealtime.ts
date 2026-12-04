@@ -7,8 +7,8 @@ let socket: WebSocket | null = null
 let generation = 0
 let connecting = false
 let failures = 0
-let blocked = false
-let recoveredPolicy = false
+let rejectedToken: string | null = null
+let attemptedPolicyRecovery = false
 let handshakeFailures = 0
 let retry: ReturnType<typeof setTimeout> | undefined
 let heartbeat: ReturnType<typeof setInterval> | undefined
@@ -23,8 +23,8 @@ function close() {
   generation++
   connecting = false
   failures = 0
-  blocked = false
-  recoveredPolicy = false
+  rejectedToken = null
+  attemptedPolicyRecovery = false
   handshakeFailures = 0
   clearTimeout(retry)
   retry = undefined
@@ -39,7 +39,7 @@ function close() {
 }
 
 function canConnect() {
-  return listeners.size > 0 && !blocked && navigator.onLine !== false && !!localStorage.getItem('token')
+  return listeners.size > 0 && navigator.onLine !== false && !!localStorage.getItem('token')
 }
 
 function scheduleRetry() {
@@ -48,14 +48,19 @@ function scheduleRetry() {
   retry = setTimeout(() => { retry = undefined; void connect() }, ceiling * (0.8 + Math.random() * 0.2))
 }
 
-async function connect(rejected?: string, stopOnFailure = true) {
+async function connect() {
   if (!canConnect() || connecting || socket || retry !== undefined) return
   const run = generation
   const user = localStorage.getItem('userId')
   connecting = true
   try {
-    const token = rejected ? await recoverAccessToken(rejected, user) : await ensureAccessToken()
-    if (run !== generation || !canConnect() || !token) return
+    const token = rejectedToken ? await recoverAccessToken(rejectedToken, user) : await ensureAccessToken()
+    if (run !== generation || !canConnect()) return
+    if (!token) {
+      scheduleRetry()
+      return
+    }
+    rejectedToken = null
     const transport = openAuthenticatedSocket('/ws/chat', token)
     socket = transport
     let openedAt = 0
@@ -78,26 +83,26 @@ async function connect(rejected?: string, stopOnFailure = true) {
       clearInterval(heartbeat)
       if (openedAt && Date.now() - openedAt >= 30_000) {
         failures = 0
-        recoveredPolicy = false
+        attemptedPolicyRecovery = false
       }
       if (event.code === 1008) {
-        if (recoveredPolicy) blocked = true
+        rejectedToken = token
+        if (attemptedPolicyRecovery) scheduleRetry()
         else {
-          recoveredPolicy = true
-          void connect(token)
+          attemptedPolicyRecovery = true
+          void connect()
         }
       } else if (!openedAt && ++handshakeFailures === 3) {
         // Browsers hide rejected upgrade status codes. Recheck once after
         // repeated handshake failures so revoked credentials can expire.
-        void connect(token, false)
+        rejectedToken = token
+        void connect()
       } else scheduleRetry()
       emit({ type: 'disconnected' })
     }
   } catch {
-    if (run === generation) {
-      if (rejected && stopOnFailure) blocked = true
-      else scheduleRetry()
-    }
+    // Confirmed expiry clears credentials and resets the generation via EVENT_AUTH_EXPIRED.
+    if (run === generation) scheduleRetry()
   } finally {
     if (run === generation) connecting = false
   }

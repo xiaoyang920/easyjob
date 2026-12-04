@@ -22,6 +22,8 @@ const router = createRouter({
     { path: '/account-security', name: 'AccountSecurity', component: () => import('@/views/AccountSecurity.vue') },
     { path: '/password-reset', name: 'PasswordReset', component: () => import('@/views/PasswordReset.vue') },
     { path: '/admin', name: 'AdminConsole', component: () => import('@/views/AdminConsole.vue') },
+    { path: '/ai-plugins', name: 'AiPlugins', component: () => import('@/views/AiPlugins.vue') },
+    { path: '/ai-plugins/callback', name: 'AiPluginCallback', component: () => import('@/views/AiPlugins.vue') },
     { path: '/ai-memory', name: 'MemoryManagement', component: () => import('@/views/MemoryManagement.vue') },
     {
       path: '/',
@@ -111,11 +113,12 @@ const router = createRouter({
 // 路由守卫 - 需要登录的页面
 router.beforeEach((to, _from, next) => {
   const token = localStorage.getItem('token')
-  const needAuth = ['AccountSecurity', 'AdminConsole', 'CreateArticle', 'EditArticle', 'DraftBox', 'EditProfile', 'SpaceCustomization', 'FollowersFollowing', 'Chat', 'AiChat', 'MemoryManagement', 'Notifications']
+  const needAuth = ['AccountSecurity', 'AdminConsole', 'CreateArticle', 'EditArticle', 'DraftBox', 'EditProfile', 'SpaceCustomization', 'FollowersFollowing', 'Chat', 'AiChat', 'MemoryManagement', 'AiPlugins', 'AiPluginCallback', 'Notifications']
   
   if ((to.name === 'GrowthShop' || needAuth.includes(to.name as string)) && !token) {
-    // 跳转到首页并触发登录弹窗
-    next({ path: '/', query: { login: 'true', redirect: to.fullPath } })
+    // A restarted authorization must be initiated under the new login.
+    const redirect = to.name === 'AiPluginCallback' ? '/ai-plugins' : to.fullPath
+    next({ path: '/', query: { login: 'true', redirect } })
   } else {
     next()
   }

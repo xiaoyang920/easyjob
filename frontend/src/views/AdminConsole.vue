@@ -26,6 +26,7 @@
         <SpaceBannerReviewPanel v-else-if="section==='spaceBanners'" ref="bannerReviewPanel" :can-manage="can('reviews.manage')" />
         <AdminOperationsPanel v-else-if="section==='operations'" ref="operationsPanel" />
         <AdminCategoriesPanel v-else-if="section==='categories'" ref="categoriesPanel" />
+        <AdminMcpPluginsPanel v-else-if="section==='mcpPlugins'" ref="mcpPluginsPanel" />
         <AdminAgentMetricsPanel v-else-if="section==='agentMetrics'" ref="agentMetricsPanel" :permissions="operator?.permissions" />
         <AdminGrowthPanel v-else-if="section==='growth'" ref="growthPanel" />
         <AdminSpaceProductsPanel v-else-if="section==='spaceProducts'" ref="spaceProductsPanel" />
@@ -64,6 +65,7 @@ import AdminOperationsPanel from '@/components/AdminOperationsPanel.vue'
 import AdminUserEditor from '@/components/AdminUserEditor.vue'
 import AdminStatisticsPanel from '@/components/AdminStatisticsPanel.vue'
 import AdminCategoriesPanel from '@/components/AdminCategoriesPanel.vue'
+import AdminMcpPluginsPanel from '@/components/AdminMcpPluginsPanel.vue'
 import AdminAgentMetricsPanel from '@/components/AdminAgentMetricsPanel.vue'
 import AdminGrowthPanel from '@/components/AdminGrowthPanel.vue'
 import AdminSpaceProductsPanel from '@/components/AdminSpaceProductsPanel.vue'
@@ -72,7 +74,7 @@ import request from '@/utils/request'
 import { latestRequest } from '@/utils/latestRequest'
 import { readingDuration } from '@/utils/readingGrowth'
 
-type Section = 'overview'|'articles'|'users'|'logs'|'reviews'|'spaceBanners'|'operations'|'categories'|'agentMetrics'|'growth'|'spaceProducts'|'excelTemplates'
+type Section = 'overview'|'articles'|'users'|'logs'|'reviews'|'spaceBanners'|'operations'|'categories'|'agentMetrics'|'growth'|'spaceProducts'|'excelTemplates'|'mcpPlugins'
 type Row = { articleId:string;title:string;authorName:string;status:number;requiredLevel:number;selectedLevel:number;viewCount:number;updateTime:string;userId:string;nickName:string;role:number;readingLevel:number;readingSeconds:number;joinTime:string;id:string;action:string;adminName:string;adminUserId:string;targetId:string;beforeValue:string;afterValue:string;createdAt:string;reason?:string;detailsJson?:string }
 type Overview = { users:number;published:number;restricted:number;removed:number;readingSeconds:number;pendingReviews:number;rules:{level:number;minSeconds:number}[] }
 const router=useRouter(),route=useRoute()
@@ -87,15 +89,16 @@ const sections=[
   {key:'spaceProducts' as Section,title:'装扮商品管理',description:'上传原创头像挂件，管理作品库和商城商品。',icon:Coin},
   {key:'excelTemplates' as Section,title:'报表模板',description:'配置 Excel 工作表、检查样例并发布新版本。',icon:Document},
   {key:'operations' as Section,title:'运行与任务',description:'检查后台积压、失败任务和索引同步状态。',icon:DataAnalysis},
+  {key:'mcpPlugins' as Section,title:'MCP 插件',description:'登记远程服务，选择用户可启用的工具。',icon:Document},
   {key:'agentMetrics' as Section,title:'Agent 指标',description:'查看运行结果、活跃时长及供应商实际返回的 Token 使用量。',icon:DataAnalysis},
   {key:'logs' as Section,title:'操作日志',description:'查看用户与内容变更、任务重试及索引对账记录。',icon:Tickets}
 ]
 const section=ref<Section>(sections.some(s=>s.key===route.query.section)?route.query.section as Section:'overview')
 const currentSection=computed(()=>sections.find(s=>s.key===section.value)!)
 const operator=ref<{userId:string;nickName:string;role:number;permissions:string[]}>(),authorizing=ref(true),accessError=ref('')
-const sectionPermission:Record<Section,string>={overview:'overview.read',articles:'articles.read',reviews:'reviews.read',spaceBanners:'reviews.read',users:'users.read',categories:'categories.read',operations:'operations.read',logs:'logs.read',agentMetrics:'metrics.read',growth:'',spaceProducts:'',excelTemplates:'statistics.templates.manage'}
+const sectionPermission:Record<Section,string>={overview:'overview.read',articles:'articles.read',reviews:'reviews.read',spaceBanners:'reviews.read',users:'users.read',categories:'categories.read',operations:'operations.read',logs:'logs.read',agentMetrics:'metrics.read',growth:'',spaceProducts:'',excelTemplates:'statistics.templates.manage',mcpPlugins:''}
 const can=(permission:string)=>operator.value?.permissions?.includes(permission) || false
-const canSection=(key:Section)=>key==='growth'||key==='spaceProducts'?Number(operator.value?.role)===2:can(sectionPermission[key])
+const canSection=(key:Section)=>key==='growth'||key==='spaceProducts'||key==='mcpPlugins'?Number(operator.value?.role)===2:can(sectionPermission[key])
 const availableSections=computed(()=>sections.filter(s=>canSection(s.key)))
 const roleName=(role:number)=>({1:'普通用户',2:'管理员',3:'审核员',4:'运营员'}[role] || '未知角色')
 const overview=ref<Overview>(),overviewError=ref(''),refreshing=ref(false)
@@ -122,6 +125,7 @@ const bannerReviewPanel=ref<{reload:()=>Promise<void>}>()
 const statisticsPanel=ref<{reload:()=>Promise<void>}>()
 const operationsPanel=ref<{reload:()=>Promise<void>}>()
 const categoriesPanel=ref<{reload:()=>Promise<void>}>()
+const mcpPluginsPanel=ref<{reload:()=>Promise<void>}>()
 const agentMetricsPanel=ref<{reload:()=>Promise<void>}>()
 const growthPanel=ref<{reload:()=>Promise<void>}>()
 const spaceProductsPanel=ref<{reload:()=>Promise<void>}>()
@@ -146,6 +150,7 @@ async function loadRecords(){
   if(section.value==='spaceBanners'){await bannerReviewPanel.value?.reload();return}
   if(section.value==='operations'){await operationsPanel.value?.reload();return}
   if(section.value==='categories'){await categoriesPanel.value?.reload();return}
+  if(section.value==='mcpPlugins'){await mcpPluginsPanel.value?.reload();return}
   if(section.value==='agentMetrics'){await agentMetricsPanel.value?.reload();return}
   if(section.value==='growth'){await growthPanel.value?.reload();return}
   if(section.value==='spaceProducts'){await spaceProductsPanel.value?.reload();return}

@@ -8,6 +8,8 @@ from app.services.private_drafts import retrieve_drafts
 from app.services.editor_tools import read_editor
 from app.services.context_tools import read_task_result, read_task_results, conversation_history
 from app.services.browser_control import browser_tool
+from app.services.plugins import DISCOVER_PLUGIN_TOOLS, PLUGIN_TOOL
+from app.services.mcp_plugins import discover_plugin, execute_plugin
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,8 @@ async def _editor(context):
 
 
 MAIN_TOOLS = {
+    DISCOVER_PLUGIN_TOOLS: MainToolSpec('plugin_read', '载入插件工具说明', discover_plugin),
+    PLUGIN_TOOL: MainToolSpec('plugin_read', '读取已授权插件资料', execute_plugin),
     'browser_observe': MainToolSpec('browser_control', '读取已授权页面', browser_tool),
     'browser_wait': MainToolSpec('browser_control', '等待网页更新', browser_tool),
     'browser_scroll': MainToolSpec('browser_control', '滚动已授权页面', browser_tool),
