@@ -8,6 +8,7 @@
     <section v-for="plugin in plugins" :key="plugin.id" class="plugin-card">
       <h2>{{ plugin.name }}</h2>
       <p>{{ plugin.description }}</p>
+      <p v-if="plugin.skill"><strong>{{ plugin.skill.name }}</strong> · {{ plugin.skill.description }}</p>
       <p v-if="!plugin.available">站点尚未配置 GitHub 连接。</p>
       <template v-else>
         <p v-if="plugin.id === 'github'">{{ plugin.connected ? '已连接 GitHub' : '未连接 GitHub' }}</p>
@@ -34,6 +35,7 @@ type Plugin = {
   version?: string
   name: string
   description: string
+  skill?: { name: string; description: string }
   available: boolean
   enabled: boolean
   connected: boolean

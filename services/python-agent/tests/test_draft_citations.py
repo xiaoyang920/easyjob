@@ -87,3 +87,16 @@ class DraftCitationTests(unittest.TestCase):
 
     def test_known_numeric_and_scoped_ids_hide_without_inventing_source_links(self):
         self.assertEqual(render_draft(self.draft('正文[1][missing:web2]。'), [{'id': '1', 'url': 'javascript:bad'}]), '<p>正文。</p>\n')
+
+    def test_saved_github_source_block_keeps_only_verified_repository_links(self):
+        url = 'https://github.com/example/project/pull/17/files'
+        sources = [
+            {'id': 'weekly:1', 'sourceType': 'github', 'url': url},
+            {'id': 'weekly:2', 'sourceType': 'github', 'url': 'https://example.org/pull/18'},
+            *SOURCES,
+        ]
+        draft = self.draft('## 参考资料\n\n来源：[weekly:1][weekly:2][research:2]')
+        html = render_draft(draft, sources)
+        self.assertIn(f'<a href="{url}">PR #17 变更文件</a>', html)
+        self.assertEqual(1, html.count('<a '))
+        self.assertNotIn('[weekly:', html)

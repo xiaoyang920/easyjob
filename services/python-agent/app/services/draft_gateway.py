@@ -17,7 +17,7 @@ def render_draft(draft, citations=()):
         # Generated Markdown retains HTML-disabled rendering below.
         return draft.content
     # The approved Markdown keeps its evidence IDs for audit/hash verification;
-    # persisted article HTML is prose without generated citation labels.
+    # Persisted HTML hides generated labels and retains verified GitHub links.
     return render_cited_markdown(draft.content, citations, show_citations=False)
 
 

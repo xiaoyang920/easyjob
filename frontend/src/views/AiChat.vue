@@ -170,6 +170,20 @@
                 :connected="browserLink.state !== 'disconnected' && browserLink.id === msg.interruptPayload.browserSessionId"
                 :busy="loading || resuming || browserCardBusy"
                 @focus="focusPausedBrowser(msg)" @resume="resumePausedBrowser(msg)" @end="endPausedBrowser(msg)" />
+              <div v-else-if="msg.interrupted && msg.interruptPayload?.kind === 'tool_approval'" class="interrupt-actions">
+                <h3>{{ msg.interruptPayload.toolLabel }}</h3>
+                <p>{{ msg.interruptPayload.targetLabel }}</p>
+                <div v-for="(value, key) in msg.interruptPayload.arguments" :key="key">
+                  <template v-if="key !== 'owner' && key !== 'repo'">
+                    <strong>{{ key === 'title' ? '标题' : key === 'body' ? '正文' : key }}</strong>
+                    <p style="white-space: pre-wrap; overflow-wrap: anywhere">{{ value }}</p>
+                  </template>
+                </div>
+                <div class="interrupt-buttons">
+                  <button class="interrupt-btn approve" @click="handleResume('approve', msg)" :disabled="resuming || loading">确认执行</button>
+                  <button class="interrupt-btn reject" @click="handleResume('reject', msg)" :disabled="resuming || loading">拒绝</button>
+                </div>
+              </div>
               <div v-else-if="msg.interrupted && !msg.isDraft" class="interrupt-actions">
                 <div class="interrupt-hint">{{ msg.interruptPayload?.message || '需要您确认后继续' }}</div>
                 <div class="interrupt-buttons">
@@ -1281,7 +1295,7 @@ async function reconnectActiveRun(session: Session = activeSession.value) {
     const payload = run.result?.interrupted
     if (payload && !session.messages.some(msg => msg.interrupted && msg.interruptPayload?.runId === rid)) {
       session.messages.push({ role: 'assistant', content: payload.draft || '', runId: rid,
-        interrupted: true, interruptPayload: payload, isDraft: true, citations: payload.citations || [] })
+        interrupted: true, interruptPayload: payload, isDraft: payload.kind !== 'tool_approval', citations: payload.citations || [] })
     }
     return
   }
@@ -1539,7 +1553,7 @@ function handleResultEvent(data: string, msg: ChatMessage, session: Session): bo
   } else if (data.startsWith('__INTERRUPTED__:')) {
     const payload = json('__INTERRUPTED__:')
     msg.editedDraft = undefined
-    if (isBrowserInterrupt(payload.kind)) { msg.content = ''; msg.isDraft = false }
+    if (isBrowserInterrupt(payload.kind) || payload.kind === 'tool_approval') { msg.content = ''; msg.isDraft = false }
     if (payload.draft) { msg.content = payload.draft; msg.isDraft = true }
     msg.interrupted = true
     msg.provisional = false

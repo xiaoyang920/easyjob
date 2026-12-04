@@ -24,9 +24,10 @@ from app.config import settings
 log = logging.getLogger(__name__)
 
 PLUGIN_ID = 'github'
-PLUGIN_VERSION = '1'
+PLUGIN_VERSION = '2'
 PLUGIN_TOOL = 'call_plugin_tool'
 DISCOVER_PLUGIN_TOOLS = 'discover_plugin_tools'
+CREATE_ISSUE = 'create_issue'
 OWNER = {'type': 'string', 'maxLength': 39, 'pattern': '^[A-Za-z0-9][A-Za-z0-9-]*$'}
 REPO = {'type': 'string', 'maxLength': 100, 'pattern': r'^(?!\.{1,2}$)[A-Za-z0-9_.-]+$'}
 FIELDS = ['number', 'title', 'html_url', 'state', 'merged_at', 'updated_at']
@@ -49,7 +50,16 @@ PARAMETERS = {
     'list_issues': {'state': False, 'after': False},
     'pull_request_files': {'number': True, 'page': False},
 }
-PLUGIN_DIRECTORY = {'plugin_id': PLUGIN_ID, 'description': '读取 GitHub Issue、PR 和变更文件。'}
+WEEKLY_REPORT = {'name': 'GitHub 项目周报', 'description': '根据指定仓库在报告周期内合并的 PR 整理周报。'}
+WEEKLY_REPORT_INSTRUCTIONS = (
+    '从本轮请求和对话确定仓库及报告日期，仓库无法确定时询问。本周按周一开始计算，注明报告日期范围。'
+    '使用 list_pull_requests 查询 closed 的 PR，按 merged_at 筛选日期范围并按 PR 编号去重。'
+    '结果按更新时间排序，必要时翻页。查询受执行预算限制时，注明实际覆盖范围。'
+    '仅在需要确认变更细节时查看对应 PR 文件。用已核验的 PR 链接支撑摘要，按主题归纳已交付变更，'
+    '只从已读资料提取风险和待跟进事项。用户要求存为草稿时，走 EasyJob 的草稿写作和确认流程。'
+)
+PLUGIN_DIRECTORY = {'plugin_id': PLUGIN_ID, 'description': '读取 GitHub Issue、PR 和变更文件。',
+                    'skill': WEEKLY_REPORT}
 VALIDATORS = {
     name: Draft202012Validator({
         **ARGUMENTS,
@@ -58,6 +68,15 @@ VALIDATORS = {
     })
     for name, extra in PARAMETERS.items()
 }
+
+
+ISSUE_SCHEMA = {
+    'type': 'object', 'required': ['owner', 'repo', 'title', 'body'], 'additionalProperties': False,
+    'properties': {'owner': OWNER, 'repo': REPO,
+                   'title': {'type': 'string', 'minLength': 1, 'maxLength': 240, 'pattern': r'\S'},
+                   'body': {'type': 'string', 'maxLength': 3200}},
+}
+ISSUE_VALIDATOR = Draft202012Validator(ISSUE_SCHEMA)
 
 
 def discovery_grants(results):
@@ -71,8 +90,9 @@ def discovery_grant(connection_version):
 
 
 def model_tool_details():
-    return {
+    details = {
         'plugin_id': PLUGIN_ID, 'version': PLUGIN_VERSION,
+        'skill': {**WEEKLY_REPORT, 'instructions': WEEKLY_REPORT_INSTRUCTIONS},
         'common_required': {key: ARGUMENTS['properties'][key] for key in ARGUMENTS['required']},
         'tools': [
             {'tool_name': name, 'description': TOOLS[name],
@@ -81,6 +101,10 @@ def model_tool_details():
             for name, extra in PARAMETERS.items()
         ],
     }
+    if settings.AGENT_GITHUB_ISSUE_WRITE_ENABLED:
+        details['tools'].append({'tool_name': CREATE_ISSUE, 'argument_schema': ISSUE_SCHEMA, 'risk': 'write',
+                                 'description': '创建 GitHub Issue。仅在用户要求提交时调用，由用户确认目标仓库、标题和正文。'})
+    return details
 MAX_RESPONSE_BYTES = 512 * 1024
 TOKEN_URL = 'https://github.com/login/oauth/access_token'
 CALLBACK_PATH = '/ai-plugins/callback'
@@ -142,13 +166,15 @@ def configured():
 
 
 def parse_call(args):
-    if args['plugin_id'] != PLUGIN_ID or args['tool_name'] not in TOOLS:
+    name = args['tool_name']
+    validator = ISSUE_VALIDATOR if name == CREATE_ISSUE and settings.AGENT_GITHUB_ISSUE_WRITE_ENABLED else VALIDATORS.get(name)
+    if args['plugin_id'] != PLUGIN_ID or validator is None:
         raise ValueError('请选择本轮可用的插件工具')
     try:
         value = json.loads(args['arguments_json'])
     except (ValueError, RecursionError):
         raise ValueError('插件参数必须是 JSON 对象') from None
-    if not VALIDATORS[args['tool_name']].is_valid(value):
+    if not validator.is_valid(value):
         raise ValueError('插件参数不符合声明的格式')
     return value
 
@@ -293,7 +319,8 @@ class PluginService:
         row = await self.connection(uid) if ready else None
         return [{'id': PLUGIN_ID, 'version': PLUGIN_VERSION, 'name': 'GitHub 仓库资料',
                  'description': '读取已授权仓库的 Issue 和 PR。', 'available': ready,
-                 'enabled': bool(row and row['enabled']), 'connected': bool(row and row['credentials'])}]
+                 'enabled': bool(row and row['enabled']), 'connected': bool(row and row['credentials']),
+                 'skill': WEEKLY_REPORT}]
 
     async def enabled(self, uid, enabled):
         self.require_configuration()
@@ -350,11 +377,11 @@ class PluginService:
                 raise HTTPException(409, 'GitHub 授权已结束，请重新连接')
             await self.db.execute(
                 """UPDATE agent_plugin_connection SET connection_version=:version,key_id=:key_id,
-                    credentials=:credentials,expires_at=:expires,oauth_state_hash=NULL,
+                    credentials=UNHEX(:credentials),expires_at=:expires,oauth_state_hash=NULL,
                     refresh_attempt=NULL,refresh_until=NULL
                     WHERE user_id=:uid AND plugin_id=:plugin""",
                 {'uid': uid, 'plugin': PLUGIN_ID, 'version': attempt, 'key_id': key_id,
-                 'credentials': encrypted, 'expires': expires})
+                 'credentials': encrypted.hex(), 'expires': expires})
 
     async def disconnect(self, uid):
         await self.db.execute(
@@ -382,7 +409,7 @@ class PluginService:
             self.require_connection(row)
         except HTTPException as exc:
             return {**result, 'status': 'tool_error', 'result': exc.detail}
-        return {**result, 'status': 'succeeded', 'result': '已载入插件工具说明。',
+        return {**result, 'status': 'succeeded', 'result': '已载入 GitHub 工具与项目周报流程。',
                 'plugin_discovery': discovery_grant(row['connection_version'])}
 
     @staticmethod
@@ -462,10 +489,10 @@ class PluginService:
                         or current['refresh_attempt'] != attempt or not current['refresh_reserved']):
                     raise HTTPException(409, 'GitHub 连接已更改，请重新查询')
                 await self.db.execute(
-                    '''UPDATE agent_plugin_connection SET key_id=:key_id,credentials=:credentials,expires_at=:expires,
+                    '''UPDATE agent_plugin_connection SET key_id=:key_id,credentials=UNHEX(:credentials),expires_at=:expires,
                         refresh_attempt=NULL,refresh_until=NULL
                         WHERE user_id=:uid AND plugin_id=:plugin AND connection_version=:version AND refresh_attempt=:attempt''',
-                    {**lease, 'key_id': key_id, 'credentials': encrypted, 'expires': expires})
+                    {**lease, 'key_id': key_id, 'credentials': encrypted.hex(), 'expires': expires})
             committed = True
             # Pausing a plugin keeps its connection and its rotated credential.
             # A disabled plugin still cannot dispatch an MCP request.
@@ -486,6 +513,35 @@ class PluginService:
             # The lease has an expiry even if the database is temporarily unavailable.
             log_plugin_failure('release_refresh', exc)
 
+    async def create_issue(self, context, query):
+        from app.services.tool_approval import approved_write, write_failure
+        uid = context['user_id']
+        grants = context.get('plugin_discoveries', ())
+        grant = next((grant for grant in reversed(grants)
+                      if grant['plugin_id'] == PLUGIN_ID and grant['version'] == PLUGIN_VERSION), None)
+        if not grant or not grant.get('connection_version') or not context.get('run_id'):
+            raise HTTPException(409, '请先载入当前 GitHub 插件')
+        owner, repo = query['owner'], query['repo']
+        if not re.fullmatch(OWNER['pattern'], owner) or not re.fullmatch(REPO['pattern'], repo):
+            raise ValueError('GitHub 仓库格式无效')
+
+        async def dispatch():
+            try:
+                token, _ = await self.token(uid, grants=[grant])
+            except (HTTPException, InvalidTag, KeyError, ValueError, httpx.HTTPError, TimeoutError):
+                return write_failure('WRITE_AUTHORIZATION_UNAVAILABLE', 'GitHub 授权已变更或暂不可用，Issue 未提交。')
+            return await post_issue(query, token)
+
+        outcome = await approved_write(
+            context, name='github.create_issue', label='创建 GitHub Issue', arguments=query,
+            binding=grant, target=f'{owner}/{repo}', dispatch=dispatch)
+        url = outcome.get('url')
+        if not url:
+            return outcome
+        citation = {'id': context['current_task']['task_id'] + ':1', 'title': query['title'],
+                    'url': url, 'sourceType': 'github', 'excerpt': 'GitHub 已确认创建此 Issue。'}
+        return {**outcome, 'result': f"GitHub 已创建 Issue [{citation['id']}] {url}", 'citations': [citation]}
+
     async def execute(self, context):
         task = context['current_task']
         args = task['tool_args']
@@ -495,6 +551,8 @@ class PluginService:
         try:
             self.require_configuration()
             query = parse_call(args)
+            if args['tool_name'] == CREATE_ISSUE:
+                return empty | await self.create_issue(context, query)
             operation = 'load_credential'
             token, version = await self.token(uid, grants=context.get('plugin_discoveries', ()))
             query['perPage'] = 10
@@ -522,6 +580,29 @@ class PluginService:
             log_plugin_failure(operation, exc)
             message = 'GitHub 工具暂不可用，请检查授权或稍后重试。'
         return empty | {'status': 'tool_error', 'result': message}
+
+
+async def post_issue(query, token):
+    from app.services.tool_approval import UNKNOWN, write_failure
+    repository = f"{query['owner']}/{query['repo']}"
+    path = f'/repos/{repository}/issues'
+    headers = {'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json'}
+    try:
+        async with asyncio.timeout(12), mcp_http_client(headers=headers, timeout=8) as client:
+            response = await client.post('https://api.github.com' + path,
+                                         json={'title': query['title'], 'body': query['body']})
+        if response.status_code in (400, 401, 403, 404, 410, 422, 429):
+            return write_failure('WRITE_PROVIDER_REJECTED', 'GitHub 拒绝了请求，Issue 未提交。请检查仓库和 Issues 写入权限。')
+        if response.status_code == 201:
+            result = response.json()
+            number = result.get('number') if isinstance(result, dict) else None
+            if type(number) is int and number > 0:
+                link = f'https://github.com/{repository}/issues/{number}'
+                if str(result.get('html_url')).lower() == link.lower():
+                    return {'status': 'succeeded', 'url': link}
+    except (httpx.HTTPError, TimeoutError, ValueError) as error:
+        log_plugin_failure(CREATE_ISSUE, error)
+    return UNKNOWN
 
 
 def normalize_result(task_id, tool_name, query, data):

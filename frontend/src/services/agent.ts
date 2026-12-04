@@ -81,7 +81,7 @@ export function followRunEvents(runId: string, signal: AbortSignal, after = '0')
 export function recoverRun(runId: string, signal: AbortSignal) {
   return openAgentStream(runUrl(runId) + '/recover', signal, 'POST')
 }
-export function resumeChatStream(body: { conversationId: string | null; action: string; runId?: string; draftHash?: string; editedDraft?: DraftEdit }, signal: AbortSignal) {
+export function resumeChatStream(body: { conversationId: string | null; action: string; runId?: string; draftHash?: string; approvalId?: string; editedDraft?: DraftEdit }, signal: AbortSignal) {
   return openAgentStream('/agent/chat/resume/stream', signal, 'POST', body)
 }
 export function resumeBrowserStream(body: { conversationId: string; runId?: string; pauseId: string; decision?: 'allow' | 'deny' }, signal: AbortSignal) {

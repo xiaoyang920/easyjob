@@ -168,7 +168,7 @@ class RunRepository:
         if not row:
             raise HTTPException(409, "运行已取消、过期或执行代次已改变")
 
-    async def claim_resume(self, cid, uid, run_id, draft_hash):
+    async def claim_resume(self, cid, uid, run_id, draft_hash, *, approval_id=None):
         async with self.db.transaction():
             await self._lock_conversation(cid, uid)
             row = await self.db.fetch_one("""SELECT * FROM agent_run WHERE run_id=:rid
@@ -176,8 +176,13 @@ class RunRepository:
             if not row:
                 raise HTTPException(409, "审批运行不存在")
             run = dict(row._mapping)
-            if run["status"] != "awaiting_approval" or run["draft_hash"] != draft_hash:
-                raise HTTPException(409, "审批已失效或草稿版本已改变")
+            pending = json.loads(run.get('result_json') or '{}').get('interrupted') or {}
+            if approval_id:
+                matches = pending.get('kind') == 'tool_approval' and pending.get('approvalId') == approval_id
+            else:
+                matches = bool(draft_hash and pending.get('kind') != 'tool_approval' and run['draft_hash'] == draft_hash)
+            if run['status'] != 'awaiting_approval' or not matches:
+                raise HTTPException(409, '审批已失效或待确认内容已改变')
             alive = await self.db.fetch_val("SELECT deadline>UTC_TIMESTAMP(6) FROM agent_run WHERE run_id=:rid",
                                              {"rid": run_id})
             if not alive:

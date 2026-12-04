@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, WebSocket
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, StreamingResponse
 
@@ -57,8 +57,17 @@ class ResumeInput(Input):
     conversation_id: int = Field(gt=0, lt=2**63)
     action: str = Field(min_length=1, max_length=4000)
     run_id: UUID
-    draft_hash: str = Field(pattern=r'^[a-f0-9]{64}$')
+    draft_hash: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+    approval_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     edited_draft: EditedDraft | None = None
+
+    @model_validator(mode='after')
+    def validate_approval(self):
+        if bool(self.draft_hash) == bool(self.approval_id):
+            raise ValueError('请指定一项待确认的审批')
+        if self.approval_id and (self.action not in ('approve', 'reject') or self.edited_draft is not None):
+            raise ValueError('工具审批只支持确认或拒绝')
+        return self
 
 
 class BrowserFocus(Input):
@@ -104,6 +113,14 @@ class McpEndpoint(Input):
     endpoint: str = Field(min_length=1, max_length=512)
 
 
+class PluginSkill(Input):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=240)
+    instructions: str = Field(min_length=1, max_length=1600)
+
+
 class McpPublish(McpEndpoint):
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(min_length=1, max_length=240)
@@ -111,6 +128,7 @@ class McpPublish(McpEndpoint):
     expected_version: int = Field(ge=0, strict=True)
     tool_names: list[Annotated[str, Field(pattern=TOOL_NAME_PATTERN)]] = Field(
         min_length=1, max_length=MAX_PUBLISHED_TOOLS)
+    skill: PluginSkill | None = None
 
 
 class McpUnpublish(Input):

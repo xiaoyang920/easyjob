@@ -62,8 +62,8 @@ class HistoryPages:
         if not newer:
             pending = await self.repository.pending_approval(cid)
             if pending:
-                messages.append({'role': 'assistant', 'content': pending['draft'], 'runId': pending['runId'],
-                    'interrupted': True, 'interruptPayload': pending, 'isDraft': True})
+                messages.append({'role': 'assistant', 'content': pending.get('draft', ''), 'runId': pending['runId'],
+                    'interrupted': True, 'interruptPayload': pending, 'isDraft': pending.get('kind') != 'tool_approval'})
         turn = None
         for item in messages:
             if item['role'] == 'user':

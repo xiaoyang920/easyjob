@@ -102,6 +102,8 @@ async def execute_tool_node(state):
             result['browser_outcome'] = evidence['browser_outcome']
         if task.tool_name == PLUGIN_TOOL:
             result['plugin_version'] = evidence['plugin_version']
+            if 'tool_failure' in evidence:
+                result['tool_failure'] = evidence['tool_failure']
         if task.tool_name == DISCOVER_PLUGIN_TOOLS and 'plugin_discovery' in evidence:
             result['plugin_discovery'] = evidence['plugin_discovery']
         target_origin = evidence.get('browser_target_origin')

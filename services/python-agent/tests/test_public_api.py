@@ -192,6 +192,17 @@ class PublicApiTests(unittest.TestCase):
         body, user = self.application.chat_resume.call_args.args
         self.assertEqual((body.draft_hash,body.user_id,user.user_id), ('c'*64,7,7))
 
+    def test_tool_approval_accepts_only_a_decision_for_the_pending_id(self):
+        self.application.chat_resume = AsyncMock(return_value={'reply': 'ok'})
+        path = '/api/agent/chat/resume'
+        body = {'conversationId': str(BIG), 'runId': RUN, 'approvalId': 'f'*64, 'action': 'approve'}
+        reply = self.call('POST', path, json=body)
+        self.assertEqual(200, reply.status_code)
+        self.assertEqual('f'*64, self.application.chat_resume.call_args.args[0].approval_id)
+        self.assertEqual(422, self.call('POST', path, json={**body, 'draftHash': 'c'*64}).status_code)
+        self.assertEqual(422, self.call('POST', path, json={**body, 'action': 'rewrite'}).status_code)
+        self.application.chat_resume.assert_awaited_once()
+
     def test_metadata_filters_private_fields_and_preserves_large_ids(self):
         row = {'conversationId':BIG,'userId':7,'title':'标题','summary':'private summary','contextHash':'private'}
         self.application.list_conversations = AsyncMock(return_value={'data':[row]})

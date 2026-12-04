@@ -156,6 +156,7 @@ class Settings:
     AGENT_MYSQL_USER: str = os.getenv("AGENT_MYSQL_USER", "")
     AGENT_MYSQL_PASSWORD: str = os.getenv("AGENT_MYSQL_PASSWORD", "")
 
+    AGENT_GITHUB_ISSUE_WRITE_ENABLED: bool = os.getenv('AGENT_GITHUB_ISSUE_WRITE_ENABLED', 'false').lower() == 'true'
     AGENT_GITHUB_CLIENT_ID: str = os.getenv('AGENT_GITHUB_CLIENT_ID', '')
     AGENT_GITHUB_CLIENT_SECRET: str = os.getenv('AGENT_GITHUB_CLIENT_SECRET', '')
     AGENT_GITHUB_CALLBACK_URL: str = os.getenv('AGENT_GITHUB_CALLBACK_URL', '')

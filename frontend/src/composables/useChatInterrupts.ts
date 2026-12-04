@@ -110,6 +110,7 @@ export function useChatInterrupts(options: {
       action,
       runId: msg.interruptPayload?.runId,
       draftHash: msg.interruptPayload?.draftHash,
+      approvalId: msg.interruptPayload?.approvalId,
       editedDraft: action === 'reject' ? undefined : msg.editedDraft,
     }, session.abortController.signal)
 

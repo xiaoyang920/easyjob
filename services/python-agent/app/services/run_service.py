@@ -44,7 +44,8 @@ def public_run_result(raw):
     if raw is None:
         return None
     result = json.loads(raw) if isinstance(raw, str) else raw
-    public = {key: value for key, value in result.items() if key not in ('progress', 'user_message_id', 'draft_commit', 'task_context', 'context_usage')}
+    public = {key: value for key, value in result.items() if key not in ('progress', 'user_message_id', 'draft_commit', 'task_context', 'context_usage')
+              and not key.startswith('tool_write_')}
     if incomplete_delivery(result):
         public['delivery_status'] = 'incomplete'
     return public
@@ -74,7 +75,7 @@ class RunService:
             return None
         run = await self.reconcile_saved(run)
         if run['status'] == 'awaiting_approval':
-            raise HTTPException(409, '上次任务正在等待草稿确认，请使用确认或拒绝按钮。')
+            raise HTTPException(409, '上次任务正在等待确认，请使用确认或拒绝按钮。')
         if run['status'] == 'awaiting_browser_resume':
             raise HTTPException(409, '上次浏览器任务正在等待确认，请使用任务卡片。')
         return run if run['status'] in ('running', 'failed', 'expired', 'cancelled') else None
@@ -310,24 +311,32 @@ class RunService:
             raise HTTPException(409, "审批运行不存在")
         config = self.config(current)
         snapshot = await graph.aget_state(config)
-        if snapshot.values.get("cancelled") or interrupt_payload(snapshot) is None:
+        payload = interrupt_payload(snapshot)
+        if snapshot.values.get("cancelled") or payload is None:
             raise await self.approval_conflict(str(request.run_id), "当前会话没有可恢复的审批")
-        if interrupt_payload(snapshot).get("draftHash") != request.draft_hash:
-            raise await self.approval_conflict(str(request.run_id), "审批内容与检查点版本不一致")
+        approval_id = getattr(request, 'approval_id', None)
         edited = getattr(request, 'edited_draft', None)
+        if payload.get('kind') == 'tool_approval':
+            matches = approval_id and not request.draft_hash and payload.get('approvalId') == approval_id
+            if request.action not in ('approve', 'reject') or edited is not None:
+                raise HTTPException(422, '工具审批只支持确认或拒绝')
+        else:
+            matches = not approval_id and request.draft_hash and payload.get('draftHash') == request.draft_hash
+        if not matches:
+            raise await self.approval_conflict(str(request.run_id), "审批内容与检查点版本不一致")
         if edited is not None:
             if request.action == 'reject':
                 raise HTTPException(422, "放弃保存时不能提交编辑内容")
             # Validate before claiming the run, so invalid edits leave approval usable.
             from app.graph.staged_runtime import invalid_references
-            payload = interrupt_payload(snapshot)
             allowed = payload.get('citations', [])
             old_markers = invalid_references(payload.get('draft', ''), allowed)
             if invalid_references(edited.content, allowed) - old_markers:
                 raise HTTPException(422, "编辑内容包含未知引用编号，请保留已有引用或移除无效引用")
         try:
             run = await self.repository.claim_resume(request.conversation_id, request.user_id,
-                                                   str(request.run_id), request.draft_hash)
+                                                   str(request.run_id), request.draft_hash,
+                                                   **({'approval_id': approval_id} if approval_id else {}))
         except HTTPException as exc:
             if exc.status_code == 409:
                 await self.approval_conflict(str(request.run_id), str(exc.detail))

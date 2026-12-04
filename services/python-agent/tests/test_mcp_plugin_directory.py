@@ -28,7 +28,8 @@ class CatalogDatabase:
             CREATE TABLE user_info(user_id INTEGER PRIMARY KEY, role INTEGER, status INTEGER);
             INSERT INTO user_info VALUES (1,2,1),(2,1,1),(3,1,1),(4,2,0);
             CREATE TABLE agent_mcp_plugin(plugin_id TEXT PRIMARY KEY,name TEXT,description TEXT,endpoint TEXT,
-                tools_json TEXT,updated_by INTEGER,version INTEGER DEFAULT 1,published BOOLEAN DEFAULT 1);
+                tools_json TEXT,updated_by INTEGER,version INTEGER DEFAULT 1,published BOOLEAN DEFAULT 1,
+                skill_name TEXT,skill_description TEXT,skill_instructions TEXT);
             CREATE TABLE agent_mcp_plugin_user(plugin_id TEXT,user_id INTEGER,PRIMARY KEY(plugin_id,user_id));
         """)
 
@@ -61,14 +62,15 @@ class CatalogDatabase:
             self.connection.commit()
 
 
-def body(remote, version=0, endpoint=URL):
+def body(remote, version=0, endpoint=URL, skill=None):
     return SimpleNamespace(endpoint=endpoint, name='Docs', description='Search documentation',
-                           fingerprint=mcp_plugins.digest(endpoint, remote), expected_version=version, tool_names=['search-docs'])
+                           fingerprint=mcp_plugins.digest(endpoint, remote), expected_version=version,
+                           tool_names=['search-docs'], skill=skill)
 
 
-def call(uid, grants=None, *, tool='search-docs'):
+def call(uid, grants=None, *, plugin_id='docs', tool='search-docs'):
     return {'user_id': uid, 'plugin_discoveries': grants or [],
-            'current_task': {'tool_args': {'plugin_id': 'docs', 'tool_name': tool, 'arguments_json': '{"query":"cache"}'}}}
+            'current_task': {'tool_args': {'plugin_id': plugin_id, 'tool_name': tool, 'arguments_json': '{"query":"cache"}'}}}
 
 
 class McpPluginDirectoryTests(IsolatedAsyncioTestCase):
@@ -129,6 +131,40 @@ class McpPluginDirectoryTests(IsolatedAsyncioTestCase):
         self.assertFalse((await self.service.user_catalog(2))[0]['enabled'])
         with self.assertRaises(HTTPException):
             await self.service.publish(1, 'docs', body(self.fetch.return_value, version=1))
+
+    async def test_skill_instructions_load_only_for_the_discovered_version(self):
+        guide = SimpleNamespace(name='Research docs', description='Prepare a documented explanation',
+                                instructions='Find sources and group results by topic.')
+        other_guide = SimpleNamespace(name='Release notes', description='Summarize releases',
+                                      instructions='Sort the releases chronologically.')
+        await self.service.publish(1, 'docs', body(self.fetch.return_value, skill=guide))
+        await self.service.publish(1, 'releases', body(self.fetch.return_value, skill=other_guide))
+        for plugin_id in ('docs', 'releases'):
+            await self.service.set_enabled(2, plugin_id, True)
+
+        user_catalog = await self.service.user_catalog(2)
+        self.assertEqual({'name': guide.name, 'description': guide.description}, user_catalog[0]['skill'])
+        self.assertEqual(vars(guide), (await self.service.admin_list(1))[0]['skill'])
+        catalog = await self.service.model_catalog(2, [])
+        self.assertEqual(user_catalog[0]['skill'], catalog['available_plugins'][0]['skill'])
+        self.assertFalse(catalog['available_plugin_tools'])
+
+        grant = (await self.service.discover(call(2)))['plugin_discovery']
+        catalog = await self.service.model_catalog(2, [grant])
+        self.assertEqual(vars(guide), catalog['available_plugin_tools'][0]['skill'])
+        self.assertEqual('releases', catalog['available_plugins'][0]['plugin_id'])
+        self.assertNotIn(other_guide.instructions, json.dumps(catalog))
+        self.assertFalse((await self.service.model_catalog(3, [grant]))['available_plugin_tools'])
+
+        await self.service.publish(1, 'docs', body(self.fetch.return_value, version=1, skill=other_guide))
+        catalog = await self.service.model_catalog(2, [grant])
+        self.assertFalse(catalog['available_plugin_tools'])
+        self.assertNotIn(other_guide.instructions, json.dumps(catalog))
+        new_grant = (await self.service.discover(call(2)))['plugin_discovery']
+        expanded = (await self.service.model_catalog(2, [new_grant]))['available_plugin_tools']
+        self.assertEqual(vars(other_guide), expanded[0]['skill'])
+        await self.service.set_enabled(2, 'docs', False)
+        self.assertFalse((await self.service.model_catalog(2, [new_grant]))['available_plugin_tools'])
 
     async def test_public_destination_filter_rejects_mixed_dns_answers(self):
         replies = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (address, 443))

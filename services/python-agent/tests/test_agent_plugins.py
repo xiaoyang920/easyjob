@@ -74,7 +74,9 @@ class Connections:
         elif 'oauth_state_hash=:attempt' in sql:
             row.update(oauth_state_hash=values['attempt'], oauth_verifier=None, oauth_expires_at=None)
         else:
-            row.update(credentials=values['credentials'], key_id=values['key_id'], expires_at=values['expires'])
+            if 'UNHEX(:credentials)' not in sql or not isinstance(values['credentials'], str):
+                raise TypeError('MySQL credentials must be bound as hex text')
+            row.update(credentials=bytes.fromhex(values['credentials']), key_id=values['key_id'], expires_at=values['expires'])
             if 'connection_version=:version' in sql:
                 row.update(connection_version=values['version'], oauth_state_hash=None,
                            refresh_attempt=None, refresh_until=None)
@@ -113,6 +115,74 @@ class AgentPluginTests(IsolatedAsyncioTestCase):
         self.assertEqual('https://github.com/example/project/pull/17', first['citations'][0]['url'])
         with self.assertRaises(InvalidTag):
             plugins.unseal(2, self.database.rows[1])
+
+    async def test_create_issue_uses_only_the_connection_bound_to_approval(self):
+        self.connect(1, 'account-a')
+        task = context(arguments={'owner': 'example', 'repo': 'project', 'title': 'A test issue', 'body': 'Details'})
+        task['run_id'] = 'example-run'
+        task['current_task']['tool_args']['tool_name'] = plugins.CREATE_ISSUE
+        with patch.object(plugins.settings, 'AGENT_GITHUB_ISSUE_WRITE_ENABLED', True):
+            post = AsyncMock(return_value={'status': 'succeeded', 'url': 'https://github.com/example/project/issues/18'})
+
+            async def approved(*_, dispatch, **kwargs):
+                self.assertEqual('connection-1', kwargs['binding']['connection_version'])
+                self.assertEqual('A test issue', kwargs['arguments']['title'])
+                return await dispatch()
+
+            with patch('app.services.tool_approval.approved_write', side_effect=approved), patch.object(plugins, 'post_issue', post):
+                result = await self.service.execute(task)
+                self.assertEqual('succeeded', result['status'])
+                self.assertEqual('https://github.com/example/project/issues/18', result['citations'][0]['url'])
+                self.assertEqual('account-a', post.await_args.args[1])
+                await self.service.disconnect(1)
+                self.assertEqual('tool_error', (await self.service.execute(task))['status'])
+                post.assert_awaited_once()
+        self.invoke.assert_not_awaited()
+
+    async def test_issue_post_accepts_a_bounded_gzip_response(self):
+        query = {'owner': 'example', 'repo': 'project', 'title': 'A test issue', 'body': 'Details'}
+        link = 'https://github.com/example/project/issues/18'
+
+        def respond(request):
+            self.assertEqual('https://api.github.com/repos/example/project/issues', str(request.url))
+            self.assertEqual('Bearer fixture-token', request.headers['authorization'])
+            self.assertEqual({'title': query['title'], 'body': query['body']}, json.loads(request.content))
+            body = gzip.compress(json.dumps({'number': 18, 'html_url': link}).encode())
+            return httpx.Response(201, stream=httpx.ByteStream(body), headers={'Content-Encoding': 'gzip'})
+
+        def client(*, headers, timeout):
+            return httpx.AsyncClient(headers=headers, timeout=timeout, transport=httpx.MockTransport(respond),
+                                     event_hooks={'response': [plugins.bound_response]})
+
+        with patch.object(plugins, 'mcp_http_client', side_effect=client):
+            self.assertEqual({'status': 'succeeded', 'url': link}, await plugins.post_issue(query, 'fixture-token'))
+
+    async def test_weekly_report_citations_reach_draft_review_and_save(self):
+        from app.graph.nodes import writing_worker
+        from app.models.draft import DraftOutput
+
+        link = 'https://github.com/example/project/pull/17'
+        sources = plugins.normalize_result('weekly_prs', 'list_pull_requests', {'owner': 'example', 'repo': 'project'},
+                                           [{'title': 'Update documentation', 'number': 17, 'html_url': link,
+                                             'merged_at': '2026-12-03T04:00:00Z'}])['citations']
+        draft = DraftOutput(title='项目周报', summary='本周合并的 PR', content='文档已更新 [weekly_prs:1]。')
+        state = {**create_initial_state(7, '写周报', []), 'run_id': 'local-fixture', 'decision': 'approve',
+                 'execution_token': 'fixture', 'capabilities': ['draft_generate'],
+                 'current_task': {'task_id': 'weekly_report', 'kind': 'writing', 'actor': 'main', 'instruction': '写周报'},
+                 'draft_candidate': draft.model_dump_json(), 'citations': sources}
+        review = AsyncMock(return_value=[])
+        save = AsyncMock(return_value=99)
+        with patch.object(staged_runtime, 'assert_run', new_callable=AsyncMock), \
+             patch('app.services.grounding.review_text', review), \
+             patch('app.services.evidence_verifier.public_read', new_callable=AsyncMock) as site_read, \
+             patch.object(writing_worker, 'save_approved_draft', save):
+            verified = await writing_worker.draft_verify_node(state)
+            result = await writing_worker.draft_save_node({**state, **verified})
+        self.assertEqual(99, result['draft_article_id'])
+        self.assertEqual('github', review.await_args.args[1][0]['sourceType'])
+        self.assertEqual(link, review.await_args.args[1][0]['url'])
+        self.assertIn(f'<a href="{link}">PR #17</a>', save.await_args.args[0]['draft_html'])
+        site_read.assert_not_awaited()
 
     async def test_revocation_before_and_during_dispatch(self):
         self.connect(1, 'account-a')
@@ -312,6 +382,7 @@ class AgentPluginTests(IsolatedAsyncioTestCase):
         prompt = json.loads(main_agent.decision_context(state))
         self.assertEqual([plugins.PLUGIN_DIRECTORY], prompt['available_plugins'])
         self.assertNotIn('available_plugin_tools', prompt)
+        self.assertNotIn(plugins.WEEKLY_REPORT_INSTRUCTIONS, json.dumps(prompt, ensure_ascii=False))
         self.assertEqual('tool_error', (await self.service.execute(context(discovered=False)))['status'])
         self.invoke.assert_not_awaited()
         discovery = main_agent.PluginDiscoveryDecision(action='call_tool',
@@ -332,6 +403,8 @@ class AgentPluginTests(IsolatedAsyncioTestCase):
         self.assertEqual({}, prompt['successful_tasks'])
         self.assertEqual(set(plugins.TOOLS),
                          {entry['tool_name'] for entry in prompt['available_plugin_tools'][0]['tools']})
+        self.assertEqual(plugins.WEEKLY_REPORT_INSTRUCTIONS,
+                         prompt['available_plugin_tools'][0]['skill']['instructions'])
         self.assertNotIn('connection-1', json.dumps(prompt))
         args = context()['current_task']['tool_args']
         decision = main_agent.PluginMainDecision(action='call_tool',
@@ -344,9 +417,20 @@ class AgentPluginTests(IsolatedAsyncioTestCase):
             update = await action_runtime.execute_tool_node(planned)
         result = update['task_results']['github_pr']
         self.assertEqual('succeeded', result['status'])
-        self.assertEqual('1', result['plugin_version'])
+        self.assertEqual(plugins.PLUGIN_VERSION, result['plugin_version'])
         citations, _ = main_agent.answer_evidence(update, ['github_pr'])
         self.assertEqual(result['citations'], citations)
+
+    async def test_run_can_reload_a_plugin_when_its_grant_becomes_stale(self):
+        state = {**create_initial_state(1, 'Read the project report', []),
+                 'available_plugins': [plugins.PLUGIN_DIRECTORY]}
+        first = main_agent.PluginDiscoveryDecision(action='call_tool', tool_call={
+            'name': 'discover_plugin_tools', 'task_id': 'first', 'args': {'plugin_id': 'github'}})
+        update = main_agent.validate_action(state, first, 1)
+        state.update(update, task_results={'first': {'status': 'succeeded'}})
+        second = main_agent.PluginDiscoveryDecision(action='call_tool', tool_call={
+            'name': 'discover_plugin_tools', 'task_id': 'reload', 'args': {'plugin_id': 'github'}})
+        self.assertEqual(['reload'], main_agent.validate_action(state, second, 2)['action_task_ids'])
 
     async def test_discovery_is_limited_to_current_connection_and_current_run(self):
         self.connect(1, 'account-a')

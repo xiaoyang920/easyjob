@@ -163,7 +163,8 @@ class ResumeRequest(BaseModel):
     conversation_id: int = Field(gt=0)
     action: str = Field(min_length=1, max_length=4000)
     run_id: UUID
-    draft_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    draft_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    approval_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     edited_draft: EditedDraft | None = None
 
 
@@ -519,6 +520,7 @@ async def chat_resume(request: ResumeRequest, principal: Principal = Depends(req
     conv_id, config = await _prepare_resume(request, graph)
     return await _invoke_admitted(graph, Command(resume={"action": request.action, "runId": str(request.run_id),
                                                "draftHash": request.draft_hash,
+                                               "approvalId": request.approval_id,
                                                "editedDraft": request.edited_draft.model_dump() if request.edited_draft else None}), conv_id, request.user_id, config)
 
 
@@ -529,6 +531,7 @@ async def chat_resume_stream(request: ResumeRequest, principal: Principal = Depe
     conv_id, config = await _prepare_resume(request, graph)
     return _stream(graph, Command(resume={"action": request.action, "runId": str(request.run_id),
                                         "draftHash": request.draft_hash,
+                                        "approvalId": request.approval_id,
                                         "editedDraft": request.edited_draft.model_dump() if request.edited_draft else None}), conv_id, request.user_id, config)
 
 
@@ -609,8 +612,9 @@ async def get_messages(conversation_id: int, user_id: int, principal: Principal 
     history = await run_history.history(conversation_id, user_id, history)
     pending = await run_repository.pending_approval(conversation_id)
     if pending:
-        history = [*history, {"role": "assistant", "content": pending["draft"],
-                             "interrupted": True, "interruptPayload": pending, "isDraft": True}]
+        history = [*history, {"role": "assistant", "content": pending.get("draft", ""),
+                             "interrupted": True, "interruptPayload": pending,
+                             "isDraft": pending.get("kind") != "tool_approval"}]
     return {"data": history}
 
 

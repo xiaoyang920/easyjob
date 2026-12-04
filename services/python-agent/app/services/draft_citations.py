@@ -9,6 +9,7 @@ from markdown_it.token import Token
 REFERENCE = re.compile(r'\[((?:[a-z][a-z0-9_]*:)?(?:web)?\d+)\]')
 SOURCE_LINE = re.compile(r'^(?:来源|依据|参考来源|Sources?)\s*[:：]\s*', re.I)
 FOOTNOTE = re.compile(r'^\^\d+$')
+GITHUB_SOURCE = re.compile(r'https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+/(pull|issues)/(\d+)(/files)?')
 
 
 def source_href(source):
@@ -35,6 +36,16 @@ def render_cited_markdown(content, citations=(), *, show_citations=True):
     """
     links = {source['id']: (index + 1, source_href(source), source.get('title') or '查看来源')
              for index, source in enumerate(citations) if source.get('id')}
+    retained = {}
+    if not show_citations:
+        for source in citations:
+            if source.get('sourceType') != 'github' or source.get('id') not in links:
+                continue
+            href = links[source['id']][1]
+            if href and (match := GITHUB_SOURCE.fullmatch(href)):
+                kind, number, files = match.groups()
+                label = f'PR #{number}' if kind == 'pull' else f'Issue #{number}'
+                retained[source['id']] = (href, label + (' 变更文件' if files else ''))
 
     def hidden_reference(cid):
         return not show_citations and (cid in links or ':' in cid)
@@ -43,6 +54,9 @@ def render_cited_markdown(content, citations=(), *, show_citations=True):
         token = Token('html_inline', '', 0)
         token.meta['citation_id'] = cid
         if not show_citations:
+            if cid in retained:
+                href, label = retained[cid]
+                token.content = f' <a href="{html.escape(href, quote=True)}">{label}</a>'
             return token
         number, href, title = links[cid]
         token.content = ('<sup class="citation-ref"><a class="inline-citation" href="'
@@ -97,8 +111,9 @@ def render_cited_markdown(content, citations=(), *, show_citations=True):
                     existing = {token.meta.get('citation_id') for token in clean}
                     clean.extend(badge(cid) for cid in dict.fromkeys(ids) if cid not in existing)
                     previous.children = clean
-                elif show_citations:
-                    inline.children = [badge(cid) for cid in dict.fromkeys(ids)]
+                elif show_citations or any(cid in retained for cid in ids):
+                    inline.children = [badge(cid) for cid in dict.fromkeys(ids)
+                                       if show_citations or cid in retained]
                     output.extend(tokens[i:i + 3])
                 i += 3
                 continue
