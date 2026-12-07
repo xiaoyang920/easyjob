@@ -1,11 +1,24 @@
 """Build the Gemini wire schema while retaining the full Pydantic validator locally."""
 
+from langchain_core.utils.json_schema import dereference_refs
+
 _LOCAL_CONSTRAINTS = frozenset({
     # Bounded arrays can push Gemini's constrained decoder over its state limit.
     "minLength", "maxLength", "pattern", "minItems", "maxItems",
     "minProperties", "maxProperties", "minimum", "maximum",
     "exclusiveMinimum", "exclusiveMaximum", "default", "discriminator",
 })
+
+
+def gemini_tool_parameters(schema):
+    def clean(value):
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        if isinstance(value, dict):
+            return {key: clean(item) for key, item in value.items() if key not in ('$defs', 'additionalProperties')}
+        return value
+
+    return clean(dereference_refs(schema))
 
 
 def gemini_decision_schema(model, *, excluded_tools=()):

@@ -10,6 +10,16 @@ from app.services.traced_chat_model import model_message_text
 
 live_answer_controls = ContextVar('live_answer_controls', default=None)
 REFERENCE_TAIL = re.compile(r'\[[a-z0-9_:]*\]?$')
+NATIVE_ANSWER_NODES = {'native_main_node', 'native_answer_node'}
+
+
+def model_reply_interrupted(message):
+    metadata = getattr(message, 'response_metadata', None) or {}
+    reason = metadata.get('normalized_finish_reason') or metadata.get('finish_reason')
+    return str(getattr(reason, 'value', reason)).lower() in {
+        'length', 'max_tokens', 'content_filter', 'safety', 'recitation',
+        'blocklist', 'prohibited_content', 'spii', 'insufficient_system_resource', 'aborted', 'refusal',
+    }
 
 
 # Explicit headers must be complete before the reply begins. Missing/defaulted
@@ -43,9 +53,21 @@ class DirectAnswerStream:
         self.controls = {}
         self.citations = []
         self.evidence_checked = False
+        self.native_round = 0
+        self.answer_round = None
 
     def consume(self, event):
         metadata = event.get('metadata') or {}
+        node = metadata.get('langgraph_node')
+        if node in NATIVE_ANSWER_NODES:
+            if event.get('name') == node:
+                kind = event.get('event')
+                # A retry or evidence recovery can replace an earlier candidate.
+                if kind == 'on_chain_start' or (kind == 'on_chain_end'
+                        and (event.get('data', {}).get('output') or {}).get('main_action') != 'answer'):
+                    return self.discard_native()
+            if metadata.get('public_native_answer_stream') is True:
+                return self.consume_native(event)
         if (metadata.get('langgraph_node') != 'main_agent'
                 or metadata.get('public_answer_stream') is not True):
             return []
@@ -90,6 +112,58 @@ class DirectAnswerStream:
             events.extend(self.publish(key, call))
         return events
 
+    def consume_native(self, event):
+        key = (event.get('run_id'), 0)
+        data = event.get('data', {})
+        if event.get('event') == 'on_chat_model_stream':
+            chunk = data.get('chunk')
+            if key not in self.calls:
+                round_number = event['metadata'].get('context_round')
+                self.calls[key] = {'text': '', 'checks': self.controls.pop(('native', round_number), None)}
+            call = self.calls[key]
+            if self.native_tool_output(chunk) or model_reply_interrupted(chunk):
+                call['checks'] = None
+                return self.discard_native(key)
+            if call['checks'] is None:
+                return []
+            call['text'] += model_message_text(chunk)
+            reply = call['text']
+            if tail := REFERENCE_TAIL.search(reply):
+                reply = reply[:tail.start()]
+            force = False
+        elif event.get('event') == 'on_chat_model_end':
+            call = self.calls.pop(key, None)
+            output = data.get('output')
+            if self.native_tool_output(output) or model_reply_interrupted(output):
+                return self.discard_native(key)
+            if call is None:
+                return []
+            reply, force = call['text'], True
+        else:
+            return []
+        if call['checks'] is None or self.call_id not in (None, key):
+            return []
+        citations, facts = call['checks']
+        frames = self.publish_text(key, reply, citations, facts, force, native=True)
+        if frames is None:
+            call['checks'] = None
+            return self.discard_native(key)
+        return frames
+
+    @staticmethod
+    def native_tool_output(message):
+        return any(getattr(message, field, None) for field in ('tool_call_chunks', 'tool_calls', 'invalid_tool_calls'))
+
+    def discard_native(self, key=None):
+        if self.answer_round is None or (key is not None and key != self.call_id):
+            return []
+        frame = self.answer_frame(type='reset')
+        self.call_id, self.text, self.sequence, self.started = None, '', 0, False
+        self.answer_round = None
+        self.citations = []
+        self.evidence_checked = False
+        return [frame]
+
     def publish(self, key, call, force=False):
         if call['blocked'] or call['name'] not in ('MainDecision', 'BrowserDecision') or key[1] != 0:
             return []
@@ -127,8 +201,7 @@ class DirectAnswerStream:
                 reply = reply[:tail.start()]
         if not reply.strip() or reply == self.text:
             return []
-        from app.graph.staged_runtime import invalid_references
-        from app.services.execution_facts import execution_facts, execution_issues
+        from app.services.execution_facts import execution_facts
         if 'checked_controls' not in call:
             try:
                 call['checked_controls'] = call['validator'](value) if call['validator'] else ([], execution_facts({}))
@@ -136,12 +209,25 @@ class DirectAnswerStream:
                 call['blocked'] = True
                 return []
         citations, facts = call['checked_controls']
+        frames = self.publish_text(key, reply, citations, facts, force)
+        if frames is None:
+            call['blocked'] = True
+        return frames or []
+
+    def answer_frame(self, **fields):
+        if self.answer_round is not None:
+            fields['round'] = self.answer_round
+        return fields
+
+    def publish_text(self, key, reply, citations, facts, force, *, native=False):
+        if not reply.strip() or reply == self.text:
+            return []
+        from app.graph.staged_runtime import invalid_references
+        from app.services.execution_facts import execution_issues
         if invalid_references(reply, citations) or execution_issues(reply, facts):
-            call['blocked'] = True
-            return []
+            return None
         if not reply.startswith(self.text):
-            call['blocked'] = True
-            return []
+            return None
         now = time.monotonic()
         if self.started and not force and now - self.sent_at < self.min_interval:
             return []
@@ -149,9 +235,11 @@ class DirectAnswerStream:
         if not self.started:
             self.call_id, self.started = key, True
             self.citations = citations
-            frames.append({'type': 'start', 'mode': 'direct'})
-        frames.append({'type': 'delta', 'seq': self.sequence,
-                       'content': reply[len(self.text):]})
+            if native:
+                self.native_round += 1
+                self.answer_round = self.native_round
+            frames.append(self.answer_frame(type='start', mode='direct'))
+        frames.append(self.answer_frame(type='delta', seq=self.sequence, content=reply[len(self.text):]))
         self.text, self.sent_at = reply, now
         self.sequence += 1
         return frames
@@ -162,9 +250,9 @@ class DirectAnswerStream:
             return []
         frames = []
         if text.startswith(self.text) and text != self.text:
-            frames.append({'type': 'delta', 'seq': self.sequence, 'content': text[len(self.text):]})
+            frames.append(self.answer_frame(type='delta', seq=self.sequence, content=text[len(self.text):]))
             self.sequence += 1
-        frames.append({'type': 'end', 'chunks': self.sequence})
+        frames.append(self.answer_frame(type='end', chunks=self.sequence))
         # __REPLY__ is still the authoritative settled message, including when
         # cancellation, contract failure, or storage failure prevents completion.
         return frames

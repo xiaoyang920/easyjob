@@ -44,7 +44,7 @@ def public_run_result(raw):
     if raw is None:
         return None
     result = json.loads(raw) if isinstance(raw, str) else raw
-    public = {key: value for key, value in result.items() if key not in ('progress', 'user_message_id', 'draft_commit', 'task_context', 'context_usage')
+    public = {key: value for key, value in result.items() if key not in ('progress', 'user_message_id', 'draft_commit', 'task_context', 'context_usage', 'activity_events')
               and not key.startswith('tool_write_')}
     if incomplete_delivery(result):
         public['delivery_status'] = 'incomplete'
@@ -120,6 +120,8 @@ class RunService:
                 if is_new or exc.status_code != 404:
                     raise
         inputs = {"message": request.message, "images": request.image_paths or []}
+        if strategy := getattr(request, 'native_answer_strategy', None):
+            inputs['native_answer_strategy'] = strategy
         if requested_provider:
             inputs['model_provider'] = requested_provider
         if thinking_level:
@@ -148,6 +150,12 @@ class RunService:
             if previous["status"] not in ("succeeded", "awaiting_approval", "awaiting_browser_resume"):
                 raise HTTPException(409, "请求正在执行或已失败，请查询运行状态")
             return previous["conversation_id"], self.config(previous, replay=True), None
+        experiment = settings.AGENT_MAIN_LOOP_MODE
+        if strategy and experiment not in ('readonly_experiment', 'phase2_experiment', 'native_stream'):
+            raise HTTPException(409, '原生工具循环实验未开启')
+        full_native = experiment == 'native_stream'
+        if full_native:
+            strategy = strategy or 'stream'
         if browser_session:
             from app.security.delegation import current_identity
             from app.services.browser_control import browser
@@ -181,9 +189,13 @@ class RunService:
                 message = request.message
                 # No embedding or recall model on this path.
                 memory_context = await self.memory.load_context(request.user_id, conv_id)
-                previous_run, reusable = ({}, {})
+                previous_run, reusable, public_index = {}, {}, {}
                 if not is_new:
-                    previous_run, reusable = await self.history.previous(conv_id, request.user_id, run['run_id'])
+                    if full_native:
+                        previous_run, _ = await self.history.previous(conv_id, request.user_id, run['run_id'], summary_only=True)
+                        public_index = await self.history.public_directory(conv_id, request.user_id, run['run_id'])
+                    else:
+                        previous_run, reusable = await self.history.previous(conv_id, request.user_id, run['run_id'])
         except BaseException:
             await self.repository.fail(run["run_id"], run["execution_token"])
             raise
@@ -205,6 +217,16 @@ class RunService:
         state.update(browser_on_demand=browser_on_demand and bool(extension_id()),
                      browser_request=None, browser_authorization={}, browser_denied_origins=[])
         state['previous_run'] = {**previous_run, 'reusable_results': reusable} if previous_run else {}
+        state['public_source_index'] = public_index
+        if strategy and (full_native or not (browser_session or request.image_paths)):
+            from app.graph.native_main_agent import native_run_options
+            state.update(native_run_options(message, strategy, state.get('task_context'),
+                                            phase_two=experiment in ('phase2_experiment', 'native_stream'),
+                                            has_editor=bool(editor), full=full_native))
+            if full_native and writing is not None:
+                state['native_workflows'] = ['drafts']
+            if full_native and browser_session:
+                state['native_browser_task'] = {'goal': message, 'url': None, 'step': 0}
         if origin is not None and article is None:
             state["article_context"] = {"article_id": str(origin), "availability": "unavailable",
                 "notice": "来源文章已不可读；历史中的旧正文不代表当前版本。可以继续讨论其他主题或检索其他文章。"}
@@ -228,7 +250,7 @@ class RunService:
                                  "recovery_generation": run.get('recovery_count', 0),
                                  "execution_token": run["execution_token"], "replay": replay},
                 "callbacks": [] if replay else [RunMetrics(previous, persist=persist)],
-                "recursion_limit": 80}
+                "recursion_limit": max(80, 2 * (settings.MAIN_MAX_ROUNDS + settings.BROWSER_MAX_STEPS) + 12)}
 
     @staticmethod
     def recovery_candidate(run):
@@ -484,7 +506,7 @@ class RunService:
         config['configurable'].update(admission_ticket=token, browser_session_id=link.id, browser_resume_pause_id=pause_id)
         return config
 
-    async def finish(self, conv_id: int, user_id: int, snapshot, config=None) -> dict:
+    async def finish(self, conv_id: int, user_id: int, snapshot, config=None, *, activity_events=None) -> dict:
         values = snapshot.values
         from app.models.task_context import update_task_context
         result = {
@@ -498,8 +520,15 @@ class RunService:
             "task_context": update_task_context(values),
             "context_usage": (values.get('context_compaction') or {}).get('breakdown', {}),
         }
+        if activity_events:
+            result['activity_events'] = activity_events
         if metrics := metrics_from(config):
             result['metrics'] = metrics
+        if values.get('main_loop_mode') == 'native_tools':
+            result['main_loop_mode'] = values['main_loop_mode']
+            result['native_phase_two'] = values.get('native_phase_two', False)
+            result['native_answer_strategy'] = values.get('native_answer_strategy')
+            result['native_semantic_review'] = values.get('native_semantic_review', False)
         if result["interrupted"] is not None or result["cancelled"]:
             if config and result["interrupted"] is not None:
                 cfg = config["configurable"]

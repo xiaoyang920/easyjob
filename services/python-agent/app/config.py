@@ -48,6 +48,8 @@ class Settings:
     CHECKPOINT_RETENTION_DAYS: int = max(1, int(os.getenv('AGENT_CHECKPOINT_FAILURE_RETENTION_DAYS',
                                                        os.getenv('AGENT_CHECKPOINT_RETENTION_DAYS', '7'))))
     MAIN_MAX_ROUNDS: int = max(1, min(20, int(os.getenv("AGENT_MAIN_MAX_ROUNDS", "8"))))
+    AGENT_MAIN_LOOP_MODE: str = os.getenv("AGENT_MAIN_LOOP_MODE", "native_stream").strip().lower()
+    AGENT_NATIVE_SEMANTIC_REVIEW: bool = os.getenv('AGENT_NATIVE_SEMANTIC_REVIEW', 'false').strip().lower() in ('true', '1', 'yes')
     MAIN_MAX_TASKS: int = max(1, min(32, int(os.getenv("AGENT_MAIN_MAX_TASKS", "8"))))
     BROWSER_MAX_STEPS: int = max(1, min(32, int(os.getenv("AGENT_BROWSER_MAX_STEPS", "24"))))
     # Character limits are secondary protection; token limits govern model calls.
@@ -104,16 +106,16 @@ class Settings:
         if provider == "gemini-neon":
             return GEMINI_NEON_MODEL
         return self.GEMINI_MODEL if provider == "gemini" else self.DEEPSEEK_MODEL
-    
+
     # DashScope (阿里云 Reranker)
     DASHSCOPE_API_KEY: str = os.getenv("DASHSCOPE_API_KEY", "")
-    
+
     # Elasticsearch
     ES_HOST: str = os.getenv("ES_HOST", "localhost")
     ES_PORT: int = int(os.getenv("ES_PORT", "9200"))
     ES_USERNAME: str = os.getenv("ES_USERNAME", "")
     ES_PASSWORD: str = os.getenv("ES_PASSWORD", "")
-    
+
     # Redis（会话缓存等，跟 Java 共用同一个）
     REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
     REDIS_PORT: int = int(os.getenv("REDIS_PORT", "6379"))
@@ -125,10 +127,10 @@ class Settings:
     REDIS_STACK_PORT: int = int(os.getenv("REDIS_STACK_PORT", "6379"))
     REDIS_STACK_DB: int = int(os.getenv("REDIS_STACK_DB", "0"))
     REDIS_STACK_PASSWORD: str = os.getenv("REDIS_STACK_PASSWORD")
-    
+
     # DeepSeek Search / Fetch 与模型共用 API Key，工具端点独立于聊天代理地址。
     DEEPSEEK_TOOLS_BASE_URL: str = os.getenv("DEEPSEEK_TOOLS_BASE_URL", "https://api.deepseek.com/v1")
-    
+
     # RAG 参数
     COARSE_TOP_K: int = max(1, min(100, int(os.getenv("COARSE_TOP_K", "20"))))
     QUERY_VECTOR_CACHE_CAPACITY: int = max(0, min(4096, int(os.getenv("AGENT_QUERY_VECTOR_CACHE_CAPACITY", "512"))))

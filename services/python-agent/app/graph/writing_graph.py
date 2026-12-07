@@ -1,5 +1,5 @@
 """Checkpoint draft generation separately from approval and saving."""
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
@@ -28,6 +28,7 @@ class WritingInput(TypedDict):
     capabilities: list[str]
     user_profile: dict
     active_constraints: list[dict]
+    restricted_capabilities: NotRequired[list[str]]
     target_draft: dict
     request_goal: str
     main_round: int

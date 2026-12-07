@@ -138,6 +138,24 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(capture.first_answer_ms, 60)
         with self.assertRaises(ValueError): capture.frame('__ANSWER__:{"type":"delta","seq":1,"content":"late"}', 120)
 
+    def test_reset_excludes_retracted_text_from_evaluation(self):
+        capture = StreamCapture()
+        capture.frame('__CONV_ID__:123', 0)
+        capture.frame('__RUN_ID__:run', 1)
+        frames = [
+            {'type': 'start', 'round': 1},
+            {'type': 'delta', 'round': 1, 'seq': 0, 'content': '查询前说明'},
+            {'type': 'reset', 'round': 1},
+            {'type': 'start', 'round': 2},
+            {'type': 'delta', 'round': 2, 'seq': 0, 'content': '查询结果'},
+            {'type': 'end', 'round': 2, 'chunks': 1},
+        ]
+        for elapsed, frame in enumerate(frames, 2):
+            capture.frame('__ANSWER__:' + json.dumps(frame), elapsed)
+        capture.frame('__REPLY__:' + json.dumps({'content': '已核对的查询结果'}), 8)
+        self.assertEqual(capture.result()['reply'], '已核对的查询结果')
+        self.assertEqual(capture.first_answer_ms, 6)
+
     def test_stream_failure_and_truncation_not_success(self):
         capture = StreamCapture()
         capture.frame('__CONV_ID__:123', 0)

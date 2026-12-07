@@ -5,6 +5,22 @@ from app.graph.staged_plan import ExecutionTask
 
 
 class AgentPlanEventsTests(unittest.IsolatedAsyncioTestCase):
+    def test_public_tool_targets_show_specific_actions_without_browser_values_or_url_paths(self):
+        target = agent_events.tool_activity_target
+        self.assertEqual('杭州天气', target('web_search', {'query': '杭州天气'}))
+        self.assertEqual('chat.deepseek.com', target('browser_open', {'url': 'https://chat.deepseek.com/chat?id=private'}))
+        self.assertEqual('1 个字段 · chat.deepseek.com', target('browser_fill',
+            {'fields': [{'elementId': 'field', 'text': 'private text'}]}, 'https://chat.deepseek.com'))
+        self.assertEqual('向下 · chat.deepseek.com', target('browser_scroll', {'dy': 400}, 'https://chat.deepseek.com'))
+        self.assertEqual('', target('web_search', {'query': 'token=private'}))
+
+    async def test_browser_activity_without_graph_step_uses_the_node_id(self):
+        for config in (None, {}, {'metadata': {}}):
+            with patch.object(agent_events, 'get_config', side_effect=RuntimeError if config is None else None,
+                              return_value=config), patch.object(agent_events, 'publish_event', AsyncMock()) as publish:
+                await agent_events.node_activity({'main_round': 2}, 'native_browser_node', 'active')
+            self.assertEqual('main/round_2/native_browser_node', publish.await_args.args[0]['id'])
+
     async def test_result_notes_use_outcome_and_counts_without_raw_content(self):
         outcomes = [
             ({'status': 'succeeded', 'kind': 'search', 'citations': [{'excerpt': 'private'}]},

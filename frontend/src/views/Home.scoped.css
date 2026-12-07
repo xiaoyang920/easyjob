@@ -571,7 +571,15 @@
 
 .recommend-refresh:hover:not(:disabled) {
   border-color: var(--ej-ink);
-  background: var(--studio-lime-soft); color: var(--ej-on-color);
+  background: var(--ej-surface-muted, var(--ej-surface));
+  color: var(--ej-ink);
+}
+
+.recommend-refresh:focus { outline: none; }
+.recommend-refresh:focus-visible {
+  border-color: var(--ej-ink);
+  outline: 2px solid color-mix(in srgb, var(--ej-ink) 35%, transparent);
+  outline-offset: 2px;
 }
 
 .recommend-refresh:disabled { opacity: .6; cursor: wait; }

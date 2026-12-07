@@ -1,0 +1,263 @@
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, Mock, patch
+
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+
+from app.graph import action_runtime, builder, native_browser, native_main_agent as native, staged_runtime
+from app.graph.nodes import writing_worker
+from app.graph.state_factory import create_initial_state
+from app.models.draft import DraftOutput
+from app.services import browser_control, main_tools
+from app.services.run_service import interrupt_payload
+from fakes import RUN_ID, repository
+from test_native_tool_loop import StreamingModel, tool
+
+
+def workflow_state(message, **values):
+    return create_initial_state(7, message, []) | native.native_run_options(
+        message, 'stream', full=True, phase_two=True) | values
+
+
+def response(name, call_id, args):
+    return [AIMessageChunk(content='', tool_calls=[tool(name, call_id, args)])]
+
+
+class NativeWorkflowTests(IsolatedAsyncioTestCase):
+    async def test_draft_actions_wait_for_approval_and_keep_existing_version(self):
+        doc = {'article_id': '42', 'revision_id': '5', 'lock_version': 3, 'title': '原文', 'summary': '',
+               'content': '原文', 'content_type': 2, 'editable': True}
+        for existing, decision in ((False, 'reject'), (True, 'approve')):
+            with self.subTest(existing=existing, decision=decision):
+                steps = [response('discover_workflow', 'load', {'workflow': 'drafts'})]
+                args = {'instruction': '整理项目周报'}
+                if existing:
+                    steps.append(response('read_draft', 'read', {'article_id': 42}))
+                    args |= {'draft_source_task_id': 'native_2_0', 'depends_on': ['native_2_0']}
+                steps.append(response('create_article_draft', 'draft', args))
+                state = workflow_state('生成或更新项目周报草稿', run_id=RUN_ID, execution_token='first')
+                initial_tools = {schema['name'] for schema in native.tool_schemas(state)}
+                self.assertNotIn('read_draft', initial_tools)
+                self.assertNotIn('create_article_draft', initial_tools)
+                state_read = {'status': 'succeeded', 'result': doc['content'], 'draft_document': doc,
+                              'citations': [], 'article_cards': []}
+                config = {'configurable': {'thread_id': f'draft-{decision}', 'execution_token': 'first'},
+                          'recursion_limit': 80}
+                model = StreamingModel(responses=steps)
+                content = DraftOutput(title='项目周报', summary='摘要', content='周报正文。')
+                with patch.object(native, 'get_llm', return_value=model), \
+                        patch.object(native, 'agent_plugin_catalog', AsyncMock(return_value={
+                            'available_plugins': [], 'available_plugin_tools': []})), \
+                        patch.object(staged_runtime, 'run_repository', repository()), \
+                        patch.object(main_tools, 'retrieve_drafts', AsyncMock(return_value=state_read)), \
+                        patch.object(writing_worker, 'generate_draft', AsyncMock(return_value=content)), \
+                        patch.object(writing_worker, 'save_approved_draft', AsyncMock(return_value=42)) as save:
+                    saver = InMemorySaver()
+                    graph = builder._build_graph().compile(checkpointer=saver)
+                    await graph.ainvoke(state, config)
+                    approval = interrupt_payload(await graph.aget_state(config))
+                    self.assertEqual('confirm_save_draft', approval['action'])
+                    self.assertEqual('42' if existing else None, approval['targetArticleId'])
+                    save.assert_not_awaited()
+                    config['configurable']['execution_token'] = 'resumed'
+                    graph = builder._build_graph().compile(checkpointer=saver)
+                    result = await graph.ainvoke(Command(resume={'runId': RUN_ID, 'draftHash': approval['draftHash'],
+                                                                 'action': decision}), config)
+                    if existing:
+                        save.assert_awaited_once()
+                        target = save.call_args.args[0]['target_draft']
+                        self.assertEqual(('42', '5', 3), (target['article_id'], target['revision_id'], target['lock_version']))
+                    else:
+                        save.assert_not_awaited()
+                self.assertEqual(model.i, len(steps))
+                self.assertEqual(42 if existing else None, result['draft_article_id'])
+                self.assertIn('已保存' if existing else '取消', result['final_reply'])
+
+    async def test_delegation_uses_dependency_graph_then_returns_tool_result_to_main(self):
+        calls = [
+            response('discover_workflow', 'load', {'workflow': 'delegation'}),
+            response('delegate_tasks', 'analysis', {'tasks': [
+                {'task_id': 'source', 'subagent': 'analysis', 'instruction': '整理第一段'},
+                {'task_id': 'combined', 'subagent': 'analysis', 'instruction': '组合总结', 'depends_on': ['source']},
+            ]}),
+            [AIMessageChunk(content='已完成分步整理。')],
+        ]
+        model = StreamingModel(responses=calls)
+        executed = []
+
+        async def worker(context, task):
+            executed.append(task.task_id)
+            if task.task_id == 'combined':
+                self.assertIn('第一段结果', context['dependency_context'])
+            return {task.task_id: {'status': 'succeeded', 'kind': 'analysis', 'actor': 'subagent',
+                                   'result': '第一段结果' if task.task_id == 'source' else '整合结果'}}
+
+        state = workflow_state('拆成有依赖的分析任务')
+        with patch.object(native, 'get_llm', return_value=model), patch.object(action_runtime, 'run_subagent', worker):
+            result = await builder._build_graph().compile().ainvoke(state)
+        self.assertEqual(['source', 'combined'], executed)
+        self.assertEqual('analysis', model.requests[-1][-1].tool_call_id)
+        self.assertEqual({'tasks': {'source': 'succeeded', 'combined': 'succeeded'}},
+                         json.loads(model.requests[-1][-1].content))
+        self.assertEqual('已完成分步整理。', result['final_reply'])
+
+    async def test_browser_authorization_can_resume_to_native_browser_node(self):
+        state = workflow_state('请用浏览器打开 https://example.org/', browser_on_demand=True, conversation_id=42)
+        model = StreamingModel(responses=[
+            response('run_browser_task', 'browser', {'goal': '打开用户指定的页面', 'url': 'https://example.org/'}),
+        ])
+        config = {'configurable': {'thread_id': 'native-browser-denial'}}
+        with patch.object(native, 'get_llm', return_value=model), \
+                patch.object(browser_control.browser, 'reusable', return_value=None), \
+                patch.object(browser_control, 'send_action', AsyncMock()) as action, \
+                patch.object(builder, 'main_agent_node', AsyncMock()) as legacy:
+            saver = InMemorySaver()
+            graph = builder._build_graph().compile(checkpointer=saver)
+            await graph.ainvoke(state, config)
+            gate = interrupt_payload(await graph.aget_state(config))
+            self.assertEqual('browser_authorization', gate['kind'])
+            self.assertEqual('https://example.org', gate['target']['origin'])
+            config['configurable'].update(browser_authorization_pause_id=gate['pauseId'],
+                                          browser_authorization_decision='deny')
+            graph = builder._build_graph().compile(checkpointer=saver)
+            result = await graph.ainvoke(Command(resume={'pauseId': gate['pauseId']}), config)
+        legacy.assert_not_awaited()
+        action.assert_not_awaited()
+        self.assertEqual('declined', result['native_browser_summary']['status'])
+        self.assertIn('未授权', result['final_reply'])
+
+    async def test_browser_observations_stay_in_subagent_while_summary_returns_to_main(self):
+        state = workflow_state('读一下当前网页', browser_session_id='connected',
+            native_browser_task={'goal': '读取页面标题', 'step': 0})
+        link = SimpleNamespace(snapshot=None, tabs=None, results={}, multi_tab=False, vision=False, paused=False,
+                               supports_resume=False, last_action=None, scroll_stalls={}, submitted_preview=lambda: [])
+        browser_invoke = AsyncMock(side_effect=[
+            AIMessage(content='', tool_calls=[tool('browser_observe', 'observe', {})]),
+            AIMessage(content='页面标题是测试文档。'),
+        ])
+        seen_schemas = []
+
+        def bind(schemas):
+            seen_schemas.extend(schema['name'] for schema in schemas)
+            return SimpleNamespace(ainvoke=browser_invoke)
+
+        async def execute(state):
+            tid = state['action_task_ids'][0]
+            link.results[tid] = 'PRIVATE_DOM_MARKER'
+            return {'task_results': {tid: {'status': 'succeeded', 'kind': 'tool', 'actor': 'main',
+                'tool_name': 'browser_observe', 'browser_outcome': 'observed', 'result': '已读取页面',
+                'private_context': True}}}
+
+        main_model = StreamingModel(responses=[[AIMessageChunk(content='页面标题是测试文档。')]])
+        browser_steps = {'active': [], 'done': []}
+        with patch.object(browser_control.browser, 'for_run', return_value=link), \
+                patch.object(browser_control.browser, 'pause_payload', return_value=None), \
+                patch.object(native_browser, 'get_llm', return_value=SimpleNamespace(bind_tools=bind)), \
+                patch.object(builder, 'execute_tool_node', execute), patch.object(native, 'get_llm', return_value=main_model):
+            async for event in builder._build_graph().compile().astream_events(state, version='v2'):
+                if event['event'] == 'on_custom_event' and event['name'] == 'agent_event':
+                    data = event['data']
+                    if data.get('label') == '规划浏览器操作':
+                        browser_steps[data['status']].append(data['id'])
+                if event['event'] == 'on_chain_end' and event['name'] == 'LangGraph':
+                    result = event['data']['output']
+        self.assertEqual(2, len(set(browser_steps['active'])))
+        self.assertEqual(browser_steps['active'], browser_steps['done'])
+        self.assertTrue(seen_schemas)
+        self.assertTrue(set(seen_schemas) <= browser_control.BROWSER_TOOLS)
+        self.assertIn('PRIVATE_DOM_MARKER', browser_invoke.await_args.args[0][1].content)
+        self.assertNotIn('PRIVATE_DOM_MARKER', main_model.requests[0][1].content)
+        self.assertIn('页面标题是测试文档', main_model.requests[0][1].content)
+        self.assertEqual('页面标题是测试文档。', result['final_reply'])
+
+    def test_browser_view_keeps_recent_unique_text_only_from_the_current_page(self):
+        page = {'tabId': 1, 'documentId': 'doc', 'path': '/chat', 'text': '旧段落'}
+        pages = [page, {**page, 'text': '前一屏'}, {**page, 'tabId': 2, 'text': '其他标签页内容'},
+                 {**page, 'text': '前一屏'}, {**page, 'text': '当前屏'}]
+        observations = [json.dumps({'data': snapshot}) for snapshot in pages]
+        self.assertEqual(['旧段落', '前一屏'], native_browser.earlier_visible_text(observations, pages[-1]))
+
+    async def test_stalled_scroll_explains_rejection_then_summarizes_existing_page(self):
+        state = workflow_state('读取网页上的回答', native_browser_task={'goal': '读取回答', 'step': 2},
+            task_results={'read': {'tool_name': 'browser_observe', 'browser_outcome': 'observed'}})
+        snapshot = {'id': 'snap', 'tabId': 7, 'text': '当前读到的回答'}
+        link = SimpleNamespace(snapshot=snapshot, tabs=None, results={'read': json.dumps({'data': snapshot})},
+                               multi_tab=False, vision=False, last_action=None, scroll_stalls={'down': 2},
+                               submitted_preview=lambda: [])
+        scroll = AIMessage(content='', tool_calls=[tool('browser_scroll', 'scroll', {'dy': 400})])
+        invoke = AsyncMock(side_effect=[scroll, scroll, AIMessage(content='已读到部分回答。')])
+        model = SimpleNamespace(bind_tools=Mock(return_value=SimpleNamespace(ainvoke=invoke)), ainvoke=invoke)
+        with patch.object(browser_control.browser, 'for_run', return_value=link), \
+                patch.object(native_browser, 'get_llm', return_value=model):
+            first = await native_browser.native_browser_node(state)
+            second = await native_browser.native_browser_node(state | first)
+            final = await native_browser.native_browser_node(state | second)
+        self.assertEqual(['native_browser', 'native_browser', 'native_answer'],
+                         [result['main_action'] for result in (first, second, final)])
+        requests = [json.loads(call.args[0][1].content) for call in invoke.await_args_list]
+        error = requests[1]['previous_action_error']
+        self.assertEqual(('scroll_stalled', 'down', False), (error['code'], error['direction'], error['answer_only']))
+        self.assertIn('本次滚动未执行', error['message'])
+        self.assertTrue(requests[2]['previous_action_error']['answer_only'])
+        self.assertEqual(2, model.bind_tools.call_count)
+        self.assertIn('当前读到的回答', json.loads(requests[2]['browser_context']['latest_observation'])['data']['text'])
+        self.assertEqual('已读到部分回答。', final['native_browser_summary']['text'])
+
+    async def test_images_are_attached_only_to_model_messages(self):
+        path = 'ai-chat/7/photo.png'
+        image = {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,ABCDEF'}}
+        model = StreamingModel(responses=[[AIMessageChunk(content='我看到了图片。')]])
+        state = workflow_state('描述图片', user_image_paths=[path])
+        with patch.object(native, 'get_llm', return_value=model), \
+                patch.object(native, 'prepare_visual_inputs', return_value={path: image}):
+            result = await builder._build_graph().compile().ainvoke(state)
+        self.assertIn(image, model.requests[0][2].content)
+        self.assertNotIn('ABCDEF', json.dumps(result))
+        self.assertEqual('我看到了图片。', result['final_reply'])
+
+    async def test_takeover_reobserves_before_the_native_browser_continues(self):
+        state = workflow_state('查看浏览器页面', browser_session_id='connected',
+            native_browser_task={'goal': '在接管后核对页面', 'step': 0})
+        link = SimpleNamespace(snapshot=None, tabs=None, results={}, multi_tab=False, vision=False, paused=False,
+                               supports_resume=True, pause_signal=asyncio.Event(), last_action=None,
+                               scroll_stalls={}, submitted_preview=lambda: [])
+        pause = {'kind': 'browser_takeover', 'runId': '', 'pauseId': 'takeover', 'browserSessionId': 'connected'}
+        model_invoke = AsyncMock(side_effect=[
+            AIMessage(content='', tool_calls=[tool('browser_observe', 'observe', {})]),
+            AIMessage(content='接管后已核对当前页面。'),
+        ])
+        model = SimpleNamespace(bind_tools=lambda _: SimpleNamespace(ainvoke=model_invoke))
+
+        async def execute(state):
+            link.paused = True
+            link.pause_signal.set()
+            return {}
+
+        async def reobserve(context):
+            task = context['current_task']
+            self.assertEqual('browser_observe', task['tool_name'])
+            link.results[task['task_id']] = '已接管后重新读取的内容'
+            return {'status': 'succeeded', 'result': '已读取当前页面', 'browser_outcome': 'observed'}
+
+        config = {'configurable': {'thread_id': 'native-browser-takeover'}}
+        answer_model = StreamingModel(responses=[[AIMessageChunk(content='接管后已核对当前页面。')]])
+        with patch.object(browser_control.browser, 'for_run', return_value=link), \
+                patch.object(browser_control.browser, 'pause_payload', side_effect=lambda _: pause if link.paused else None), \
+                patch.object(browser_control, 'browser_tool', side_effect=reobserve) as observation, \
+                patch.object(native_browser, 'get_llm', return_value=model), \
+                patch.object(builder, 'execute_tool_node', execute), patch.object(native, 'get_llm', return_value=answer_model):
+            graph = builder._build_graph().compile(checkpointer=InMemorySaver())
+            await graph.ainvoke(state, config)
+            self.assertEqual(pause, interrupt_payload(await graph.aget_state(config)))
+            observation.assert_not_awaited()
+            link.paused = False
+            link.pause_signal.clear()
+            config['configurable']['browser_resume_pause_id'] = pause['pauseId']
+            result = await graph.ainvoke(Command(resume={'pauseId': pause['pauseId']}), config)
+        observation.assert_awaited_once()
+        self.assertIn('重新读取的内容', model_invoke.await_args.args[0][1].content)
+        self.assertEqual('接管后已核对当前页面。', result['final_reply'])

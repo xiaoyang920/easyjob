@@ -796,6 +796,9 @@ async def apply_product_features(database, migration_name='022_product_features.
                         ):
                             continue
                         await connection.execute(statement)
+                    if migration.name == '062_agent_public_sources.sql':
+                        from app.services.public_sources import backfill_public_sources
+                        await backfill_public_sources(connection)
                     await connection.execute('INSERT INTO agent_schema_migration(version,checksum) VALUES(:v,:c)',{'v':migration.name,'c':checksum})
             finally:
                 if foreign_key_checks is not None:
@@ -803,6 +806,10 @@ async def apply_product_features(database, migration_name='022_product_features.
         finally:await connection.fetch_val("SELECT RELEASE_LOCK('easyjob_agent_schema')")
 
 async def check_product_features(database):
+    public_source_index = await database.fetch_val("""SELECT COUNT(*) FROM information_schema.tables
+        WHERE table_schema=DATABASE() AND table_name='agent_public_source'""")
+    if public_source_index != 1:
+        raise RuntimeError('公共资料索引未就绪，请执行 python -m app.migrate')
     columns=await database.fetch_val("""SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
         AND ((table_name='ai_conversation' AND column_name IN ('is_pinned','metadata_version','is_writing','writing_article_id'))
           OR (table_name='ai_message' AND column_name='run_id'))""")

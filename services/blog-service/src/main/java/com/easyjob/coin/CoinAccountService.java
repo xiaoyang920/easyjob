@@ -23,6 +23,8 @@ public class CoinAccountService {
             Map.entry("ARTICLE_COIN_IN", "文章获投结算"),
             Map.entry("SKIN", "购买空间装扮"),
             Map.entry("GROWTH_BUY", "兑换阅读成长套餐"),
+            Map.entry("PLUGIN_BUY", "获取 AI 插件"),
+            Map.entry("PLUGIN_SALE", "AI 插件出售收益"),
             Map.entry("ADMIN_ADJUSTMENT", "系统调账")
     );
 
@@ -34,9 +36,13 @@ public class CoinAccountService {
 
     public Map<String, Object> lockActiveAccount(Long userId) {
         if (userId == null) throw new BusinessException(401, "请先登录");
-        Map<String, Object> account = store.lockAccount(userId);
+        Map<String, Object> account = lockAccount(userId);
         assertActive(account);
         return account;
+    }
+
+    Map<String, Object> lockAccount(Long userId) {
+        return store.lockAccount(userId);
     }
 
     public void assertActive(Map<String, Object> account) {

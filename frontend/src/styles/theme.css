@@ -687,9 +687,9 @@ html .ej-select-menu .el-select-dropdown__item.is-disabled { color:var(--ej-mute
 html .el-dialog.ej-dialog { display:flex; flex-direction:column; max-width:calc(100vw - 32px); max-height:calc(100dvh - 40px); margin:20px auto; padding:24px; border:1.5px solid var(--ej-ink); border-radius:22px; background:var(--ej-surface); color:var(--ej-ink); box-shadow:var(--ej-shadow-lift); font-family:var(--ej-font); }
 html .ej-dialog .el-dialog__header { flex-shrink:0; padding:0 36px 18px 0; margin:0; border-bottom:1px solid var(--ej-hairline); }
 html .ej-dialog .el-dialog__title { color:var(--ej-ink); font-size:20px; font-weight:700; line-height:1.4; }
-html .ej-dialog .el-dialog__headerbtn { top:15px; right:15px; width:32px; height:32px; border-radius:50%; }
-html .ej-dialog .el-dialog__headerbtn:hover { background:var(--studio-lime-soft); color: var(--ej-on-color); }
-html .ej-dialog .el-dialog__headerbtn .el-dialog__close { color:var(--ej-ink); }
+html .ej-dialog .el-dialog__headerbtn { top:15px; right:15px; width:32px; height:32px; border-radius:50%; z-index:20; display:inline-flex; align-items:center; justify-content:center; padding:0; background:color-mix(in srgb, var(--ej-ink) 7%, var(--ej-surface)); border:1px solid var(--ej-line); }
+html .ej-dialog .el-dialog__headerbtn:hover { background:var(--studio-lime-soft); border-color:var(--ej-ink); color: var(--ej-on-color); }
+html .ej-dialog .el-dialog__headerbtn .el-dialog__close { color:var(--ej-ink); font-size:16px; }
 html .ej-dialog .el-dialog__body { min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:18px 0; color:var(--ej-ink); scrollbar-width:thin; }
 html .ej-dialog .el-dialog__footer { flex-shrink:0; padding:16px 0 0; border-top:1px solid var(--ej-hairline); }
 html .ej-dialog.modern-dialog .el-dialog__header { border-bottom:0; padding-bottom:0; }

@@ -12,6 +12,7 @@ let attemptedPolicyRecovery = false
 let handshakeFailures = 0
 let retry: ReturnType<typeof setTimeout> | undefined
 let heartbeat: ReturnType<typeof setInterval> | undefined
+let onlineUsers: Set<string> | null = null
 
 function emit(event: any) {
   for (const listener of listeners) {
@@ -31,6 +32,7 @@ function close() {
   clearInterval(heartbeat)
   const prior = socket
   socket = null
+  onlineUsers = null
   if (prior) {
     prior.onclose = null
     prior.close()
@@ -75,11 +77,19 @@ async function connect() {
     }
     transport.onmessage = event => {
       if (socket !== transport) return
-      try { emit(JSON.parse(event.data)) } catch { /* Persisted API is authoritative. */ }
+      try {
+        const data = JSON.parse(event.data)
+        if (data.type === 'online_users' && Array.isArray(data.userIds)) {
+          onlineUsers = new Set(data.userIds)
+        } else if (data.type === 'online') onlineUsers?.add(data.userId)
+        else if (data.type === 'offline') onlineUsers?.delete(data.userId)
+        emit(data)
+      } catch { /* Persisted API is authoritative. */ }
     }
     transport.onclose = event => {
       if (socket !== transport) return
       socket = null
+      onlineUsers = null
       clearInterval(heartbeat)
       if (openedAt && Date.now() - openedAt >= 30_000) {
         failures = 0
@@ -123,7 +133,11 @@ export function subscribeChatEvents(listener: Listener) {
   void connect()
   const current = socket
   if (current?.readyState === WebSocket.OPEN) queueMicrotask(() => {
-    if (listeners.has(listener) && socket === current && current.readyState === WebSocket.OPEN) listener({ type: 'connected' })
+    if (!listeners.has(listener) || socket !== current || current.readyState !== WebSocket.OPEN) return
+    listener({ type: 'connected' })
+    if (onlineUsers && listeners.has(listener) && socket === current) {
+      listener({ type: 'online_users', userIds: [...onlineUsers] })
+    }
   })
   return () => {
     listeners.delete(listener)

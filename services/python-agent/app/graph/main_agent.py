@@ -270,6 +270,7 @@ def validate_loaded_context(decision, view):
 
 
 BOUNDARY_REASONS = {
+    'native_answer_unavailable': '回答未通过引用或执行结果校验，请收窄问题后重试。',
     'context_budget': '当前资料超出处理预算，请收窄任务或指定要使用的资料。',
     'action_contract': '本轮动作格式未通过校验，已停止执行。请重新描述目标后再试。',
     'browser_reply_unavailable': '浏览器操作已返回页面资料，但未能整理出可靠的答复。可以继续读取当前页面，已执行的操作无需再做一次。',
@@ -945,8 +946,19 @@ def preflight_action(state, decision, round_number):
 
 
 def validate_action(state, decision, round_number):
-    from app.services.browser_control import BROWSER_TOOLS
     plan = compile_action_plan(decision, round_number)
+    if decision.action == 'write_draft' and (plan.tasks[0].draft_source_task_id
+            or decision.evidence_assessment is not None and plan.tasks[0].requires_evidence):
+        try:
+            task_context({**state, 'main_decision': decision.model_dump()}, plan.tasks[0])
+        except ValueError:
+            return bounded_evidence_reply(state, "草稿所需的可编辑全文或有效证据不可用，未启动生成。请读取最新草稿、补充资料或调整写作要求。")
+    return validate_execution_plan(state, plan, round_number, action=decision.action,
+                                   assessment=decision.evidence_assessment,
+                                   artifact_ids=[a.task_id for a in decision.artifacts])
+
+
+def validate_execution_plan(state, plan, round_number, *, action, assessment=None, artifact_ids=()):
     tasks = plan.tasks
     if tasks[0].tool_name in CONTEXT_READ_TOOLS and context_read_count(state) >= settings.CONTEXT_READ_MAX_CALLS:
         return bounded_evidence_reply(state, '已达到本次上下文回查次数上限，请指定更小的资料范围。')
@@ -958,11 +970,6 @@ def validate_action(state, decision, round_number):
     if execution_task_count(results) + sum(t.tool_name not in CONTEXT_READ_TOOLS for t in tasks) > main_task_limit(state):
         return bounded_evidence_reply(state, "已达到本次任务数量上限，请收窄范围后继续。")
     stages = validate_plan_contract(plan, results)
-    if decision.action == 'write_draft' and (tasks[0].draft_source_task_id or decision.evidence_assessment is not None and tasks[0].requires_evidence):
-        try:
-            task_context({**state, 'main_decision': decision.model_dump()}, tasks[0])
-        except ValueError:
-            return bounded_evidence_reply(state, "草稿所需的可编辑全文或有效证据不可用，未启动生成。请读取最新草稿、补充资料或调整写作要求。")
     fingerprints = []
     for task in tasks:
         fingerprints.append(task_fingerprint(task))
@@ -988,11 +995,11 @@ def validate_action(state, decision, round_number):
     if repeated or len(set(fingerprints)) != len(fingerprints):
         return bounded_evidence_reply(state, "下一步重复了已执行的策略，已停止重复执行。请补充资料或收窄目标。")
     return {"plan": plan.model_dump(), "stages": stages, "action_task_ids": [t.task_id for t in tasks],
-            "action_history": [*state.get("action_history", []), {"round": round_number, "action": decision.action,
-                               "evidence_assessment": decision.evidence_assessment.model_dump() if decision.evidence_assessment else None,
+            "action_history": [*state.get("action_history", []), {"round": round_number, "action": action,
+                               "evidence_assessment": assessment.model_dump() if assessment else None,
                                "task_ids": [t.task_id for t in tasks], "fingerprints": fingerprints,
                                "tasks": [t.model_dump() for t in tasks],
-                               "artifact_ids": [a.task_id for a in decision.artifacts]}],
+                               "artifact_ids": list(artifact_ids)}],
             "active_workers": list(dict.fromkeys(t.kind for t in tasks))}
 
 

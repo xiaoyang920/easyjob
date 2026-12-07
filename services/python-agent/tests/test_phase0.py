@@ -334,6 +334,9 @@ class EntryTests(unittest.IsolatedAsyncioTestCase):
         history = patch('app.services.run_service.run_history.previous', AsyncMock(return_value=({}, {})))
         history.start()
         self.addCleanup(history.stop)
+        directory = patch('app.services.run_service.run_history.public_directory', AsyncMock(return_value={}))
+        directory.start()
+        self.addCleanup(directory.stop)
         self.admission = patch.object(main, 'execution_admission', SimpleNamespace(acquire=AsyncMock(return_value='ticket'), release=AsyncMock()))
         self.admission.start()
         # These assertions exercise graph/result parity, not persistence transport.

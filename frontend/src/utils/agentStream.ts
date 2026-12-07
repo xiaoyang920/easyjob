@@ -8,6 +8,7 @@ export interface AgentActivityItem {
   label: string
   status: ActivityStatus
   detail?: string
+  target?: string
   actor?: string
   taskId?: string
   startedAt?: number
@@ -37,13 +38,14 @@ export interface AgentStreamState {
   activities: AgentActivityItem[]
   plan: AgentPlanTask[]
   timeline: AgentTimelineEntry[]
+  answerRound: number
   answerSequence: number
   answerReceiving: boolean
 }
 
 export function createAgentState(): AgentStreamState {
   return { status: 'working', startedAt: Date.now(), richEvents: false, commentary: [],
-    activities: [], plan: [], timeline: [], answerSequence: 0, answerReceiving: false }
+    activities: [], plan: [], timeline: [], answerRound: 0, answerSequence: 0, answerReceiving: false }
 }
 
 export function deliveryReviewWarning(state: AgentStreamState): string | undefined {
@@ -115,6 +117,7 @@ export function applyAgentEvent(state: AgentStreamState, event: Record<string, a
     }
     Object.assign(item, { label: event.label.slice(0, 120), status: event.status,
       detail: typeof event.detail === 'string' ? event.detail.slice(0, 500) : '', actor: event.actor, taskId: event.taskId })
+    if (typeof event.target === 'string') item.target = event.target.slice(0, 240)
     if (event.status !== 'active') item.finishedAt = now
     const task = state.plan.find(task => task.id === event.taskId)
     if (task) {
@@ -144,6 +147,19 @@ export function restoreAgentState(message: Record<string, any>): AgentStreamStat
 }
 
 export function applyAnswerChunk(state: AgentStreamState, content: string, event: Record<string, any>): string {
+  if (event.round !== undefined) {
+    if (!Number.isSafeInteger(event.round) || event.round < 1) return content
+    if (event.type === 'start') {
+      if (event.round <= state.answerRound) return content
+      state.answerRound = event.round
+    } else if (event.round !== state.answerRound || !state.answerReceiving) {
+      return content
+    } else if (event.type === 'reset') {
+      state.answerReceiving = false
+      state.answerSequence = 0
+      return ''
+    }
+  }
   if (event.type === 'start') {
     state.answerSequence = 0
     state.answerReceiving = true

@@ -42,7 +42,11 @@ def execution_facts(state):
     task = state.get('task_context') or {}
     user_context = {'current_message': state.get('user_message', ''),
         'task_requirements': {key: task[key] for key in ('goal', 'active_requirements', 'revoked_requirements', 'decisions') if key in task}}
+    native_writes = ({'github_issue_created': any(result.get('status') == 'succeeded'
+        and result.get('confirmed_write') == 'github.create_issue' for result in (state.get('task_results') or {}).values())}
+        if state.get('native_phase_two') else {})
     return {'retrievals': retrievals, 'drafts': drafts, 'public_tool_results': public_tools, 'editor_documents': editor_documents,
+        **native_writes,
         'user_context': user_context,
         'conversation_messages': list(conversation_messages.values()),
         'memory_write': state.get('memory_write_status') or 'not_submitted',
@@ -69,6 +73,10 @@ def execution_issues(text, facts):
             issues.append(reason)
     if completed and re.search(r'(?:没有|未)(?:进行|执行|使用|调用|开启)?联网(?:检索|搜索)', visible):
         issues.append('实际已有完成的联网检索，不能声称未执行')
+    if facts.get('github_issue_created') is False and re.search(
+            r'(?:已(?:经)?(?:成功)?|(?<![未不])成功)(?:在 GitHub )?(?:创建|提交)(?:了)?\s*(?:GitHub\s*)?Issue',
+            visible, flags=re.IGNORECASE):
+        issues.append('没有 GitHub Issue 写入成功记录')
     return issues
 
 

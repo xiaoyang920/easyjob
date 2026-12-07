@@ -24,7 +24,7 @@ const glyph = computed(() => nameInitial(props.label) || nameInitial(props.title
   background-image: repeating-linear-gradient(135deg, #11110f12 0 1px, transparent 1px 13px); color: var(--ej-on-color);
 }
 #app .cover-glyph-char {
-  position: absolute; right: 10%; bottom: -.2em;
+  position: absolute; right: 10%; bottom: -.04em;
   font-size: var(--cover-glyph-size, 116px); font-weight: 850; line-height: 1; letter-spacing: -.04em;
   color: var(--ej-surface); -webkit-text-stroke: 2px var(--ej-ink); text-shadow: 4px 4px 0 var(--ej-ink);
   user-select: none; transition: transform 450ms var(--studio-spring);

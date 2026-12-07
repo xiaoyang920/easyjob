@@ -97,6 +97,6 @@ class DraftCitationTests(unittest.TestCase):
         ]
         draft = self.draft('## 参考资料\n\n来源：[weekly:1][weekly:2][research:2]')
         html = render_draft(draft, sources)
-        self.assertIn(f'<a href="{url}">PR #17 变更文件</a>', html)
+        self.assertIn(f'<a href="{url}" target="_blank" rel="noopener noreferrer">PR #17 变更文件</a>', html)
         self.assertEqual(1, html.count('<a '))
         self.assertNotIn('[weekly:', html)

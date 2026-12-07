@@ -220,7 +220,7 @@ onUnmounted(() => { observer?.disconnect(); glassObserver?.disconnect(); documen
   #app .navbar.app-header .app-header-title { display:none; }
   #app .app-header-right { gap:10px; }
   #app .app-header-tools { position:relative; }
-  #app .header-tools-toggle { display:block; font:inherit; font-size:12px; padding:8px 10px; border:1px solid var(--ej-line); border-radius:99px; background:var(--ej-surface); cursor:pointer; }
+  #app .header-tools-toggle { display:block; font:inherit; font-size:12px; padding:8px 10px; border:1px solid var(--ej-line); border-radius:99px; background:var(--ej-surface); cursor:pointer; white-space:nowrap; flex-shrink:0; }
   #app .page-header-actions { display:none; position:absolute; top:calc(100% + 12px); right:0; padding:12px; border:1px solid var(--ej-ink); border-radius:14px; background:var(--ej-surface); box-shadow:var(--ej-shadow); white-space:nowrap; }
   #app .app-header-tools.open .page-header-actions { display:flex; }
 }

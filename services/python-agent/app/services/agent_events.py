@@ -1,10 +1,60 @@
 """Public execution events: observable work, never prompts or model reasoning."""
 import logging
+import re
+from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 from langchain_core.callbacks.manager import adispatch_custom_event
 from langgraph.config import get_config
 
 log = logging.getLogger(__name__)
+ACTIVITY_EVENT_LIMIT = 256
+PRIVATE_TEXT = re.compile(r'https?://|bearer\s|\b(?:password|secret|token|api[_ -]?key)\s*[:=]|(?:密码|令牌|密钥)\s*[:：=]|-----BEGIN ', re.I)
+
+
+def activity_text(value, limit=120):
+    if not isinstance(value, str) or PRIVATE_TEXT.search(value):
+        return ''
+    value = ' '.join(value.split())
+    return value[:limit - 1] + '…' if len(value) > limit else value
+
+
+def activity_host(value):
+    try:
+        url = urlsplit(value or '')
+        if url.scheme in ('http', 'https') and not (url.username or url.password):
+            return activity_text(url.hostname)
+    except ValueError:
+        pass
+    return ''
+
+
+def tool_activity_target(name, args, origin=None):
+    if name in ('web_search', 'search_knowledge'):
+        return activity_text(args.get('search_query') or args.get('query'))
+    if name == 'read_webpage':
+        return '、'.join(dict.fromkeys(host for url in args.get('urls', []) if (host := activity_host(url))))
+    if name == 'read_editor':
+        return '选中的文字' if args.get('part') == 'selection' else '当前文档'
+    browser_target = {
+        'browser_scroll': lambda: '向上' if args['dy'] < 0 else '向下',
+        'browser_keypress': lambda: args['key'],
+        'browser_fill': lambda: f"{len(args['fields'])} 个字段",
+    }.get(name)
+    host = activity_host(args.get('url') if name == 'browser_open' else origin)
+    return ' · '.join(filter(None, (browser_target() if browser_target else '', host)))
+
+
+def stored_activity(event):
+    if event.get('kind') not in ('activity', 'result') or not isinstance(event.get('id'), str):
+        return None
+    fields = ('id', 'kind', 'taskId', 'step', 'status', 'actor', 'label', 'target', 'detail', 'text')
+    summary = {key: activity_text(event[key], 240) for key in fields if key in event}
+    return {**summary, 'version': 1, 'timestamp': datetime.now(UTC).isoformat()}
+
+
+def merge_activity_events(result, events):
+    return [*result.get('activity_events', []), *events][-ACTIVITY_EVENT_LIMIT:]
 
 
 async def publish_event(payload):
@@ -18,22 +68,27 @@ async def publish_event(payload):
         log.debug("Public activity event unavailable", exc_info=True)
 
 
-async def activity(state, step, label, status="active", detail=""):
+async def activity(state, step, label, status="active", detail="", *, target=""):
     task_id = state.get("task_id", "")
     owner = task_id or f"main/round_{state.get('main_round', 0)}"
     await publish_event({"kind": "activity", "id": f"{owner}/{step}",
         "taskId": task_id, "step": step, "label": label, "status": status, "detail": detail,
+        **({'target': target} if target else {}),
         "actor": "subagent" if state.get("execution_mode") == "delegate" and task_id else "main"})
 
 
 async def node_activity(state, node, status):
     labels = {"main_agent": "理解请求", "planner": "调整任务计划", "main_retrieve": "检索相关资料", "execute_tool": "调用工具",
+        "native_main_node": "决定下一步", "native_execute_tools": "执行只读工具", "native_answer_node": "生成回答",
+        "native_browser_node": "规划浏览器操作",
+        "native_execute_write": "审批 GitHub Issue",
         "main_answer": "整理检索结果", "main_task": "执行任务", "generate_draft": "生成草稿",
         "verify_draft": "核验草稿依据", "plan_draft_lookup": "补充草稿资料", "lookup_draft_evidence": "检索草稿缺失资料",
         "approve_draft": "等待确认草稿", "save_draft": "保存草稿", "synthesizer": "整理最终回答",
         "reject_draft": "放弃草稿保存", "main_delegate": "执行委派任务",
         "prepare_draft": "准备草稿资料", "collect_draft": "完成草稿处理",
-        "browser_authorization": "确认浏览器访问", "final_gate": "核对引用与来源"}
+        "browser_authorization": "确认浏览器访问", "browser_pause": "等待你处理网页",
+        "browser_reobserve": "重新读取任务页", "final_gate": "核对引用与来源"}
     if node not in labels:
         return
     if node == 'final_gate' and state.get('browser_session_id'):
@@ -44,16 +99,21 @@ async def node_activity(state, node, status):
     if node == "main_retrieve" and any(t.get("retrieval_target") == "memory" for t in state.get("plan", {}).get("tasks", [])):
         labels[node] = "召回相关记忆"
     if node == 'execute_tool':
-        from app.services.tool_registry import tool_registry
         task = next(iter(state.get('plan', {}).get('tasks', [])), {})
         if task.get('tool_name'):
-            spec = tool_registry.main_tool(task['tool_name'])
-            if spec.capability == 'browser_control':
-                return  # The executor already publishes the tool's activity under its task ID.
-            labels[node] = spec.label
+            return  # The executor publishes the concrete action under its task ID.
     task = state.get("current_task", {})
     label = {"search": "检索资料", "analysis": "分析资料"}.get(task.get("kind"), labels[node]) if node == "main_task" else labels[node]
-    await activity(state, "task" if node == "main_task" else node, label, status)
+    step = "task" if node == "main_task" else node
+    if node == 'native_browser_node':
+        try:
+            graph_step = (get_config().get('metadata') or {}).get('langgraph_step')
+        except RuntimeError:
+            graph_step = None
+        if graph_step is not None:
+            step = f"{node}/{graph_step}"
+    target = activity_host((state.get('browser_request') or {}).get('origin')) if node == 'browser_authorization' else ''
+    await activity(state, step, label, status, **({'target': target} if target else {}))
 
 
 async def publish_task_result(task_id, result):
@@ -65,7 +125,8 @@ async def publish_task_result(task_id, result):
         'invalid_citation': '结果未通过引用校验，暂不用于回答。',
     }
     if result.get('browser_outcome'):
-        text = result['result']
+        text = ('已暂停，等待你处理网页。' if result['browser_outcome'] == 'user_takeover'
+                else result['result'])
     elif status != 'succeeded':
         text = failure_notes.get(status, '这一步未完成。')
     elif 'result_reads' in result:

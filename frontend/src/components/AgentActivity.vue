@@ -12,7 +12,7 @@
           <div v-for="entry in timeline" :key="`${entry.kind}:${entry.id}`">
             <div v-if="entry.kind === 'commentary'" class="activity-commentary">{{ entry.text }}</div>
             <div v-else-if="entry.kind === 'result'" class="activity-result">
-              <div class="result-label">{{ entry.label ? `${entry.label} · 结果` : '任务结果' }}</div>
+              <div class="result-label">任务结果</div>
               <div>{{ entry.text }}</div>
             </div>
             <div v-else-if="entry.kind === 'plan'" class="task-plan">
@@ -31,8 +31,13 @@
             <div v-else-if="entry.kind === 'activity' && entry.item" class="activity-item">
               <span class="item-mark" :class="entry.item.status">{{ entry.item.status === 'done' ? '✓' : entry.item.status === 'error' ? '!' : entry.item.status === 'paused' ? 'Ⅱ' : '·' }}</span>
               <div class="item-content">
-                <div class="item-title">{{ entry.item.label }} <span v-if="entry.item.actor === 'subagent'" class="agent-badge">子任务</span></div>
+                <div class="item-title">
+                  {{ entry.item.label }}
+                  <span v-if="entry.item.target" class="item-target">{{ entry.item.target }}</span>
+                  <span v-if="entry.item.actor === 'subagent'" class="agent-badge">子任务</span>
+                </div>
                 <div v-if="entry.item.detail" class="item-detail">{{ entry.item.detail }}</div>
+                <div v-if="entry.result && entry.result !== entry.item.detail" class="item-detail">{{ entry.result }}</div>
               </div>
               <span v-if="entry.item.finishedAt && entry.item.startedAt" class="item-duration">{{ ((entry.item.finishedAt - entry.item.startedAt) / 1000).toFixed(1) }}s</span>
             </div>
@@ -64,14 +69,18 @@ const timeline = computed(() => {
   }))
   const entries = props.state.timeline.length ? props.state.timeline
     : props.state.activities.map(item => ({ kind: 'activity' as const, id: item.id }))
-  return entries.map(entry => {
-    if (entry.kind === 'activity') return { ...entry, item: activities.get(entry.id) }
+  const results = new Map<string, string>()
+  for (const entry of entries) {
+    if (entry.kind === 'result' && entry.taskId && activities.has(`${entry.taskId}/task`)) {
+      results.set(`${entry.taskId}/task`, entry.text)
+    }
+  }
+  return entries.filter(entry => entry.kind !== 'result' || !results.has(`${entry.taskId}/task`)).map(entry => {
+    if (entry.kind === 'activity') return { ...entry, item: activities.get(entry.id), result: results.get(entry.id) }
     if (entry.kind === 'plan') return { ...entry, tasks: entry.taskIds.flatMap(id => {
       const task = tasks.get(id)
       return task ? [task] : []
     }) }
-    if (entry.kind === 'result') return { ...entry,
-      label: entry.taskId ? activities.get(`${entry.taskId}/task`)?.label : undefined }
     return entry
   })
 })
@@ -98,13 +107,14 @@ const summary = computed(() => {
   const state = props.state
   if (reviewWarning.value) return reviewWarning.value
   if (state.status === 'complete') return state.activities.length ? `处理完成 · ${state.activities.length} 项活动` : '处理完成'
-  if (state.status === 'awaiting') return '草稿已准备好，等待你确认'
+  if (state.status === 'awaiting') return state.activities.filter(item => item.status === 'paused').at(-1)?.label || '等待你确认'
   if (state.status === 'cancelled') return '已停止处理'
   if (state.status === 'error') return '处理未完成'
   const active = state.activities.filter(item => item.status === 'active')
   const tasks = active.filter(item => item.actor === 'subagent' && item.id.endsWith('/task'))
   if (tasks.length > 1) return `${tasks.length} 个子任务正在并行处理`
-  return active.at(-1)?.label || '正在理解请求'
+  const current = active.at(-1)
+  return current?.target ? `${current.label} · ${current.target}` : current?.label || '正在理解请求'
 })
 </script>
 
@@ -145,7 +155,8 @@ const summary = computed(() => {
 .item-mark.error { color: #bb6a54; }
 .item-mark.paused { color: #b39a65; }
 .item-content { flex: 1; min-width: 0; }
-.item-title { line-height: 20px; }
+.item-title { line-height: 20px; overflow-wrap: anywhere; }
+.item-target { color: var(--ej-muted); margin-inline-start: 7px; font-variant-numeric: tabular-nums; }
 .agent-badge { margin-left: 5px; }
 .item-detail { color: var(--ej-muted); font-size: 12px; line-height: 1.6; margin-top: 2px; }
 .waiting-copy { color: var(--ej-muted); padding: 4px 0; }

@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import ipaddress
 import json
+import logging
 import re
 import socket
 
@@ -14,7 +15,11 @@ from mcp import ClientSession, types
 from mcp.client.streamable_http import streamablehttp_client
 
 from app.clients.mysql_client import db
-from app.services.plugins import DISCOVER_PLUGIN_TOOLS, PLUGIN_ID, PLUGIN_TOOL, bound_response, parse_call, plugin_service
+from app.services.plugins import (
+    DISCOVER_PLUGIN_TOOLS, PLUGIN_ID, PLUGIN_TOOL, bound_response, log_plugin_failure, parse_call, plugin_service,
+)
+
+log = logging.getLogger(__name__)
 
 PLUGIN_ID_PATTERN = r'^[a-z][a-z0-9_]{0,39}$'
 TOOL_NAME_PATTERN = r'^[A-Za-z0-9_.-]{1,128}$'
@@ -22,6 +27,9 @@ MAX_PUBLISHED_TOOLS = 16
 MAX_DISCOVERED_TOOLS = 128
 MAX_SCHEMA_BYTES = 6000
 MAX_PUBLISHED_BYTES = 24000
+ACCESSIBLE = """(p.owner_id IS NULL OR p.owner_id=:uid OR EXISTS (
+    SELECT 1 FROM plugin_shop_order o WHERE o.plugin_id=p.plugin_id AND o.user_id=:uid
+))"""
 REMOTE_ERRORS = (httpx.HTTPError, TimeoutError, OSError, ValueError, ExceptionGroup)
 SCHEMA_KEYS = frozenset({
     'type', 'properties', 'required', 'items', 'enum', 'const', 'description', 'title',
@@ -221,6 +229,7 @@ class McpPluginDirectory:
         return [{'id': row['plugin_id'], 'name': row['name'], 'description': row['description'],
                  'endpoint': row['endpoint'], 'version': row['version'], 'published': bool(row['published']),
                  'toolNames': [tool['name'] for tool in published_tools(row)],
+                 'submitted': row['owner_id'] is not None,
                  **published_skill(row, include_instructions=True)} for row in rows]
 
     async def inspected(self, endpoint):
@@ -228,7 +237,8 @@ class McpPluginDirectory:
             return await self.fetch(str(endpoint_url(endpoint)))
         except (ValueError, httpx.InvalidURL):
             raise HTTPException(422, '无法读取该地址的工具，请检查 HTTPS 地址与 MCP 接口') from None
-        except REMOTE_ERRORS:
+        except REMOTE_ERRORS as error:
+            log_plugin_failure('tools/list', error, logger=log, integration='MCP plugin')
             raise HTTPException(502, 'MCP 服务不可用或返回内容超出接入限制') from None
 
     async def inspect(self, uid, endpoint):
@@ -238,18 +248,9 @@ class McpPluginDirectory:
 
     async def publish(self, uid, plugin_id, body):
         await self.require_admin(uid)
-        if plugin_id == PLUGIN_ID:
+        if plugin_id == PLUGIN_ID or (plugin_id.startswith('submitted_') and not body.expected_version):
             raise HTTPException(409, '插件标识已保留')
-        remote = await self.inspected(body.endpoint)
-        endpoint = str(endpoint_url(body.endpoint))
-        if digest(endpoint, remote) != body.fingerprint:
-            raise HTTPException(409, '远程工具已变更，请重新读取并确认')
-        available = {tool['name']: tool for tool in remote if tool['eligible']}
-        if len(set(body.tool_names)) != len(body.tool_names) or any(name not in available for name in body.tool_names):
-            raise HTTPException(422, '所选工具包含重复或不受支持的工具')
-        snapshot = json.dumps([available[name] for name in sorted(body.tool_names)], ensure_ascii=False)
-        if len(snapshot.encode()) > MAX_PUBLISHED_BYTES:
-            raise HTTPException(422, '所选工具定义过大，请减少工具数量')
+        endpoint, snapshot = await self.reviewed_tools(body.endpoint, body.fingerprint, body.tool_names)
         name, description = body.name.strip(), body.description.strip()
         if not name or not description:
             raise HTTPException(422, '请填写插件名称和用途')
@@ -277,9 +278,25 @@ class McpPluginDirectory:
                        tools_json=:tools,updated_by=:uid,published=TRUE,version=version+1,
                        skill_name=:skill_name,skill_description=:skill_description,skill_instructions=:skill_instructions
                        WHERE plugin_id=:id AND version=:version""", values)
+                await self.db.execute(
+                    """UPDATE agent_plugin_shop_product SET name=:name,description=:description,listed=TRUE
+                       WHERE plugin_id=:id""", {'id': plugin_id, 'name': name, 'description': description})
                 if current['endpoint'] != endpoint:
                     await self.db.execute('DELETE FROM agent_mcp_plugin_user WHERE plugin_id=:id', {'id': plugin_id})
         return await self.admin_list(uid)
+
+    async def reviewed_tools(self, raw_endpoint, fingerprint, tool_names):
+        remote = await self.inspected(raw_endpoint)
+        endpoint = str(endpoint_url(raw_endpoint))
+        if digest(endpoint, remote) != fingerprint:
+            raise HTTPException(409, '远程工具已变更，请重新读取并确认')
+        available = {tool['name']: tool for tool in remote if tool['eligible']}
+        if len(set(tool_names)) != len(tool_names) or any(name not in available for name in tool_names):
+            raise HTTPException(422, '所选工具包含重复或不受支持的工具')
+        snapshot = json.dumps([available[name] for name in sorted(tool_names)], ensure_ascii=False)
+        if len(snapshot.encode()) > MAX_PUBLISHED_BYTES:
+            raise HTTPException(422, '所选工具定义过大，请减少工具数量')
+        return endpoint, snapshot
 
     async def unpublish(self, uid, plugin_id, expected_version):
         async with self.db.transaction():
@@ -291,13 +308,16 @@ class McpPluginDirectory:
             await self.db.execute(
                 'UPDATE agent_mcp_plugin SET published=FALSE,version=version+1,updated_by=:uid WHERE plugin_id=:id',
                 {'id': plugin_id, 'uid': uid})
+            await self.db.execute('UPDATE agent_plugin_shop_product SET listed=FALSE WHERE plugin_id=:id',
+                                  {'id': plugin_id})
         return await self.admin_list(uid)
 
     async def set_enabled(self, uid, plugin_id, enabled):
         async with self.db.transaction():
             if enabled:
                 published = await self.db.fetch_val(
-                    'SELECT published FROM agent_mcp_plugin WHERE plugin_id=:id FOR UPDATE', {'id': plugin_id})
+                    f'SELECT p.published FROM agent_mcp_plugin p WHERE p.plugin_id=:id AND {ACCESSIBLE} FOR UPDATE',
+                    {'id': plugin_id, 'uid': uid})
                 if not published:
                     raise HTTPException(404, '插件尚未发布')
                 await self.db.execute(
@@ -311,10 +331,11 @@ class McpPluginDirectory:
         if self.db is db and not db.is_connected:
             return []
         rows = await self.db.fetch_all(
-            """SELECT p.plugin_id,p.name,p.description,p.version,p.skill_name,p.skill_description,
+            f"""SELECT p.plugin_id,p.name,p.description,p.version,p.skill_name,p.skill_description,
                (u.user_id IS NOT NULL) AS enabled
                FROM agent_mcp_plugin p LEFT JOIN agent_mcp_plugin_user u
-               ON u.plugin_id=p.plugin_id AND u.user_id=:uid WHERE p.published=TRUE ORDER BY p.plugin_id""",
+               ON u.plugin_id=p.plugin_id AND u.user_id=:uid
+               WHERE p.published=TRUE AND {ACCESSIBLE} ORDER BY p.plugin_id""",
             {'uid': uid})
         return [{'id': row['plugin_id'], 'name': row['name'], 'description': row['description'],
                  'version': str(row['version']), 'available': True, 'enabled': bool(row['enabled']),
@@ -322,8 +343,9 @@ class McpPluginDirectory:
 
     async def active(self, uid, plugin_id):
         row = await self.db.fetch_one(
-            """SELECT p.* FROM agent_mcp_plugin p JOIN agent_mcp_plugin_user u ON u.plugin_id=p.plugin_id
-               WHERE p.published=TRUE AND p.plugin_id=:id AND u.user_id=:uid""", {'id': plugin_id, 'uid': uid})
+            f"""SELECT p.* FROM agent_mcp_plugin p JOIN agent_mcp_plugin_user u ON u.plugin_id=p.plugin_id
+               WHERE p.published=TRUE AND p.plugin_id=:id AND u.user_id=:uid AND {ACCESSIBLE}""",
+            {'id': plugin_id, 'uid': uid})
         if not row:
             raise HTTPException(409, '插件未启用或已下架')
         return row
@@ -384,7 +406,8 @@ class McpPluginDirectory:
                     'plugin_version': grant['version']}
         except HTTPException as error:
             message = error.detail
-        except REMOTE_ERRORS:
+        except REMOTE_ERRORS as error:
+            log_plugin_failure('tools/call', error, logger=log, integration='MCP plugin')
             message = '远程工具暂不可用或参数无效。'
         return {**empty, 'status': 'tool_error', 'result': message}
 
@@ -393,7 +416,16 @@ mcp_directory = McpPluginDirectory()
 
 
 async def user_plugin_catalog(uid):
-    return await plugin_service.catalog(uid) + await mcp_directory.user_catalog(uid)
+    github = await plugin_service.catalog(uid) if await github_acquired(uid) else []
+    return github + await mcp_directory.user_catalog(uid)
+
+
+async def github_acquired(uid):
+    if not db.is_connected:
+        return False
+    return bool(await db.fetch_val(
+        "SELECT 1 FROM plugin_shop_order WHERE plugin_id='github' AND user_id=:uid",
+        {'uid': uid}))
 
 
 async def agent_plugin_catalog(uid, grants):

@@ -132,3 +132,29 @@ test('chat logout cancels a pending reconnect', async t => {
   assert.equal(requests.length, 1)
   assert.equal(sockets.length, 1)
 })
+
+test('a late chat page receives the current presence snapshot from the shared socket', async t => {
+  const { sockets, transport, tick } = await fixture(t, () => { throw new Error('Unexpected refresh') })
+  const first = sockets[0]
+  first.readyState = WebSocket.OPEN
+  first.onopen()
+  first.onmessage({ data: JSON.stringify({ type: 'online_users', userIds: ['8'] }) })
+  first.onmessage({ data: JSON.stringify({ type: 'online', userId: '9' }) })
+  first.onmessage({ data: JSON.stringify({ type: 'offline', userId: '8' }) })
+  const late = []
+  t.after(transport.subscribeChatEvents(event => late.push(event)))
+  await settle()
+  assert.deepEqual(late, [{ type: 'connected' }, { type: 'online_users', userIds: ['9'] }])
+  assert.equal(sockets.length, 1)
+  first.onclose({ code: 1006 })
+  await tick(800)
+  const second = sockets[1]
+  second.readyState = WebSocket.OPEN
+  second.onopen()
+  const reconnected = []
+  t.after(transport.subscribeChatEvents(event => reconnected.push(event)))
+  await settle()
+  assert.deepEqual(reconnected, [{ type: 'connected' }])
+  second.onmessage({ data: JSON.stringify({ type: 'online_users', userIds: [] }) })
+  assert.deepEqual(reconnected.at(-1), { type: 'online_users', userIds: [] })
+})

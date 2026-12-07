@@ -925,7 +925,8 @@ class BrowserControlTests(unittest.IsolatedAsyncioTestCase):
                 self.broker.bind(IDENTITY, link.id, 10, rid)
 
                 async def extension_responder():
-                    cmd = await asyncio.wait_for(ws.sent.get(), 2)
+                    # The first graph tool can initialize the tokenizer before dispatch.
+                    cmd = await asyncio.wait_for(ws.sent.get(), 10)
                     self.assertEqual(cmd['action'], {'kind': 'handover'})
                     ws.incoming.put_nowait({'type': 'result', 'actionId': cmd['actionId'],
                                             'status': 'user_takeover', 'pauseId': pause_id})
@@ -1085,6 +1086,69 @@ class BrowserControlTests(unittest.IsolatedAsyncioTestCase):
             state['current_task']['tool_name'] = 'browser_observe'
             state['current_task']['tool_args'] = {}
             self.assertEqual((await browser_tool(state))['browser_outcome'], 'observe')
+
+    async def test_scroll_stops_after_two_moves_without_new_content(self):
+        grant = self.broker.prepare(IDENTITY, 10)
+        link = self.broker.owned(IDENTITY)
+        link.socket = SimpleNamespace()
+        self.broker.bind(IDENTITY, grant['sessionId'], 10, 'r1')
+        page = {'id': 'old', 'tabId': 1, 'text': '同一屏内容'}
+        link.snapshot = page
+        task = {'tool_name': 'browser_scroll', 'task_id': 'scroll', 'tool_args': {'dy': 400}}
+        state = {**create_initial_state(7, '读取网页', []), 'browser_session_id': link.id,
+                 'conversation_id': 10, 'run_id': 'r1', 'current_task': task}
+        with (patch('app.services.browser_control.browser', self.broker),
+              patch('app.graph.staged_runtime.assert_run', new_callable=AsyncMock),
+              patch('app.services.browser_control.send_action', new_callable=AsyncMock) as send):
+            send.side_effect = [
+                SimpleNamespace(status='ok', snapshot={**page, 'id': 'moved', 'scroll': {'top': 400}}),
+                SimpleNamespace(status='no_change', snapshot=None),
+                SimpleNamespace(status='ok', snapshot={**page, 'id': 'reverse', 'text': '另一屏内容'}),
+                SimpleNamespace(status='ok', snapshot={**page, 'id': 'next', 'text': '新读到的段落'}),
+            ]
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'scroll_unchanged')
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'no_change')
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'scroll_stalled')
+            self.assertEqual(send.await_count, 2)
+            task['tool_args'] = {'dy': -400}
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'scroll')
+            task['tool_args'] = {'dy': 400}
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'scroll')
+
+    async def test_clock_updates_do_not_reopen_stalled_direction_without_scroll_progress(self):
+        grant = self.broker.prepare(IDENTITY, 10)
+        link = self.broker.owned(IDENTITY)
+        link.socket = SimpleNamespace()
+        self.broker.bind(IDENTITY, grant['sessionId'], 10, 'r1')
+        page = {'id': 'old', 'tabId': 1, 'text': '时钟 10:00:00',
+                'scroll': {'top': 400, 'max': 400, 'remaining': 0}}
+        link.snapshot = page
+        task = {'tool_name': 'browser_scroll', 'task_id': 'scroll', 'tool_args': {'dy': 400}}
+        state = {**create_initial_state(7, '读取网页', []), 'browser_session_id': link.id,
+                 'conversation_id': 10, 'run_id': 'r1', 'current_task': task}
+        with (patch('app.services.browser_control.browser', self.broker),
+              patch('app.graph.staged_runtime.assert_run', new_callable=AsyncMock),
+              patch('app.services.browser_control.send_action', new_callable=AsyncMock) as send):
+            send.side_effect = [
+                SimpleNamespace(status='ok', snapshot={**page, 'id': 'tick1', 'text': '时钟 10:00:01'}),
+                SimpleNamespace(status='no_change', snapshot=None),
+                SimpleNamespace(status='ok', snapshot={**page, 'id': 'tick2', 'text': '时钟 10:00:02'}),
+                SimpleNamespace(status='ok', snapshot={**page, 'id': 'expanded', 'text': '新增了一屏',
+                                'scroll': {'top': 400, 'max': 800, 'remaining': 400}}),
+                SimpleNamespace(status='ok', snapshot={**page, 'id': 'bottom', 'text': '新增段落',
+                                'scroll': {'top': 800, 'max': 800, 'remaining': 0}}),
+            ]
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'scroll_unchanged')
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'no_change')
+            task.update(tool_name='browser_observe', tool_args={})
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'observe')
+            task.update(tool_name='browser_scroll', tool_args={'dy': 400})
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'scroll_stalled')
+            self.assertEqual(send.await_count, 3)
+            task.update(tool_name='browser_observe', tool_args={})
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'observe')
+            task.update(tool_name='browser_scroll', tool_args={'dy': 400})
+            self.assertEqual((await browser_tool(state))['browser_outcome'], 'scroll')
 
     async def test_long_wait_extends_deadline_and_propagates_wait_settled(self):
         import time

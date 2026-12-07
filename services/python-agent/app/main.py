@@ -1,5 +1,6 @@
 """FastAPI adapters sharing chat/resume state and persistence contracts."""
 import json
+from collections import deque
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from datetime import datetime, UTC
 
@@ -10,6 +11,7 @@ from fastapi import FastAPI, Depends, HTTPException, Query, Path
 from opentelemetry import trace
 from typing import Literal
 from langgraph.types import Command
+from openai import APIConnectionError
 from pydantic import BaseModel, Field
 from starlette.responses import StreamingResponse
 from starlette.responses import JSONResponse
@@ -33,6 +35,7 @@ from app.services.executor_heartbeat import maintain_executor
 from app.services.execution_admission import execution_admission
 from app.services.stream_delivery import CURSOR_PATTERN, stream_delivery
 from app.services.answer_stream import DirectAnswerStream, live_answer_controls
+from app.services.agent_events import ACTIVITY_EVENT_LIMIT, stored_activity
 from app.services.tool_registry import tool_registry
 from app.security.principal import Principal, require_principal, match_user
 from app.services.run_repository import run_repository
@@ -139,6 +142,7 @@ class ChatRequest(BaseModel):
     writing_context: WritingContext | None = None
     model_provider: ModelProvider | None = None
     thinking_level: ThinkingLevel | None = None
+    native_answer_strategy: Literal['direct', 'stream'] | None = None
     approximate_location: str | None = Field(default=None, exclude=True, max_length=186)
 
 
@@ -170,6 +174,8 @@ class ResumeRequest(BaseModel):
 
 NODE_TO_PROGRESS = {
     "main_agent": "planner", "execute_tool": "tool", "main_retrieve": "search",
+    "native_main_node": "planner", "native_execute_tools": "tool", "native_answer_node": "synthesizer",
+    "native_execute_write": "tool",
     "main_delegate": "subagent", "prepare_draft": "writing", "collect_draft": "writing",
     "planner": "planner", "search_worker": "search", "chat_worker": "chat",
     "analysis_worker": "analysis", "writing_worker": "writing", "synthesizer": "synthesizer",
@@ -191,11 +197,12 @@ def _answer_frames(text):
     yield _sse('__REPLY__:' + json.dumps({"content": text}, ensure_ascii=False))
 
 
-async def _complete(graph, conv_id, user_id, config) -> dict:
+async def _complete(graph, conv_id, user_id, config, *, activity_events=None) -> dict:
     if config["configurable"].get("replay"):
         return await run_service.cached_result(config)
     snapshot = await graph.aget_state(config)
-    return await run_service.finish(conv_id, user_id, snapshot, config)
+    return await run_service.finish(conv_id, user_id, snapshot, config,
+                                    **({'activity_events': activity_events} if activity_events else {}))
 
 
 def _notify_browser_finished(graph_input, conv_id, user_id, config):
@@ -259,6 +266,7 @@ def _stream_source(graph, graph_input, conv_id, user_id, config):
         set_request_trace(conv_id)
         set_run_trace(config['configurable']['run_id'])
         started_nodes = set()
+        activity_events = deque(maxlen=ACTIVITY_EVENT_LIMIT)
         answer_stream = DirectAnswerStream(min_interval=settings.STREAM_COALESCE_MS / 1000)
         try:
             async def events():
@@ -293,7 +301,11 @@ def _stream_source(graph, graph_input, conv_id, user_id, config):
                 kind = event["event"]
                 node = event.get("metadata", {}).get("langgraph_node")
                 if kind == "on_custom_event" and event.get("name") == "agent_event":
-                    yield _sse("__AGENT_EVENT__:" + json.dumps(event["data"], ensure_ascii=False))
+                    payload = event['data']
+                    if summary := stored_activity(payload):
+                        activity_events.append(summary)
+                        payload = {**payload, 'timestamp': summary['timestamp']}
+                    yield _sse("__AGENT_EVENT__:" + json.dumps(payload, ensure_ascii=False))
                 if kind == "on_chain_start" and node in NODE_TO_PROGRESS and node not in started_nodes:
                     started_nodes.add(node)
                     if NODE_TO_PROGRESS[node] in ("planner", "synthesizer"):
@@ -303,7 +315,7 @@ def _stream_source(graph, graph_input, conv_id, user_id, config):
                         snapshot = await graph.aget_state(config)
                         workers = snapshot.values.get("active_workers") or [NODE_TO_PROGRESS[node]]
                         yield _sse(f"__PROGRESS__:dispatcher:{','.join(workers)}")
-            result = await _complete(graph, conv_id, user_id, config)
+            result = await _complete(graph, conv_id, user_id, config, activity_events=list(activity_events))
             if result["interrupted"] is not None:
                 trace.get_current_span().set_attribute('easyjob.run.outcome', 'awaiting')
                 yield _sse('__AGENT_EVENT__:' + json.dumps({"version": 1, "kind": "status", "status": "awaiting"}))
@@ -340,7 +352,8 @@ def _stream_source(graph, graph_input, conv_id, user_id, config):
                     yield _sse("__PROGRESS__:done")
         except Exception as error:
             mark_error(trace.get_current_span(), error)
-            await run_service.repository.fail(config["configurable"]["run_id"], config["configurable"]["execution_token"])
+            await run_service.repository.fail(config["configurable"]["run_id"], config["configurable"]["execution_token"],
+                                              **({'activity_events': list(activity_events)} if activity_events else {}))
             log.exception("Agent 运行失败: conv=%s", conv_id)
             run = await run_service.repository.get(config["configurable"]["run_id"])
             if run and run.get("draft_article_id"):
@@ -359,6 +372,8 @@ def _stream_source(graph, graph_input, conv_id, user_id, config):
                     message = MODEL_BALANCE_MESSAGE
                 elif isinstance(error, ModelRateLimitError):
                     message = MODEL_RATE_LIMIT_MESSAGE
+                elif isinstance(error, APIConnectionError):
+                    message = "暂时无法连接模型服务，请稍后重试。"
                 elif isinstance(error, (RunTokenBudgetExceeded, DraftConflict, DraftVerificationError)):
                     message = str(error)
                 elif isinstance(error, TimeoutError):

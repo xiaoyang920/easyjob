@@ -116,6 +116,7 @@ class Link:
     tabs: list | None = None
     tabs_read_at: float = 0
     unchanged_observations: int = 0
+    scroll_stalls: dict[str, int] = field(default_factory=dict)
     last_dropdown: tuple | None = None
     filled_fields: list = field(default_factory=list)
     submitted_fields: list = field(default_factory=list)
@@ -133,6 +134,7 @@ class Link:
         self.tabs = None
         self.tabs_read_at = 0
         self.unchanged_observations = 0
+        self.scroll_stalls.clear()
         self.last_dropdown = None
         self.filled_fields.clear()
         self.submitted_fields.clear()
@@ -541,8 +543,21 @@ def observation(link, task_id):
     return value or '浏览器观察已过期，请在已授权页面重新观察。'
 
 
-def comparable_page(snapshot):
-    return {key: value for key, value in (snapshot or {}).items() if key != 'id'}
+def comparable_page(snapshot, *, include_scroll=True):
+    ignored = ('id',) if include_scroll else ('id', 'scroll')
+    return {key: value for key, value in (snapshot or {}).items() if key not in ignored}
+
+
+def page_location(snapshot):
+    return tuple(snapshot.get(key) for key in ('origin', 'path', 'tabId', 'documentId'))
+
+
+def scroll_direction(dy):
+    return 'up' if dy < 0 else 'down'
+
+
+def stalled_scroll_directions(link):
+    return [direction for direction, count in link.scroll_stalls.items() if count >= 2]
 
 
 async def wait_browser_page(link, action, check_run):
@@ -587,6 +602,9 @@ async def browser_tool(state):
     try:
         await assert_run(state)
         kind = name.removeprefix('browser_')
+        direction = scroll_direction(args['dy']) if kind == 'scroll' else None
+        if direction in stalled_scroll_directions(link):
+            return outcome('连续滚动没有读到新内容。请使用已读结果，或选择明确的其他操作。', 'scroll_stalled')
         if kind == 'observe' and link.unchanged_observations >= 2:
             return outcome('页面内容连续两次无变化。请使用当前快照中的控件，或切换、滚动后再读。',
                            'observe_limit', succeeded=True)
@@ -598,7 +616,7 @@ async def browser_tool(state):
                            'tabs_unchanged', succeeded=True)
         action = {'kind': kind, **args}
         if kind == 'open' and (browser_origin(args['url']) not in link.allowed_origins if link.scoped else
-                              not _allow_open(args['url'], state.get('user_message') or '',
+                              not _allow_open(args['url'], state.get('request_goal') or state.get('user_message') or '',
                                               (link.snapshot or {}).get('origin'))):
             return outcome('目标站点未获本轮授权。请让用户提供目标网址，或切换到用户已打开的目标标签页。',
                            'denied')
@@ -746,8 +764,7 @@ async def browser_tool(state):
                 code = {'combobox': 'dropdown_opened', 'option': 'option_clicked',
                         'radio': 'choice_clicked', 'checkbox': 'choice_clicked',
                         'switch': 'choice_clicked'}.get(control_type, code)
-            if kind != 'tabs' and link.snapshot and any(link.snapshot.get(key) != reply.snapshot.get(key)
-                    for key in ('tabId', 'path', 'origin', 'documentId')):
+            if kind != 'tabs' and link.snapshot and page_location(link.snapshot) != page_location(reply.snapshot):
                 link.filled_fields.clear()
             if code == 'filled':
                 link.filled_fields = fields_preview
@@ -758,6 +775,17 @@ async def browser_tool(state):
             if kind != 'tabs':
                 previous = comparable_page(link.snapshot)
                 current = comparable_page(reply.snapshot)
+                same_content = (comparable_page(link.snapshot, include_scroll=False)
+                                == comparable_page(reply.snapshot, include_scroll=False))
+                same_page = page_location(previous) == page_location(current)
+                same_scroll = previous.get('scroll') == current.get('scroll')
+                known_position = current.get('scroll') is not None
+                if code == 'scroll' and same_page and (same_content or known_position and same_scroll):
+                    link.scroll_stalls[direction] = link.scroll_stalls.get(direction, 0) + 1
+                    code = 'scroll_unchanged'
+                elif (not same_page or not same_scroll or (kind not in ('observe', 'wait') and not same_content)):
+                    # A clock tick during a read does not make a blocked direction scrollable again.
+                    link.scroll_stalls.clear()
                 if code != 'wait_unchanged':
                     unchanged = (kind == 'observe' or code == 'page_refreshed') and previous == current
                     link.unchanged_observations = link.unchanged_observations + 1 if unchanged else 0
@@ -782,11 +810,19 @@ async def browser_tool(state):
                        'wait_settled': '页面内容已更新并趋于稳定。',
                        'wait_changed': '页面内容仍在持续更新（已达本次等待上限）。',
                        'wait_unchanged': '等待结束，页面在这段时间内没有可见变化。',
+                       'observe': '已读取当前页面。',
+                       'open': '已打开目标页面。',
+                       'switch': '已切换到目标标签页。',
+                       'scroll': '已滚动并读到新的可见内容。',
+                       'scroll_unchanged': '页面已滚动，但可见内容没有变化。',
                        'clicked': '已点击按钮并读回页面，业务结果以页面反馈为准。',
-                       'opened_tab': '已点击按钮并切到新标签页。'}.get(code, '已取得浏览器页面或标签页信息。')
+                       'opened_tab': '已打开目标页面。' if kind == 'open' else '已点击并切到新标签页。'}.get(
+                           code, '已取得浏览器页面或标签页信息。')
             return outcome(message, code, succeeded=code != 'page_refreshed' or link.unchanged_observations < 2)
         if reply.status in ('ok', 'clicked', 'multiple_tabs', 'stale_snapshot') and kind != 'tabs':
             link.unchanged_observations = 0
+        if direction and reply.status == 'no_change':
+            link.scroll_stalls[direction] = link.scroll_stalls.get(direction, 0) + 1
         return outcome({'ok': '操作完成。', 'clicked': '已点击按钮，尚未读到页面反馈。',
                         'multiple_tabs': '已点击按钮并打开多个标签页，请列出标签页后切换到目标页。',
                         'tab_unavailable': '当前标签页不可读取，请列出标签页、切换或打开网页。',

@@ -9,7 +9,7 @@ from langgraph.types import Send
 from app.config import settings
 from app.graph import staged_runtime as runtime
 from app.graph.staged_plan import load_execution_plan, merge_task_results
-from app.services.agent_events import activity, publish_task_result
+from app.services.agent_events import activity, activity_text, publish_task_result, tool_activity_target
 from app.services.task_artifacts import task_artifacts, task_fingerprint
 from app.services.tool_recovery import ToolTaskError
 from app.services.tool_registry import tool_registry
@@ -71,10 +71,16 @@ async def execute_tool_node(state):
     memory_lookup = task.retrieval_target == "memory"
     editor_lookup = task.retrieval_target == 'editor'
     label = spec.label
+    origin = None
     if spec.capability != 'browser_control':
         require_capability(context, spec.capability)
+    else:
+        from app.services.browser_control import browser
+        if link := browser.for_run(context):
+            origin = (link.snapshot or {}).get('origin') or link.active_origin
     await runtime.assert_run(context)
-    await activity(context, "task", label)
+    target = tool_activity_target(task.tool_name, task.tool_args, origin)
+    await activity(context, "task", label, **({'target': target} if target else {}))
     target_origin = None
     try:
         evidence = await asyncio.wait_for(spec.handler(context), 120)
@@ -129,7 +135,11 @@ async def execute_tool_node(state):
         else:
             detail = result['result']
     status = "done" if result["status"] == "succeeded" else "error"
-    await activity(context, "task", label, status, **({"detail": detail} if detail else {}))
+    if status == 'done' and task.tool_name in ('read_task_result', 'read_task_results'):
+        titles = (activity_text(item.get('title')) for item in result['citations'][:2])
+        target = '、'.join(filter(None, titles))
+    await activity(context, "task", label, status, **({'detail': detail} if detail else {}),
+                   **({'target': target} if target else {}))
     result['tool_name'] = task.tool_name
     await publish_task_result(task.task_id, result)
     updates = {**observe(state, {task.task_id: result}),

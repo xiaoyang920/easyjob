@@ -8,10 +8,11 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import test_grounding  # Initializes offline provider configuration.
 from fastapi import HTTPException
+from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.services import main_tools
-from app.graph import action_runtime, builder, main_agent, staged_runtime
+from app.graph import action_runtime, builder, main_agent, native_main_agent, staged_runtime
 from app.graph.delivery_recovery import DeliveryLookup
 from app.graph.state_factory import create_initial_state
 from app.models.evidence_assessment import EvidenceAssessment
@@ -70,20 +71,28 @@ class PatchTests(unittest.TestCase):
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def execute(self, *, lookup=True, retrieve_error=None, missing='supporting_source',
-                      remaining_issue=False, max_rounds=8, cancelled=False, checkpoint=False, repeat=False):
+                      remaining_issue=False, max_rounds=8, cancelled=False, checkpoint=False, repeat=False,
+                      native=False):
         candidate = f'稳定的通用解释。\r\n\r\n该版本默认值为10。[{CID}]\r\n\r\n所以建议启用。'
         state = create_initial_state(7, '说明此版本的默认值及建议', [])
+        if native:
+            state.update(native_main_agent.native_run_options('只查站内', 'direct'))
         state.update(main_round=1, task_results={'retrieve_1': {
             **source_result(), 'kind': 'search', 'actor': 'main', 'retrieval_target': 'knowledge',
             'instruction': '原查询', 'result': '没有版本默认值', 'status': 'succeeded'}})
         answer = main_agent.MainDecision(action='answer', reply=candidate,
             evidence_assessment=EvidenceAssessment(selected_ids=[CID], adequacy='sufficient', reason='候选资料'))
         request = main_agent.RetrievalRequest(instruction='补查此版本官方默认值', search_query='版本 默认值 官方', filters={})
+        if native:
+            request = request.model_copy(update={'allow_web': True})
         if repeat:
             request = main_agent.RetrievalRequest(instruction='原查询', filters={})
             old = main_agent.compile_action_plan(main_agent.MainDecision(action='call_tool', tool_call=retrieval_call(request)), 1).tasks[0]
             state['action_history'] = [{'action': 'call_tool', 'task_ids': ['retrieve_1'], 'tasks': [old.model_dump()]}]
-        control = SimpleNamespace(ainvoke=AsyncMock(side_effect=[answer, DeliveryLookup(retrieval=request if lookup else None)]))
+        replies = [DeliveryLookup(retrieval=request if lookup else None)]
+        if not native:
+            replies.insert(0, answer)
+        control = SimpleNamespace(ainvoke=AsyncMock(side_effect=replies))
         model = SimpleNamespace(with_structured_output=Mock(return_value=control))
         new_id = 'delivery_lookup_3:1'
         will_lookup = lookup and not retrieve_error and not repeat and max_rounds > 2 and missing in ('supporting_source', 'source_fulltext', 'version_details')
@@ -100,13 +109,19 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                 raise retrieve_error
             self.assertEqual(context['current_task']['retrieval_target'], 'knowledge')
             self.assertNotIn('draft_generate', context['capabilities'])
+            if native:
+                self.assertFalse(context['current_task']['allow_web'])
+                self.assertIn('web_search', context['restricted_capabilities'])
             return {'status': 'succeeded', 'rag_context': f'[{new_id}] 官方默认值为20。',
                     'citations': [{**CITATION, 'id': new_id, 'excerpt': '官方默认值为20。'}],
                     'citation_contents': {new_id: '官方默认值为20。'}, 'article_cards': [],
                     'retrieval_report': {'assessment_owner': 'main', 'platform': {'status': 'found'},
                                          'web': {'status': 'not_requested'}}}
         retriever = AsyncMock(side_effect=retrieve)
+        native_call = AsyncMock(return_value=AIMessage(content=candidate))
+        native_model = SimpleNamespace(bind_tools=Mock(return_value=SimpleNamespace(ainvoke=native_call)))
         with patch.object(main_agent, 'get_llm', return_value=model), \
+             patch.object(native_main_agent, 'get_llm', return_value=native_model), \
              patch.object(grounding, 'get_llm', return_value=patch_model), \
              patch.object(grounding, 'review_text', reviewer), \
              patch.object(main_tools, 'retrieve_evidence', retriever), \
@@ -125,8 +140,18 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             if checkpoint:
                 self.assertEqual(result['delivery_review']['phase'], 'needs_retrieval')
                 self.assertEqual(reviewer.await_count, 1)
+                if native:
+                    self.assertEqual(('native_main_node',), (await graph.aget_state(config)).next)
                 result = await graph.ainvoke(None, config=config)
         return result, control, reviewer, retriever, patch_control, candidate
+
+    async def test_native_review_keeps_source_limits_on_the_return_to_final_gate(self):
+        result, control, reviewer, retrieval, repair, _ = await self.execute(native=True, checkpoint=True)
+        self.assertEqual((1, 2, 1, 1),
+            (control.ainvoke.await_count, reviewer.await_count, retrieval.await_count, repair.ainvoke.await_count))
+        context = json.loads(control.ainvoke.await_args.args[0][1].content)
+        self.assertFalse(context['retrieval_policy']['web_search_enabled'])
+        self.assertEqual('complete', result['delivery_review']['phase'])
 
     async def test_gap_returns_to_main_once_and_patches_with_new_raw_evidence(self):
         result, main, review, retrieval, repair, candidate = await self.execute()

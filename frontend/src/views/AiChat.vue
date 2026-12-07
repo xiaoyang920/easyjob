@@ -93,7 +93,7 @@
           <AppButton v-if="activeSession.historyWindow.hasOlder" size="small" class="load-earlier-btn" :disabled="activeSession.historyBusy" @click="showEarlierMessages">{{ activeSession.historyBusy ? '加载中…' : '加载更早的消息' }}</AppButton>
           <AppButton v-if="questionIndexFailed" size="small" class="load-earlier-btn" @click="loadQuestionIndex(activeSession)">提问导航加载失败，点击重试</AppButton>
           <div :ref="virtual.spacer" class="virtual-spacer" :style="{height:`${virtual.before.value}px`}" aria-hidden="true"></div>
-          <div 
+          <div
             v-for="{ msg, index } in visibleMessages"
             :key="msg.itemId || index"
             :ref="virtual.measure"
@@ -108,11 +108,11 @@
             </div>
             <div class="message-content">
               <!-- 用户发送的图片（点击可放大） -->
-              <el-image 
-                v-if="msg.image" 
-                :src="msg.image" 
+              <el-image
+                v-if="msg.image"
+                :src="msg.image"
                 :preview-src-list="[msg.image]"
-                class="message-image" 
+                class="message-image"
                 alt="用户图片"
                 fit="contain"
                 :preview-teleported="true"
@@ -170,15 +170,16 @@
                 :connected="browserLink.state !== 'disconnected' && browserLink.id === msg.interruptPayload.browserSessionId"
                 :busy="loading || resuming || browserCardBusy"
                 @focus="focusPausedBrowser(msg)" @resume="resumePausedBrowser(msg)" @end="endPausedBrowser(msg)" />
-              <div v-else-if="msg.interrupted && msg.interruptPayload?.kind === 'tool_approval'" class="interrupt-actions">
+              <div v-else-if="msg.interrupted && msg.interruptPayload?.kind === 'tool_approval'" class="interrupt-actions tool-approval">
+                <span class="tool-approval-kicker">待你确认的操作</span>
                 <h3>{{ msg.interruptPayload.toolLabel }}</h3>
-                <p>{{ msg.interruptPayload.targetLabel }}</p>
-                <div v-for="(value, key) in msg.interruptPayload.arguments" :key="key">
-                  <template v-if="key !== 'owner' && key !== 'repo'">
+                <p class="tool-approval-target">{{ msg.interruptPayload.targetLabel }}</p>
+                <template v-for="(value, key) in msg.interruptPayload.arguments" :key="key">
+                  <div v-if="key !== 'owner' && key !== 'repo'" class="tool-approval-field">
                     <strong>{{ key === 'title' ? '标题' : key === 'body' ? '正文' : key }}</strong>
-                    <p style="white-space: pre-wrap; overflow-wrap: anywhere">{{ value }}</p>
-                  </template>
-                </div>
+                    <p>{{ value }}</p>
+                  </div>
+                </template>
                 <div class="interrupt-buttons">
                   <button class="interrupt-btn approve" @click="handleResume('approve', msg)" :disabled="resuming || loading">确认执行</button>
                   <button class="interrupt-btn reject" @click="handleResume('reject', msg)" :disabled="resuming || loading">拒绝</button>
@@ -220,8 +221,8 @@
               <slot v-if="msg.role === 'assistant'" name="message-tools" :message="msg" />
               <!-- 文章卡片列表 -->
               <div v-if="msg.articles && msg.articles.length > 0" class="article-cards">
-                <div 
-                  v-for="article in msg.articles" 
+                <div
+                  v-for="article in msg.articles"
                   :key="article.articleId"
                   class="article-card"
                   @click="openArticle(article.articleId)"
@@ -335,14 +336,14 @@
                 <path fill="currentColor" d="M312.328401 446.967868c-42.324968 0-76.759221-34.434254-76.759221-76.759221s34.434254-76.759221 76.759221-76.759221 76.759221 34.434254 76.759221 76.759221S354.654392 446.967868 312.328401 446.967868zM312.328401 330.628186c-21.824051 0-39.579437 17.755386-39.579437 39.579437s17.755386 39.579437 39.579437 39.579437 39.579437-17.755386 39.579437-39.579437S334.153476 330.628186 312.328401 330.628186z"/>
               </svg>
             </button>
-            <input 
-              type="file" 
-              ref="imageInput" 
-              accept="image/*" 
-              style="display: none" 
+            <input
+              type="file"
+              ref="imageInput"
+              accept="image/*"
+              style="display: none"
               @change="handleImageSelect"
             />
-            <textarea 
+            <textarea
               v-model="userInput"
               :placeholder="writing ? '说说你想怎么改，输入 @ 引用文字…' : articleReferences ? '针对这篇文章提问，输入 @ 引用文字…' : embedded ? '针对这篇文章继续提问…' : '写下问题，或一个还没成形的想法…'"
               aria-label="消息内容"
@@ -359,9 +360,9 @@
             ></textarea>
             <ContextUsageIndicator :key="activeSession.key" :conversation-id="currentConversationId"
               :live-usage="activeSession.contextUsage" :busy="loading" />
-            <button 
+            <button
               v-if="streaming"
-              class="stop-btn" 
+              class="stop-btn"
               @click="handleCancel"
               title="停止当前对话的生成"
               aria-label="停止生成"
@@ -371,11 +372,11 @@
                 <rect x="6" y="6" width="12" height="12" rx="2"/>
               </svg>
             </button>
-            <button 
+            <button
               v-else
-              class="send-btn" 
+              class="send-btn"
               aria-label="发送消息"
-              @click="sendMessage" 
+              @click="sendMessage"
               :disabled="(!userInput.trim() && selectedImages.length === 0) || composerBusy"
             >
               <svg v-if="!loading" viewBox="0 0 24 24" fill="currentColor">
@@ -1012,7 +1013,7 @@ async function uploadImage(file: File) {
   uploadingImage.value = true
   uploadProgress.value = 0
   uploadingPreview.value = URL.createObjectURL(file)
-  
+
   try {
     const result = await agentApi.uploadChatImage(file, percent => { uploadProgress.value = percent })
     if (!mounted) {
@@ -1086,7 +1087,7 @@ async function sendMessage() {
   }
   session.messages.push(userMsg)
   session.historyLoaded = true
-  
+
   // 暂存图片路径列表，清空输入
   const submittedImages = [...session.selectedImages]
   const imagePaths = session.selectedImages.map(img => img.path)
@@ -1096,7 +1097,7 @@ async function sendMessage() {
   session.selectedImages = []
   const operation = beginChatOperation(session)
   if (activeSession.value === session) scrollToBottom(true)
-  
+
   // 准备AI回复占位
   const aiMessage: ChatMessage = {
     role: 'assistant', itemId: crypto.randomUUID(),
@@ -1107,7 +1108,7 @@ async function sendMessage() {
   // Capture Vue's reactive objects; prepending history must not change the stream target.
   const msg = session.messages.at(-1)!
   session.liveMessages = session.messages.slice(-2)
-  
+
   const timing = createDeliveryTiming(document)
   const stopTimingSelection = watch(activeSession, selected => { if (selected !== session) timing.invalidate() }, { flush:'sync' })
   try {
@@ -1148,7 +1149,7 @@ async function sendMessage() {
 // SSE流式接收，标准SSE解析
 async function streamChat(message: string, imagePaths: string[], msg: ChatMessage, session: Session, timing: ReturnType<typeof createDeliveryTiming>, modelProvider: ModelProvider | '', thinkingLevel: ThinkingLevel | '', editorContext?: EditorSnapshot | null) {
   session.abortController = new AbortController()
-  
+
   const body: agentApi.ChatRequest = {
     requestId: crypto.randomUUID(),
     message: message || '',
@@ -1164,9 +1165,9 @@ async function streamChat(message: string, imagePaths: string[], msg: ChatMessag
   if (imagePaths.length > 0) {
     body.imagePaths = imagePaths
   }
-  
+
   const response = await agentApi.startChatStream(body, session.abortController.signal)
-  
+
   await consumeAgentStream(response, msg, session, timing)
 }
 
@@ -1176,6 +1177,8 @@ function ensureAgent(msg: ChatMessage): AgentStreamState {
 
 async function consumeAgentStream(response: Response, msg: ChatMessage, session: Session, timing?: ReturnType<typeof createDeliveryTiming>) {
   const controller = session.abortController!
+  // A newly attached HTTP stream replays from zero. Retries in followAgentStream keep their cursor.
+  ensureAgent(msg).answerRound = 0
   await followAgentStream(response, {
     signal: controller.signal,
     active: () => mounted,
@@ -1529,8 +1532,15 @@ function handleResultEvent(data: string, msg: ChatMessage, session: Session): bo
     return true
   } else if (data.startsWith('__ANSWER__:')) {
     const chunk = json('__ANSWER__:')
-    if (chunk.type === 'start' && chunk.mode === 'direct') msg.provisional = true
-    msg.content = applyAnswerChunk(ensureAgent(msg), msg.content, chunk)
+    const state = ensureAgent(msg)
+    const priorRound = state.answerRound
+    const wasReceiving = state.answerReceiving
+    msg.content = applyAnswerChunk(state, msg.content, chunk)
+    if (chunk.type === 'start' && (chunk.round === undefined || state.answerRound !== priorRound)) {
+      msg.provisional = chunk.mode === 'direct'
+    } else if (chunk.type === 'reset' && wasReceiving && !state.answerReceiving) {
+      msg.provisional = false
+    }
   } else if (data.startsWith('__RUN_ID__:')) {
     const runId = data.substring('__RUN_ID__:'.length).trim()
     msg.runId = runId
@@ -1646,7 +1656,7 @@ function preprocessMarkdown(content: string): string {
  */
 function protectIncompleteTable(content: string): string {
   const lines = content.split('\n')
-  
+
   // 从末尾向前找，检测是否处于一个未结束的表格中
   let tableStartIndex = -1
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -1659,16 +1669,16 @@ function protectIncompleteTable(content: string): string {
       break
     }
   }
-  
+
   // 没有检测到表格行，直接返回
   if (tableStartIndex === -1) return content
-  
+
   // 检查这个表格是否完整（表格后面有非表格内容或空行说明已结束）
   const lastLine = lines[lines.length - 1].trim()
   const isTableEnded = lastLine === '' || (!lastLine.startsWith('|') && !/\|/.test(lastLine))
-  
+
   if (isTableEnded) return content
-  
+
   // 表格未结束，检查是否至少有表头+分隔行（最少2行才算有效表格开始）
   let tableLines = lines.slice(tableStartIndex)
   if (tableLines.length < 2) {
@@ -1677,16 +1687,16 @@ function protectIncompleteTable(content: string): string {
     const tablePart = tableLines.join('\n')
     return before + (before ? '\n' : '') + '\n```\n' + tablePart + '\n```'
   }
-  
+
   // 有分隔行（第二行全是 |、-、:、空格），说明表格结构已开始
   const separatorLine = tableLines[1].trim()
   const isSeparator = /^\|?[\s\-:|]+\|?$/.test(separatorLine)
-  
+
   if (!isSeparator) {
     // 没有分隔行，不是有效表格，直接返回
     return content
   }
-  
+
   // 有效但未结束的表格，用 <pre> 暂存整个表格块
   const before = lines.slice(0, tableStartIndex).join('\n')
   const tablePart = tableLines.join('\n')
@@ -1699,7 +1709,7 @@ function renderDraftPreview(content: string, format?: string, citations: SourceL
 
 function renderMarkdown(content: string, citations: SourceLink[] = [], userMessage = false): string {
   if (!content) return ''
-  
+
   // 流式进行中不使用缓存（content 持续变化）
   const cacheKey = JSON.stringify([userMessage, content, citations.map(c => [c.id, c.articleId, c.url, c.title])])
   const cacheable = userMessage || !streaming.value
@@ -1707,17 +1717,17 @@ function renderMarkdown(content: string, citations: SourceLink[] = [], userMessa
     const cached = renderedCache.get(cacheKey)
     if (cached) return cached
   }
-  
+
   let processed = userMessage ? content : preprocessMarkdown(content)
-  
+
   // 流式进行中，保护不完整的表格
   if (!userMessage && streaming.value) {
     processed = protectIncompleteTable(processed)
   }
-  
+
   const html = userMessage ? renderUserChatMarkdown(processed) : renderChatMarkdown(processed)
   const rendered = formatCitationHtml(safeHtml(html), citations)
-  
+
   // 非流式状态下缓存结果（历史消息）
   if (cacheable) {
     renderedCache.set(cacheKey, rendered)
@@ -1727,7 +1737,7 @@ function renderMarkdown(content: string, citations: SourceLink[] = [], userMessa
       if (firstKey) renderedCache.delete(firstKey)
     }
   }
-  
+
   return rendered
 }
 
@@ -1740,12 +1750,12 @@ function openArticle(articleId: string) {
 function handleArticleCoverError(e: Event, originalCover?: string) {
   const target = e.target as HTMLImageElement
   const currentSrc = target.src
-  
+
   if (currentSrc.includes('/thumbnails/') && originalCover) {
     target.src = originalCover
     return
   }
-  
+
   target.src = '/images/default-cover.jpg'
 }
 
@@ -1870,7 +1880,7 @@ onMounted(async () => {
     requestLogin()
     return
   }
-  
+
   void loadChatModels()
   if (!props.embedded) await migrateKnownWritingConversations()
   if (mounted) await Promise.all([loadConversations(), initializeConversation()])

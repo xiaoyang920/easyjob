@@ -72,6 +72,26 @@ class HistoryProjectionTests(unittest.TestCase):
         self.assertEqual([event['status'] for event in projected[1]['agentEvents']], ['active', 'done'])
         self.assertEqual(projected[1]['editorEdits'], [{'proposalId': 'p1'}])
 
+    def test_browser_history_pairs_repeated_steps_and_preserves_authorization_wait(self):
+        steps = [
+            ('browser_authorization', 'started', 1), ('browser_authorization', 'interrupted', 2),
+            ('browser_authorization', 'started', 9), ('browser_authorization', 'succeeded', 10),
+            ('native_browser_node', 'started', 11), ('native_browser_node', 'succeeded', 14),
+            ('native_browser_node', 'started', 15), ('native_browser_node', 'succeeded', 16),
+        ]
+        nodes = {RID: [{'node': f'round_1.{node}', 'status': status,
+                       'created_at': datetime(2026, 10, 11, 1, 0, second)} for node, status, second in steps]}
+        history = [{'role': 'assistant', 'runId': RID, 'content': '已读取任务页。'}]
+        activity = project_history(history, [run(status='succeeded')], {}, nodes)[0]['agentEvents']
+        starts = [event for event in activity if event['status'] == 'active']
+        stops = [event for event in activity if event['status'] != 'active']
+        self.assertEqual(len(starts), len({event['id'] for event in starts}))
+        self.assertEqual([event['id'] for event in starts], [event['id'] for event in stops])
+        self.assertEqual(['确认浏览器访问', '等待浏览器授权', '确认浏览器访问', '规划浏览器操作', '规划浏览器操作'],
+                         [event['label'] for event in starts])
+        self.assertEqual('2026-10-11T01:00:02Z', starts[1]['timestamp'])
+        self.assertEqual('2026-10-11T01:00:09Z', stops[1]['timestamp'])
+
     def test_success_never_attaches_activity_to_an_unrelated_reply_or_creates_a_duplicate(self):
         for messages in ([], [{'messageId': '1', 'role': 'user'},
                               {'role': 'assistant', 'runId': 'different-run', 'content': '另一轮回答'}]):
@@ -144,6 +164,16 @@ class HistoryProjectionTests(unittest.TestCase):
 
 
 class HistoryQueryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_new_run_restores_activity_targets_without_stream_frames(self):
+        event = {'version': 1, 'kind': 'activity', 'id': 'read/task', 'status': 'done',
+                 'label': '读取已授权页面', 'target': 'chat.deepseek.com', 'timestamp': '2026-10-11T01:00:03Z'}
+        database = SimpleNamespace(fetch_all=AsyncMock(return_value=[
+            row(**run(status='succeeded', result_json=json.dumps({'activity_events': [event]})))]))
+        messages = [{'role': 'assistant', 'runId': RID, 'content': '已读取。'}]
+        projected = await RunHistory(database).history(11, 7, messages)
+        self.assertEqual([event], projected[0]['agentEvents'])
+        database.fetch_all.assert_awaited_once()
+
     async def test_normal_success_is_included_in_bounded_activity_queries(self):
         activity = {'version': 1, 'kind': 'activity', 'id': 'main', 'label': '理解请求', 'status': 'done'}
         database = SimpleNamespace(fetch_all=AsyncMock(side_effect=[
@@ -308,7 +338,8 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_preparation_supplies_candidates_without_auto_importing_them(self):
         service, request = self.service()
-        _, _, state = await service.prepare_chat(request, None)
+        with patch.object(main.settings, 'AGENT_MAIN_LOOP_MODE', 'structured'):
+            _, _, state = await service.prepare_chat(request, None)
         service.repository.record_input.assert_awaited_once_with(RID, 'executor', 123)
         self.assertIn('old', state['previous_run']['reusable_results'])
         self.assertFalse(state['task_results'])

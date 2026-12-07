@@ -24,7 +24,10 @@ from app.services.writing_conversations import WritingContext
 from app.services.memory_management import ProfileEdit, RecordEdit
 from app.services.browser_control import ID as BROWSER_ID, browser, extension_id
 from app.services.plugins import PLUGIN_ID, plugin_service
-from app.services.mcp_plugins import MAX_PUBLISHED_TOOLS, PLUGIN_ID_PATTERN, TOOL_NAME_PATTERN, mcp_directory, user_plugin_catalog
+from app.services.mcp_plugins import (
+    MAX_PUBLISHED_TOOLS, PLUGIN_ID_PATTERN, TOOL_NAME_PATTERN, github_acquired, mcp_directory, user_plugin_catalog,
+)
+from app.services.plugin_submissions import plugin_submissions
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +53,7 @@ class ChatInput(Input):
     browser_on_demand: bool = False
     model_provider: ModelProvider | None = None
     thinking_level: ThinkingLevel | None = None
+    native_answer_strategy: Literal['direct', 'stream'] | None = None
     mode: str | None = None  # Kept for existing clients; execution is selected by the Agent.
 
 
@@ -135,6 +139,38 @@ class McpUnpublish(Input):
     expected_version: int = Field(gt=0, strict=True)
 
 
+class MarketplaceDetails(Input):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    category: str = Field(min_length=1, max_length=40)
+    example: str = Field(min_length=1, max_length=500)
+    coin_price: int = Field(ge=0, le=100_000, strict=True)
+
+
+class PluginSubmission(McpEndpoint):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=240)
+    skill: PluginSkill | None = None
+    marketplace: MarketplaceDetails | None = None
+
+
+class PluginReview(Input):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    decision: Literal['approve', 'reject']
+    note: str = Field(default='', max_length=500)
+    fingerprint: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+    tool_names: list[Annotated[str, Field(pattern=TOOL_NAME_PATTERN)]] = Field(
+        default_factory=list, max_length=MAX_PUBLISHED_TOOLS)
+
+    @model_validator(mode='after')
+    def validate_review(self):
+        if self.decision == 'approve' and not (self.fingerprint and self.tool_names):
+            raise ValueError('通过审核前需核对并选择工具')
+        if self.decision == 'reject' and not self.note:
+            raise ValueError('请填写驳回原因')
+        return self
+
+
 class PluginOAuthCallback(Input):
     state: str = Field(pattern=r'^[A-Za-z0-9_-]{43}$')
     code: str = Field(min_length=1, max_length=512)
@@ -206,9 +242,19 @@ def router(application):
     async def plugins(user: User):
         return success(await user_plugin_catalog(user.user_id))
 
+    @api.get('/plugins/submissions')
+    async def my_plugin_submissions(user: User):
+        return success(await plugin_submissions.mine(user.user_id))
+
+    @api.post('/plugins/submissions')
+    async def submit_plugin(body: PluginSubmission, user: User):
+        return success(await plugin_submissions.submit(user.user_id, body))
+
     @api.put('/plugins/{plugin_id}')
     async def enable_plugin(plugin_id: PluginId, body: PluginEnable, user: User):
         if plugin_id == PLUGIN_ID:
+            if not await github_acquired(user.user_id):
+                raise HTTPException(403, '请先在硬币商城添加 GitHub 插件')
             await plugin_service.enabled(user.user_id, body.enabled)
         else:
             await mcp_directory.set_enabled(user.user_id, plugin_id, body.enabled)
@@ -217,6 +263,15 @@ def router(application):
     @api.get('/admin/mcp-plugins')
     async def list_mcp_plugins(user: User):
         return success(await mcp_directory.admin_list(user.user_id))
+
+    @api.get('/admin/mcp-plugins/submissions')
+    async def pending_plugin_submissions(user: User, page: int = Query(default=1, ge=1, le=10_000)):
+        return success(await plugin_submissions.queue(user.user_id, page))
+
+    @api.post('/admin/mcp-plugins/submissions/{plugin_id}/review')
+    async def review_plugin_submission(plugin_id: PluginId, body: PluginReview, user: User):
+        await plugin_submissions.review(user.user_id, plugin_id, body)
+        return success(None)
 
     @api.post('/admin/mcp-plugins/inspect')
     async def inspect_mcp_plugin(body: McpEndpoint, user: User):

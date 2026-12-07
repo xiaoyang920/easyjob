@@ -29,7 +29,7 @@ def validate_result_access(context, sources):
 def _validate_result(context, source):
     from app.services.run_history import public_result
     if not source or not public_result(source):
-        raise ValueError('只能读取本运行中已取得的公共只读任务结果，私有资料使用专用工具')
+        raise ValueError('只能读取当前运行或本会话目录里的公共只读任务结果，私有资料使用专用工具')
     citations = source.get('citations') or []
     if (any(c.get('url') and not c.get('articleId') for c in citations)
             or source.get('tool_name') in ('web_search', 'read_webpage')):

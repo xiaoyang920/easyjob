@@ -757,25 +757,36 @@
     font-size: 13px;
   }
 
-  /* 浮动按钮手机位置 */
+  /* 浮动按钮手机位置：收拢为底部紧凑横条，避免遮挡阅读设置与正文 */
   .mobile-float-btn {
-    bottom: 20px;
-    right: 15px;
+    bottom: 12px;
+    right: 12px;
+    flex-direction: row;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ej-surface) 92%, transparent);
+    border: 1px solid var(--ej-line);
+    box-shadow: 0 6px 20px rgba(17, 17, 15, 0.16);
+    backdrop-filter: blur(8px);
   }
 
   .float-btn {
-    width: 50px;
-    height: 50px;
+    width: 38px;
+    height: 38px;
+    box-shadow: none;
   }
 
   .float-btn svg {
-    width: 22px;
-    height: 22px;
+    width: 18px;
+    height: 18px;
   }
 
   .float-online-count {
-    font-size: 10px;
-    padding: 2px 6px;
+    font-size: 11px;
+    padding: 4px 8px;
+    background: color-mix(in srgb, var(--ej-ink) 8%, transparent);
+    color: var(--ej-ink);
   }
 }
 

@@ -77,7 +77,7 @@ def context_breakdown(messages, schemas=()):
         except (ValueError, TypeError):
             payload = {}
         groups = {'history': ('history', 'history_summary', 'history_window'),
-                  'tool_results': ('successful_tasks', 'previous_run'),
+                  'tool_results': ('successful_tasks', 'previous_run', 'public_source_index'),
                   'memory': ('memory', 'user_profile', 'active_constraints'),
                   'task_state': ('task_context',)}
         for name, keys in groups.items():

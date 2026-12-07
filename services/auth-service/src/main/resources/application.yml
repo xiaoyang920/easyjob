@@ -34,6 +34,9 @@ spring:
       mail.smtp.timeout: 10000
       mail.smtp.writetimeout: 10000
 management:
+  health:
+    mail:
+      enabled: false
   endpoints:
     web:
       exposure:

@@ -56,8 +56,9 @@ class PluginDatabaseGrantTests(TestCase):
         for role in ('agent', 'blog'):
             statements = run_verify(role)
             for table in grants.PLUGIN_TABLES:
-                self.assertIn(f'SELECT plugin_id FROM `easyjob`.`{table}` LIMIT 0', statements)
-                self.assertIn(f"UPDATE `easyjob`.`{table}` SET plugin_id='permission_probe' WHERE 1=0", statements)
+                key = 'owner_id' if table == 'agent_mcp_plugin_submitter' else 'plugin_id'
+                self.assertIn(f'SELECT {key} FROM `easyjob`.`{table}` LIMIT 0', statements)
+                self.assertIn(f'UPDATE `easyjob`.`{table}` SET {key}={key} WHERE 1=0', statements)
             self.assertIn('SELECT credentials FROM `easyjob`.`agent_plugin_connection` LIMIT 0', statements)
             self.assertIn('UPDATE `easyjob`.`agent_plugin_connection` SET credentials=NULL WHERE 1=0', statements)
         with self.assertRaisesRegex(RuntimeError, 'blog passed a forbidden'):

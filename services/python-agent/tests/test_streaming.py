@@ -85,6 +85,9 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(notes), 1)
         self.assertEqual(notes[0]["status"], "done")
         self.assertEqual(notes[0]["actor"], "main")
+        journal = service.finish.await_args.kwargs['activity_events']
+        self.assertTrue(any(event.get('id') == 'notes/task' and 'timestamp' in event for event in journal))
+        self.assertTrue(all(event['kind'] in ('activity', 'result') for event in journal))
         self.assertNotIn("private intermediate body", "".join(frames))
         self.assertEqual(control.ainvoke.await_count, 2)
         model.ainvoke.assert_not_awaited()
@@ -178,7 +181,8 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         request = DraftRequest(task_id="draft", instruction="生成草稿")
         model, _ = llm([MainDecision(action="write_draft", draft_request=request)])
         repo = repository()
-        async def finish(cid, uid, snapshot, config):
+        async def finish(cid, uid, snapshot, config, *, activity_events=None):
+            self.assertTrue(activity_events)
             preview = interrupt_payload(snapshot)
             return result('草稿已保存', interrupted=preview, draft=snapshot.values.get('draft_article_id'))
         service = SimpleNamespace(repository=repo, finish=AsyncMock(side_effect=finish))

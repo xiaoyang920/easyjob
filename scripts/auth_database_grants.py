@@ -2,7 +2,8 @@
 import re
 import pymysql
 
-PLUGIN_TABLES = ('agent_plugin_connection', 'agent_mcp_plugin', 'agent_mcp_plugin_user')
+PLUGIN_TABLES = ('agent_plugin_connection', 'agent_mcp_plugin', 'agent_mcp_plugin_user',
+                 'agent_mcp_plugin_submission', 'agent_mcp_plugin_submitter')
 
 
 def identifier(value):
@@ -112,6 +113,9 @@ def provision(connection, database, accounts, host='localhost'):
                     continue
                 if table in PLUGIN_TABLES and role != 'agent':
                     continue
+                if table == 'agent_plugin_shop_product' and role == 'blog':
+                    cursor.execute(f'GRANT SELECT ON {database}.{identifier(table)} TO {user}')
+                    continue
                 if table in ('space_banner_review', 'blog_excel_report_snapshot') and role != 'blog':
                     continue
                 writable = (role == 'blog' and table != 'agent_schema_migration') or table in agent_owned
@@ -135,8 +139,9 @@ def verify(connection, role, database=None, *, plugin_tables=()):
         for table in plugin_tables:
             target = (f'{identifier(database)}.' if database else '') + identifier(table)
             check = probe.execute if role == 'agent' else denied
-            check(f'SELECT plugin_id FROM {target} LIMIT 0')
-            check(f"UPDATE {target} SET plugin_id='permission_probe' WHERE 1=0")
+            key = 'owner_id' if table == 'agent_mcp_plugin_submitter' else 'plugin_id'
+            check(f'SELECT {key} FROM {target} LIMIT 0')
+            check(f'UPDATE {target} SET {key}={key} WHERE 1=0')
             if table == 'agent_plugin_connection':
                 check(f'SELECT credentials FROM {target} LIMIT 0')
                 check(f'UPDATE {target} SET credentials=NULL WHERE 1=0')

@@ -666,6 +666,84 @@
   border-radius: 10px;
 }
 
+.interrupt-actions.tool-approval {
+  max-width: 560px;
+  padding: 18px 20px;
+  background: var(--ej-surface);
+  border: 1px solid var(--ej-ink);
+  border-radius: 16px;
+  box-shadow: var(--ej-shadow);
+}
+
+.tool-approval-kicker {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: var(--studio-lime-soft);
+  color: var(--ej-on-color);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.tool-approval h3 {
+  margin: 10px 0 2px;
+  font-size: 16px;
+  color: var(--ej-ink);
+}
+
+.tool-approval-target {
+  margin: 0 0 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--ej-muted);
+  overflow-wrap: anywhere;
+}
+
+.tool-approval-field {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: var(--ej-canvas);
+  border: 1px solid var(--ej-hairline);
+}
+
+.tool-approval-field strong {
+  font-size: 11px;
+  color: var(--ej-muted);
+}
+
+.tool-approval-field p {
+  margin: 4px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ej-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-approval .interrupt-buttons {
+  margin-top: 14px;
+}
+
+.tool-approval .interrupt-btn {
+  border-radius: 99px;
+}
+
+.tool-approval .interrupt-btn.approve {
+  background: var(--ej-ink);
+  border-color: var(--ej-ink);
+  color: var(--ej-surface);
+  box-shadow: none;
+}
+
+.tool-approval .interrupt-btn.approve:hover:not(:disabled) {
+  background: var(--studio-lime);
+  color: var(--ej-on-color);
+  box-shadow: var(--ej-shadow);
+}
+
 .interrupt-hint {
   font-size: 13px;
   color: color-mix(in srgb, #4a5c72 var(--ej-shade), var(--ej-ink));

@@ -50,6 +50,7 @@ def effective_capabilities(state) -> frozenset[str]:
     # Old checkpoints may predate grants. Current policy still applies;
     # persisted grants can narrow, never expand it after a policy change.
     granted = state.get("capabilities")
+    allowed = allowed.difference(state.get('restricted_capabilities') or ())
     return allowed if granted is None else allowed.intersection(granted)
 
 

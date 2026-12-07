@@ -8,10 +8,16 @@ from app.services.run_history import instant, PUBLIC_QUERY_TOOLS
 
 async def validate_snapshot(snapshot, run, repository):
     pending = tuple(snapshot.next)
-    if len(pending) != 1 or pending[0] not in ('main_agent', 'execute_tool', 'main_retrieve', 'main_delegate'):
-        return False
     state = snapshot.values
-    if any(state.get(key) for key in ('cancelled', 'business_complete', 'draft_article_id',
+    native = state.get('main_loop_mode') == 'native_tools'
+    native_nodes = ('native_main_node', 'native_execute_tools', 'native_answer_node')
+    allowed = (*native_nodes, 'execute_tool') if native else ('main_agent', 'execute_tool', 'main_retrieve', 'main_delegate')
+    if len(pending) != 1 or pending[0] not in allowed:
+        return False
+    if native and state.get('native_answer_strategy') not in ('direct', 'stream'):
+        return False
+    if any(state.get(key) for key in ('cancelled', 'business_complete', 'draft_article_id', 'native_browser_handoff',
+            'native_browser_task', 'native_browser_summary', 'native_workflow_call',
             'editor_context', 'editor_snapshot_id', 'draft_document', 'memory_sources', 'browser_session_id',
             'memory_changes_queued', 'pending_memory_changes', 'memory_write_job_id')):
         return False
@@ -26,7 +32,21 @@ async def validate_snapshot(snapshot, run, repository):
         return False
     if any(r.get('status') == 'succeeded' and r.get('tool_name') in PUBLIC_QUERY_TOOLS for r in results):
         return False  # These observations do not retain enough resource identity to reauthorize.
-    if pending[0] == 'main_agent':
+    if native and any(r.get('private_context') and r.get('status') == 'succeeded' for r in results):
+        return False
+    if native and pending[0] in native_nodes:
+        from app.graph.native_main_agent import READ_TOOLS, TASK_CONTEXT, PLUGIN_TOOL, DISCOVER_PLUGIN_TOOLS
+        # Plugin result bodies can outlive an authorization or marketplace listing.
+        # Resume public work only until private results support reauthorization.
+        allowed_tools = (set(READ_TOOLS) - PUBLIC_QUERY_TOOLS - {
+            PLUGIN_TOOL, DISCOVER_PLUGIN_TOOLS, 'read_conversation_messages', 'search_conversation_history',
+        }) | {TASK_CONTEXT}
+        calls = state.get('native_pending_calls') or []
+        if pending[0] == 'native_execute_tools' and (not calls or any(c.get('name') not in allowed_tools for c in calls)):
+            return False
+        if await repository.has_memory_write(run['run_id']):
+            return False
+    elif pending[0] == 'main_agent':
         # Enqueue can have committed before the node output reached Redis. A fresh
         # model decision cannot safely reconstruct that already accepted batch.
         if await repository.has_memory_write(run['run_id']):

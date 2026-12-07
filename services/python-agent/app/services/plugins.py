@@ -187,13 +187,13 @@ class PluginResponseEncodingError(ValueError):
     pass
 
 
-def log_plugin_failure(operation, error):
+def log_plugin_failure(operation, error, *, logger=log, integration='GitHub plugin'):
     # HTTPX and MCP exceptions can include the request URL, headers or body.
     while isinstance(error, BaseExceptionGroup):
         error = error.exceptions[0]
     status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else '-'
-    log.warning('GitHub plugin operation=%s error=%s http_status=%s',
-                operation, type(error).__name__, status)
+    logger.warning('%s operation=%s error=%s http_status=%s',
+                   integration, operation, type(error).__name__, status)
 
 
 class BoundedStream(httpx.AsyncByteStream):

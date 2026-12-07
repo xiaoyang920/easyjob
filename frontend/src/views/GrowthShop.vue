@@ -1,7 +1,7 @@
 <template>
   <div class="growth-page"><main class="shop-main">
     <div class="shop-breadcrumb"><RouterLink to="/">社区</RouterLink><span>/</span><span>硬币商城</span></div>
-    <div class="shop-heading"><div><h1>硬币商城</h1><p>每日任务赚硬币，兑换阅读成长或购买空间装扮。</p></div><button class="shop-button" :disabled="loading" @click="refreshShop"><Refresh />{{ loading ? '刷新中…' : '刷新商城' }}</button></div>
+    <div class="shop-heading"><div><h1>硬币商城</h1><p>用硬币兑换阅读成长、空间装扮和 AI 插件。</p></div><button class="shop-button" :disabled="loading" @click="refreshShop"><Refresh />{{ loading ? '刷新中…' : '刷新商城' }}</button></div>
     <div class="shop-summary"><section class="shop-wallet"><span class="wallet-icon"><Coin /></span><div><span>我的硬币</span><strong>{{ balance ?? '—' }}<small>枚</small></strong></div><button type="button" class="wallet-earn-btn" @click="tab = 'tasks'">领硬币</button><RouterLink to="/user-space">我的空间 <ArrowRight /></RouterLink></section><ReadingProgress :progress="progress" /></div>
     <p v-if="loadError" role="alert" class="shop-feedback error">{{ loadError }}<button @click="load">重新加载</button></p>
     <p v-if="message" role="status" class="shop-feedback">{{ message }}</p>
@@ -9,6 +9,7 @@
       <button id="shop-tasks-tab" role="tab" :aria-selected="tab === 'tasks'" aria-controls="shop-tasks" @click="tab = 'tasks'">获取硬币</button>
       <button id="shop-activities-tab" role="tab" :aria-selected="tab === 'activities'" aria-controls="shop-activities" @click="tab = 'activities'">成长套餐</button>
       <button id="shop-skins-tab" role="tab" :aria-selected="tab === 'skins'" aria-controls="shop-skins" @click="tab = 'skins'">空间装扮</button>
+      <button id="shop-plugins-tab" role="tab" :aria-selected="tab === 'plugins'" aria-controls="shop-plugins" @click="tab = 'plugins'">AI 插件</button>
       <button id="shop-orders-tab" role="tab" :aria-selected="tab === 'orders'" aria-controls="shop-orders" @click="tab = 'orders'">我的订单<span v-if="unpaidCount">{{ unpaidCount }}</span></button>
       <button id="shop-ledger-tab" role="tab" :aria-selected="tab === 'ledger'" aria-controls="shop-ledger" @click="tab = 'ledger'">收支明细</button>
     </div>
@@ -31,6 +32,9 @@
       <KeepAlive>
         <SpaceSkinShop v-if="tab === 'skins'" ref="skinShop" @balance="balance = $event" @purchase-completed="onDecorationPurchased" />
       </KeepAlive>
+    </section>
+    <section v-show="tab === 'plugins'" id="shop-plugins" role="tabpanel" aria-labelledby="shop-plugins-tab">
+      <KeepAlive><PluginShop v-if="tab === 'plugins'" ref="pluginShop" @balance="balance = $event" @acquired="onCoinsUpdated" /></KeepAlive>
     </section>
     <section v-show="tab === 'orders'" id="shop-orders" role="tabpanel" aria-labelledby="shop-orders-tab">
       <div class="shop-section-heading">
@@ -84,6 +88,7 @@ import request from '@/utils/request'
 import ReadingProgress from '@/components/ReadingProgress.vue'
 import ContentState from '@/components/ContentState.vue'
 import SpaceSkinShop from '@/components/SpaceSkinShop.vue'
+import PluginShop from '@/components/PluginShop.vue'
 import CoinTasksPanel from '@/components/CoinTasksPanel.vue'
 import CoinLedgerPanel from '@/components/CoinLedgerPanel.vue'
 import type { ReadingProgress as Progress } from '@/utils/readingGrowth'
@@ -102,15 +107,16 @@ const shopOrders = computed(() => [
   ...orders.value.map(order => ({ ...order, kind: 'growth' as const })),
   ...decorationOrders.value.map(order => ({ ...order, kind: 'decoration' as const }))
 ].sort((a, b) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0)))
-type ShopTab = 'tasks' | 'activities' | 'orders' | 'skins' | 'ledger'
+type ShopTab = 'tasks' | 'activities' | 'orders' | 'skins' | 'ledger' | 'plugins'
 function parseTab(value: unknown): ShopTab {
-  return value === 'tasks' || value === 'skins' || value === 'orders' || value === 'ledger' ? value : 'activities'
+  return value === 'tasks' || value === 'skins' || value === 'orders' || value === 'ledger' || value === 'plugins' ? value : 'activities'
 }
 const tab = ref<ShopTab>(parseTab(route.query.tab))
 watch(() => route.query.tab, value => {
   if (typeof value === 'string') tab.value = parseTab(value)
 })
 const skinShop = ref<InstanceType<typeof SpaceSkinShop>>()
+const pluginShop = ref<InstanceType<typeof PluginShop>>()
 const coinTasks = ref<InstanceType<typeof CoinTasksPanel>>()
 const coinLedger = ref<InstanceType<typeof CoinLedgerPanel>>()
 const balance = ref<number>(), progress = ref<Progress>(), message = ref(''), loadError = ref(''), busy = ref(''), loading = ref(false), polling = ref(false), now = ref(Date.now())
@@ -188,6 +194,7 @@ function onCoinsUpdated() {
 }
 function refreshShop() {
   if (tab.value === 'skins') void skinShop.value?.load()
+  else if (tab.value === 'plugins') void pluginShop.value?.load()
   else if (tab.value === 'tasks') { void coinTasks.value?.load(); void load() }
   else if (tab.value === 'ledger') { void coinLedger.value?.load(); void load() }
   else {

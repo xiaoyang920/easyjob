@@ -37,7 +37,7 @@
               <div class="chat-user-name" @click="goToUserSpace(currentConversation.otherUserId)">
                 {{ currentConversation.remark || currentConversation.otherUserName }}
               </div>
-              <div :class="['chat-user-status', onlineStatus === '在线' ? 'online' : 'offline']">{{ onlineStatus }}</div>
+              <div v-if="onlineStatus" :class="['chat-user-status', onlineStatus === '在线' ? 'online' : 'offline']">{{ onlineStatus }}</div>
             </div>
             <div class="chat-social-actions">
               <FollowButton :user-id="currentConversation.otherUserId" @changed="refreshSocial" />
@@ -58,19 +58,19 @@
             <div v-if="hasMoreMessages && !loadingMessages" class="load-more" @click="loadMoreMessages">
               加载更多消息
             </div>
-            
+
             <div :ref="virtual.spacer" class="virtual-spacer" :style="{height:`${virtual.before.value}px`}" aria-hidden="true"></div>
             <div v-for="{item:msg,index} in virtual.items.value" :key="msg.messageId" :ref="virtual.measure" :data-virtual-key="String(msg.messageId)">
               <!-- 时间分隔线 -->
               <div v-if="showTimeDivider(index)" class="time-divider">
                 {{ formatFullTime(msg.createTime) }}
               </div>
-              
+
               <!-- 撤回消息 -->
               <div v-if="msg.status === 1" class="message-recalled">
                 {{ msg.senderId === myUserId ? '你撤回了一条消息' : `${msg.senderName}撤回了一条消息` }}
               </div>
-              
+
               <!-- 正常消息 -->
               <div v-else :class="['message-item', msg.senderId === myUserId ? 'self' : 'other']">
                 <SpaceAvatar
@@ -123,8 +123,8 @@
                 <!-- 表情选择面板 -->
                 <div v-if="showEmojiPicker" class="emoji-picker" @click.stop>
                   <div class="emoji-tabs">
-                    <span 
-                      v-for="(tab, index) in emojiTabs" 
+                    <span
+                      v-for="(tab, index) in emojiTabs"
                       :key="index"
                       :class="['emoji-tab', { active: currentEmojiTab === index }]"
                       @click="currentEmojiTab = index"
@@ -144,7 +144,7 @@
                     </button>
                   </div>
                   <div v-else class="emoji-list">
-                    <span 
+                    <span
                       v-for="emoji in emojiTabs[currentEmojiTab]?.emojis"
                       :key="emoji"
                       class="emoji-item"
@@ -163,7 +163,7 @@
               </label>
             </div>
             <div class="input-wrapper">
-              <textarea 
+              <textarea
                 v-model="messageInput"
                 :disabled="currentConversation.canMessage===false" :placeholder="currentConversation.canMessage===false ? currentConversation.sendReason : '输入消息...'"
                 @keydown.enter.exact.prevent="sendMessage"
@@ -197,15 +197,15 @@
     </Teleport>
 
     <!-- 消息右键菜单 -->
-    <div 
-      v-if="contextMenu.visible" 
+    <div
+      v-if="contextMenu.visible"
       class="context-menu"
       :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
       @click.stop
     >
-      <div 
-        v-if="contextMenu.message?.senderId === myUserId && canRecall(contextMenu.message)" 
-        class="menu-item" 
+      <div
+        v-if="contextMenu.message?.senderId === myUserId && canRecall(contextMenu.message)"
+        class="menu-item"
         @click="recallMessage"
       >
         撤回
@@ -303,12 +303,14 @@ const contextMenu = ref({
 
 let stopRealtime:(()=>void)|undefined
 // 用户在线状态缓存
-const onlineUsers = ref<Set<string>>(new Set())
+const onlineUsers = ref<Set<string> | null>(null)
 
 // 在线状态
 const onlineStatus = computed(() => {
-  if (!currentConversation.value) return ''
-  return onlineUsers.value.has(currentConversation.value.otherUserId) ? '在线' : '离线'
+  const conversation = currentConversation.value
+  if (!conversation || !onlineUsers.value || conversation.isBlockedByMe || conversation.canSendRich === false) return ''
+  if (conversation.requestState !== 'ACCEPTED' && !(conversation.isFollowing && conversation.isFollowedBy)) return ''
+  return onlineUsers.value.has(conversation.otherUserId) ? '在线' : '离线'
 })
 
 // 检查并加载用户信息（兆底逻辑，确保头像和昵称已缓存）
@@ -318,7 +320,7 @@ async function ensureUserInfo() {
     try {
       const userId = localStorage.getItem('userId')
       if (!userId) return
-      
+
       const res = await request.get(`/user/space/${userId}`)
       if (res.code === 200 && res.data) {
         if (res.data.nickName) {
@@ -347,7 +349,7 @@ async function fetchConversations() {
       conversations.value = res.data
       if(currentConversation.value){const updated=res.data.find((c:any)=>c.conversationId===currentConversation.value.conversationId);if(updated)currentConversation.value={...currentConversation.value,...updated}}
       socialVersion.value++
-      
+
       // 如果URL有指定用户，自动选中或创建会话
       const targetUserId = route.query.userId
       if (targetUserId && routeOpenedTarget!==String(targetUserId)) {
@@ -396,18 +398,18 @@ async function selectConversation(conv: any) {
   if(selection!==selectionGeneration)return
   lastMessageId.value = null
   messages.value = []
-  
+
   // 移动端隐藏会话列表
   if (window.innerWidth <= 768) {
     showConversationList.value = false
   }
-  
+
   // 获取消息历史
   await fetchMessages()
-  
+
   // 标记已读
   if(currentConversation.value?.conversationId!==conv.conversationId)return
-  
+
   // 滚动到底部
   scrollToBottom()
 }
@@ -420,7 +422,7 @@ function backToList() {
 // 获取消息历史
 async function fetchMessages(loadMore = false) {
   if (!currentConversation.value) return
-  
+
   const cid = currentConversation.value.conversationId
   loadingMessages.value = true
   try {
@@ -431,19 +433,19 @@ async function fetchMessages(loadMore = false) {
     if (loadMore && lastMessageId.value) {
       params.lastMessageId = lastMessageId.value
     }
-    
+
     const res = await request.get('/chat/messages', { params })
     if (currentConversation.value?.conversationId !== cid) return
-    
+
     if (res.code === 200 && res.data) {
       const newMessages = res.data.records || []
       hasMoreMessages.value = res.data.hasMore
-      
+
       if (newMessages.length > 0) {
         // 记录最早的消息ID，用于下次分页
         lastMessageId.value = newMessages.at(-1).messageId
       }
-      
+
       if (loadMore) {
         // 加载更多：插入到前面
         mergeMessages(newMessages)
@@ -511,7 +513,7 @@ async function sendMessage() {
       replyToMessageId: replyTo.value?.messageId,
       clientMessageId: pendingSend.id
     })
-    
+
     if (res.code === 200 && res.data) {
       // 使用本地缓存的用户信息，避免后端重复查询
       // 添加到消息列表
@@ -519,10 +521,10 @@ async function sendMessage() {
       pendingSend = null
       if(currentConversation.value?.conversationId===cid){replyTo.value=null;if(messageInput.value.trim()===content)messageInput.value=''}
       void refreshSocial()
-      
+
       // 更新会话列表的最后消息
       if(currentConversation.value?.conversationId===cid)updateConversationLastMessage(content)
-      
+
       // 滚动到底部
       scrollToBottom()
     } else {
@@ -539,15 +541,15 @@ async function handleImageUpload(e: Event) {
   const file = target.files?.[0]
   if (!file || !currentConversation.value || currentConversation.value.canSendRich===false) return
   const imageCid=currentConversation.value.conversationId
-  
+
   if (file.size > 5 * 1024 * 1024) {
     ElMessage.warning('图片大小不能超过5MB')
     return
   }
-  
+
   imageUploading.value = true
   imageUploadProgress.value = 0
-  
+
   try {
     // 上传图片
     const uploadRes = await uploadFile({
@@ -557,7 +559,7 @@ async function handleImageUpload(e: Event) {
         imageUploadProgress.value = percent
       }
     })
-    
+
     if (uploadRes.code === 200 && uploadRes.data?.url) {
       // 发送图片消息
       const res = await request.post('/chat/message/send', {
@@ -566,7 +568,7 @@ async function handleImageUpload(e: Event) {
         content: uploadRes.data.url,
         clientMessageId: crypto.randomUUID()
       })
-      
+
       if (res.code === 200 && res.data) {
         // 使用本地缓存的用户信息
         if(currentConversation.value?.conversationId===imageCid)mergeMessages([res.data])
@@ -581,7 +583,7 @@ async function handleImageUpload(e: Event) {
     imageUploading.value = false
     imageUploadProgress.value = 0
   }
-  
+
   target.value = ''
 }
 
@@ -648,13 +650,13 @@ async function locateReply(msg:any){const cid=currentConversation.value?.convers
 // 更新会话最后消息
 function updateConversationLastMessage(content: string, messageType: number = 1) {
   if (!currentConversation.value) return
-  
+
   const conv = conversations.value.find(c => c.conversationId === currentConversation.value.conversationId)
   if (conv) {
     // 如果是图片消息，显示[图片]而不是路径
     conv.lastMessage = messageType === 2 ? '[图片]' : content
     conv.lastMessageTime = new Date().toISOString()
-    
+
     // 移动到顶部
     const index = conversations.value.indexOf(conv)
     if (index > 0) {
@@ -667,7 +669,7 @@ function updateConversationLastMessage(content: string, messageType: number = 1)
 // 撤回消息
 async function recallMessage() {
   if (!contextMenu.value.message) return
-  
+
   try {
     const res = await request.post(`/chat/message/${contextMenu.value.message.messageId}/recall`)
     if (res.code === 200) {
@@ -685,14 +687,14 @@ async function recallMessage() {
   } catch (error: any) {
     ElMessage.error(error.message || '撤回失败')
   }
-  
+
   contextMenu.value.visible = false
 }
 
 // 撤回后刷新会话列表的最后一条消息
 function refreshLastMessageAfterRecall() {
   if (!currentConversation.value) return
-  
+
   const conv = conversations.value.find(c => c.conversationId === currentConversation.value.conversationId)
   if (conv) {
     conv.lastMessage = '你撤回了一条消息'
@@ -702,7 +704,7 @@ function refreshLastMessageAfterRecall() {
 // 复制消息
 function copyMessage() {
   if (!contextMenu.value.message) return
-  
+
   navigator.clipboard.writeText(contextMenu.value.message.content)
   ElMessage.success('已复制到剪贴板')
   contextMenu.value.visible = false
@@ -766,13 +768,15 @@ function handleWsMessage(data: any) {
     }
   } else if (data.type === 'online') {
     // 用户上线
-    onlineUsers.value.add(data.userId)
+    onlineUsers.value?.add(data.userId)
   } else if (data.type === 'offline') {
     // 用户下线
-    onlineUsers.value.delete(data.userId)
+    onlineUsers.value?.delete(data.userId)
   } else if (data.type === 'online_users') {
     // 初始化在线用户列表
-    onlineUsers.value = new Set(data.userIds || [])
+    onlineUsers.value = Array.isArray(data.userIds) ? new Set(data.userIds) : null
+  } else if (data.type === 'disconnected') {
+    onlineUsers.value = null
   } else if (data.type === 'unread_update') {
     applyReadState(data.conversationId, data)
   }
@@ -839,11 +843,11 @@ function formatFullTime(timeStr: string): string {
   const date = new Date(timeStr)
   const now = new Date()
   const isToday = date.toDateString() === now.toDateString()
-  
+
   if (isToday) {
     return `今天 ${date.getHours().toString().padStart(2, '0')}:${date.getMinutes().toString().padStart(2, '0')}`
   }
-  
+
   return `${date.getMonth() + 1}月${date.getDate()}日 ${date.getHours().toString().padStart(2, '0')}:${date.getMinutes().toString().padStart(2, '0')}`
 }
 
@@ -938,16 +942,16 @@ onMounted(async () => {
     openAuthDialog()
     return
   }
-  
+
   // 监听登录过期事件
   eventBus.on(EVENT_AUTH_EXPIRED, handleAuthExpired)
-  
+
   // 确保用户信息已缓存（兆底逻辑）
   await ensureUserInfo()
-  
+
   fetchConversations()
   initWebSocket()
-  
+
   // 监听点击事件关闭右键菜单
   document.addEventListener('click', closeContextMenu)
   document.addEventListener('visibilitychange',readVisible);window.addEventListener('focus',readVisible)

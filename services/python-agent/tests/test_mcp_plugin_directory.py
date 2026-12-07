@@ -9,8 +9,11 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi import HTTPException
 from mcp import types
+from pydantic import ValidationError
 
+from app.public_api import PluginReview, PluginSubmission
 from app.services import mcp_plugins
+from app.services.plugin_submissions import PluginSubmissions
 
 URL = 'https://tools.example.org/mcp'
 SEARCH = {'name': 'search-docs', 'description': 'Find docs', 'eligible': True, 'schema': {
@@ -29,12 +32,21 @@ class CatalogDatabase:
             INSERT INTO user_info VALUES (1,2,1),(2,1,1),(3,1,1),(4,2,0);
             CREATE TABLE agent_mcp_plugin(plugin_id TEXT PRIMARY KEY,name TEXT,description TEXT,endpoint TEXT,
                 tools_json TEXT,updated_by INTEGER,version INTEGER DEFAULT 1,published BOOLEAN DEFAULT 1,
-                skill_name TEXT,skill_description TEXT,skill_instructions TEXT);
+                skill_name TEXT,skill_description TEXT,skill_instructions TEXT,owner_id INTEGER);
             CREATE TABLE agent_mcp_plugin_user(plugin_id TEXT,user_id INTEGER,PRIMARY KEY(plugin_id,user_id));
+            CREATE TABLE agent_mcp_plugin_submission(plugin_id TEXT PRIMARY KEY, owner_id INTEGER, proposal TEXT,
+                status TEXT DEFAULT 'pending', review_note TEXT, reviewed_by INTEGER, reviewed_at TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+            CREATE TABLE agent_mcp_plugin_submitter(owner_id INTEGER PRIMARY KEY);
+            CREATE TABLE agent_plugin_shop_product(plugin_id TEXT PRIMARY KEY, author_id INTEGER, name TEXT,
+                description TEXT, category TEXT, example TEXT, coin_price INTEGER, listed BOOLEAN DEFAULT 1);
+            CREATE TABLE plugin_shop_order(plugin_id TEXT,user_id INTEGER,PRIMARY KEY(plugin_id,user_id));
         """)
 
     def query(self, sql, values):
         sql = sql.removesuffix(' FOR UPDATE').replace('INSERT IGNORE', 'INSERT OR IGNORE')
+        sql = sql.replace('UTC_TIMESTAMP(6)', 'CURRENT_TIMESTAMP')
+        sql = sql.replace('ON DUPLICATE KEY UPDATE owner_id=owner_id', 'ON CONFLICT(owner_id) DO NOTHING')
         return self.connection.execute(sql, values or {})
 
     async def fetch_val(self, sql, values=None):
@@ -87,6 +99,102 @@ class McpPluginDirectoryTests(IsolatedAsyncioTestCase):
                 await self.service.inspect(user, URL)
             self.assertEqual(403, error.exception.status_code)
         self.fetch.assert_not_awaited()
+
+    async def test_marketplace_review_separates_private_plugins_from_public_entitlements(self):
+        submissions = PluginSubmissions(self.service)
+        source = {'endpoint': URL, 'name': 'Docs', 'description': 'Search documentation'}
+        private = (await submissions.submit(2, PluginSubmission.model_validate(source)))['id']
+        public = (await submissions.submit(2, PluginSubmission.model_validate({**source, 'marketplace': {
+            'category': 'Developer tools', 'example': 'Find cache documentation', 'coinPrice': 18,
+        }})))['id']
+        rejected = (await submissions.submit(2, PluginSubmission.model_validate(source)))['id']
+        self.fetch.assert_not_awaited()
+        self.assertEqual([], await self.service.user_catalog(2))
+        self.assertEqual([], await submissions.mine(3))
+        self.assertEqual(3, len(await submissions.queue(1, 1)))
+        with self.assertRaises(HTTPException) as error:
+            await submissions.queue(3, 1)
+        self.assertEqual(403, error.exception.status_code)
+        with self.assertRaises(ValidationError):
+            PluginReview.model_validate({'decision': 'reject'})
+        reviewed = await self.service.inspect(1, URL)
+        approval = PluginReview.model_validate({'decision': 'approve', 'fingerprint': reviewed['fingerprint'],
+                                               'toolNames': ['search-docs']})
+        await submissions.review(1, rejected, PluginReview(decision='reject', note='Try again'))
+        for plugin_id in (private, public):
+            await submissions.review(1, plugin_id, approval)
+        with self.assertRaises(HTTPException) as error:
+            await submissions.review(1, public, approval)
+        self.assertEqual(409, error.exception.status_code)
+        self.assertEqual([], await submissions.queue(1, 1))
+        self.assertEqual({'approved', 'rejected'}, {item['status'] for item in await submissions.mine(2)})
+        offers = self.database.connection.execute('SELECT plugin_id,coin_price FROM agent_plugin_shop_product').fetchall()
+        self.assertEqual([(public, 18)], [tuple(offer) for offer in offers])
+        self.assertEqual({private, public}, {item['id'] for item in await self.service.user_catalog(2)})
+        self.assertEqual([], await self.service.user_catalog(3))
+        with self.assertRaises(HTTPException):
+            await self.service.set_enabled(3, public, True)
+        await self.database.execute('INSERT INTO plugin_shop_order VALUES(:id,3)', {'id': public})
+        acquired = await self.service.user_catalog(3)
+        self.assertEqual([public], [item['id'] for item in acquired])
+        self.assertFalse(acquired[0]['enabled'])
+        self.assertFalse((await self.service.model_catalog(3, []))['available_plugins'])
+        await self.service.set_enabled(3, public, True)
+        self.assertEqual([public], [item['plugin_id'] for item in
+                                   (await self.service.model_catalog(3, []))['available_plugins']])
+        await self.service.unpublish(1, public, 1)
+        self.assertEqual([], await self.service.user_catalog(3))
+        self.assertEqual(0, await self.database.fetch_val(
+            'SELECT listed FROM agent_plugin_shop_product WHERE plugin_id=:id', {'id': public}))
+        edited = body(reviewed['tools'], version=2)
+        edited.name = 'Updated docs'
+        edited.description = 'Search updated documentation'
+        await self.service.publish(1, public, edited)
+        offer = await self.database.fetch_one(
+            'SELECT name,description,listed,coin_price,author_id FROM agent_plugin_shop_product WHERE plugin_id=:id',
+            {'id': public})
+        self.assertEqual((edited.name, edited.description, 1, 18, 2), tuple(offer))
+        self.assertTrue((await self.service.user_catalog(3))[0]['enabled'])
+        await self.service.publish(1, private, body(reviewed['tools'], version=1))
+        self.assertEqual(1, await self.database.fetch_val('SELECT COUNT(*) FROM agent_plugin_shop_product'))
+        with self.assertRaises(HTTPException) as error:
+            await self.service.publish(1, 'submitted_unreviewed', body(reviewed['tools']))
+        self.assertEqual(409, error.exception.status_code)
+
+    async def test_pending_limit_is_per_submitter_and_review_frees_a_slot(self):
+        submissions = PluginSubmissions(self.service)
+        proposal = PluginSubmission(name='Docs', description='Search documentation', endpoint=URL)
+        pending = [await submissions.submit(2, proposal) for _ in range(5)]
+        with self.assertRaises(HTTPException) as error:
+            await submissions.submit(2, proposal)
+        self.assertEqual(429, error.exception.status_code)
+        self.assertEqual('pending', (await submissions.submit(3, proposal))['status'])
+        await submissions.review(1, pending[0]['id'], PluginReview(decision='reject', note='Duplicate'))
+        self.assertEqual('pending', (await submissions.submit(2, proposal))['status'])
+        self.assertEqual(6, len(await submissions.queue(1, 1)))
+
+    async def test_remote_failures_log_only_operation_type_and_status(self):
+        request = httpx.Request('POST', URL, headers={'Authorization': 'Bearer private-token'})
+        response = httpx.Response(503, request=request, text='private-response')
+        failure = httpx.HTTPStatusError('private-exception', request=request, response=response)
+        self.fetch.side_effect = failure
+        with self.assertLogs(mcp_plugins.log, 'WARNING') as listing:
+            with self.assertRaises(HTTPException) as error:
+                await self.service.inspect(1, URL)
+        self.assertEqual(502, error.exception.status_code)
+        self.assertEqual(['WARNING:app.services.mcp_plugins:MCP plugin operation=tools/list '
+                          'error=HTTPStatusError http_status=503'], listing.output)
+
+        self.fetch.side_effect = None
+        await self.service.publish(1, 'docs', body(self.fetch.return_value))
+        await self.service.set_enabled(2, 'docs', True)
+        grant = (await self.service.discover(call(2)))['plugin_discovery']
+        self.invoke.side_effect = ExceptionGroup('private-group', [failure])
+        with self.assertLogs(mcp_plugins.log, 'WARNING') as calling:
+            result = await self.service.execute(call(2, [grant]))
+        self.assertEqual('tool_error', result['status'])
+        self.assertEqual(['WARNING:app.services.mcp_plugins:MCP plugin operation=tools/call '
+                          'error=HTTPStatusError http_status=503'], calling.output)
 
     async def test_live_publish_activation_discovery_call_update_and_unpublish(self):
         self.assertEqual([], await self.service.user_catalog(2))

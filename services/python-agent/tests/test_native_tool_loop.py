@@ -1,0 +1,533 @@
+import asyncio
+from functools import partial
+import json
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, patch
+
+import httpx
+from langchain_core.language_models.fake_chat_models import FakeListChatModel
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, ToolMessage, message_to_dict
+from langchain_core.outputs import ChatGenerationChunk
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+from pydantic import Field
+
+from app.config import settings, use_llm_provider
+from app.graph import native_main_agent as native
+from app.graph.builder import _build_graph
+from app.graph.state_factory import create_initial_state
+from app.services.answer_stream import DirectAnswerStream, live_answer_controls
+from app.services.checkpoint_recovery import validate_snapshot
+
+
+def tool(name, call_id, args):
+    return {'name': name, 'id': call_id, 'args': args}
+
+
+def experiment(text='查资料', strategy='direct'):
+    return {**create_initial_state(1, text, []), **native.native_run_options(text, strategy)}
+
+
+def pending(state, calls):
+    return {**state, 'main_round': 1, 'native_pending_calls': calls,
+            'native_messages': [message_to_dict(AIMessage(content='', tool_calls=calls))]}
+
+
+class StreamingModel(FakeListChatModel):
+    responses: list[list[AIMessageChunk]]
+    requests: list[list[BaseMessage]] = Field(default_factory=list)
+
+    def bind_tools(self, tools, **kwargs):
+        assert 'ready_to_answer' not in {tool['name'] for tool in tools}
+        return self.bind(tools=tools, **kwargs)
+
+    async def _astream(self, messages, **kwargs):
+        self.requests.append(messages)
+        for chunk in self.responses[self.i]:
+            yield ChatGenerationChunk(message=chunk)
+        self.i += 1
+
+
+async def streamed_graph(state, stream, metrics=None):
+    config = {'callbacks': [metrics]} if metrics else None
+    capture = []
+    completed = None
+    token = live_answer_controls.set(stream.controls)
+    try:
+        async for event in _build_graph().compile().astream_events(state, config=config, version='v2'):
+            capture.extend(stream.consume(event))
+            if event['event'] == 'on_chain_end' and event['name'] == 'LangGraph':
+                completed = event['data']['output']
+    finally:
+        live_answer_controls.reset(token)
+    return capture, completed
+
+
+class NativeToolLoopTests(IsolatedAsyncioTestCase):
+    async def test_editor_tool_reads_current_snapshot_and_delivers_only_validated_proposal(self):
+        from app import main
+        from app.services import grounding
+        from app.services.run_history import public_result
+        from app.services.run_service import RunService
+        from fakes import repository, RUN_ID
+        from test_editor_tools import snapshot
+
+        state = experiment('帮我写个摘要', 'stream') | {'editor_context': snapshot()}
+        editor_tools = {'read_editor', 'propose_editor_edits'}
+        self.assertTrue(editor_tools <= {schema['name'] for schema in native.tool_schemas(state)})
+        self.assertTrue(editor_tools.isdisjoint({schema['name'] for schema in native.tool_schemas(experiment())}))
+        read = tool('read_editor', 'read', {'part': 'document'})
+        edit = {'target': 'summary', 'replacement': '根据正文生成的摘要。'}
+        stale = tool('propose_editor_edits', 'stale', {'edits': [edit | {'source_task_id': 'earlier_read'}]})
+        valid = tool('propose_editor_edits', 'valid', {'edits': [edit | {'source_task_id': 'native_1_0'}]})
+        model = StreamingModel(responses=[
+            [AIMessageChunk(content='', tool_calls=[call])] for call in (read, stale, valid)
+        ] + [[AIMessageChunk(content='摘要建议已生成，请确认后应用。')]])
+        repo = repository()
+        conv = SimpleNamespace(add_message=AsyncMock(), invalidate_cache=AsyncMock())
+        service = RunService(conv, None, repo)
+        config = {'configurable': {'thread_id': 'native-editor', 'run_id': RUN_ID, 'execution_token': 't'}}
+        with patch.object(native, 'get_llm', return_value=model), \
+                patch.object(main, 'run_service', service), \
+                patch.object(grounding, 'review_text', AsyncMock(return_value=[])):
+            graph = _build_graph().compile(checkpointer=InMemorySaver())
+            frames = [frame async for frame in main._stream_source(graph, state, 11, 1, config)]
+            completed = (await graph.aget_state(config)).values
+        self.assertFalse(any('"mode": "direct"' in frame for frame in frames))
+        source_view = json.loads(model.requests[1][1].content)['successful_tasks']
+        self.assertIn('原来的正文。', source_view['native_1_0']['result'])
+        receipt = json.loads(model.requests[1][-1].content)
+        self.assertEqual('native_1_0', receipt['task_id'])
+        self.assertEqual('document', receipt['editor_part'])
+        self.assertIn('successful_tasks.native_1_0.result', receipt['message'])
+        self.assertIn('propose_editor_edits', receipt['message'])
+        self.assertNotIn('原来的正文。', receipt['message'])
+        self.assertIn('本轮成功读取', model.requests[2][-1].content)
+        self.assertFalse(public_result(completed['task_results']['native_1_0']))
+        self.assertEqual('根据正文生成的摘要。', completed['editor_edits'][0]['after'])
+        self.assertEqual('', completed['editor_edits'][0]['before'])
+        self.assertFalse(completed.get('draft_article_id'))
+        self.assertFalse(any(frame.startswith('data:[ERROR]') for frame in frames))
+        editor_frame = next(frame for frame in frames if frame.startswith('data:__EDITOR_EDITS__:'))
+        self.assertEqual(completed['editor_edits'], json.loads(editor_frame.removeprefix('data:__EDITOR_EDITS__:')))
+        self.assertEqual('succeeded', repo.settle.await_args.args[4])
+
+    async def test_editor_readbacks_redirect_twice_without_falling_back_before_proposal(self):
+        from app.services import grounding
+        from test_editor_tools import snapshot
+
+        state = experiment('帮我修改选中的文字', 'stream') | {'editor_context': snapshot()}
+        source_id = 'native_1_0'
+        selection = {'source_task_id': source_id}
+        calls = [
+            tool('read_editor', 'read', {'part': 'selection'}),
+            tool('read_task_result', 'readback', selection),
+            tool('read_task_results', 'batch', {'requests': [selection]}),
+            tool('propose_editor_edits', 'edit', {'edits': [
+                selection | {'target': 'selection', 'replacement': '选区修改建议'}]}),
+        ]
+        model = StreamingModel(responses=[[AIMessageChunk(content='', tool_calls=[call])] for call in calls]
+                               + [[AIMessageChunk(content='修改建议已生成。')]])
+        with patch.object(native, 'get_llm', return_value=model), \
+                patch.object(native, 'execute_tool_node', AsyncMock(wraps=native.execute_tool_node)) as execute, \
+                patch.object(grounding, 'review_text', AsyncMock(return_value=[])):
+            result = await _build_graph().compile().ainvoke(state)
+        execute.assert_awaited_once()
+        self.assertEqual('selection', result['editor_edits'][0]['target'])
+        scoped_state = state | {'task_results': result['task_results']}
+        for request_number in (2, 3):
+            reply = json.loads(model.requests[request_number][-1].content)
+            self.assertEqual('blocked', reply['status'])
+            self.assertEqual('editor_result_already_loaded', reply['code'])
+            self.assertIn(f'successful_tasks.{source_id}.result', reply['message'])
+            self.assertIn('propose_editor_edits', reply['message'])
+        self.assertTrue(native.RESULT_READS.isdisjoint({schema['name'] for schema in native.tool_schemas(scoped_state)}))
+        public = {'status': 'succeeded', 'kind': 'search', 'result': '公开资料'}
+        with_public = scoped_state | {'task_results': scoped_state['task_results'] | {'public': public}}
+        self.assertTrue(native.RESULT_READS <= {schema['name'] for schema in native.tool_schemas(with_public)})
+
+    async def test_browser_handoff_pauses_for_existing_authorization_and_denial_stays_on_browser_path(self):
+        from app.graph import builder
+        from app.services import browser_control
+        from app.services.run_service import interrupt_payload
+
+        state = experiment('在浏览器里打开用户指定的页面', 'stream') | {
+            'conversation_id': 42, 'browser_on_demand': True}
+        self.assertIn(native.BROWSER_HANDOFF, {schema['name'] for schema in native.tool_schemas(state)})
+        restricted = state | {'restricted_capabilities': ['web_search']}
+        self.assertNotIn(native.BROWSER_HANDOFF, {schema['name'] for schema in native.tool_schemas(restricted)})
+        model = StreamingModel(responses=[[AIMessageChunk(content='', tool_calls=[
+            tool(native.BROWSER_HANDOFF, 'browser', {})])]])
+        request = browser_control.browser_request('https://example.org/', '访问指定网页')
+
+        async def legacy(state):
+            self.assertTrue(state['native_browser_handoff'])
+            if state.get('browser_authorization', {}).get('outcome') == 'declined':
+                return {'main_action': 'answer', 'final_reply': '本次网页访问未获授权。'}
+            return {'main_action': 'request_browser', 'browser_request': request}
+
+        config = {'configurable': {'thread_id': 'native-browser'}}
+        with patch.object(native, 'get_llm', return_value=model), \
+                patch.object(builder, 'main_agent_node', side_effect=legacy) as legacy_main, \
+                patch.object(browser_control.browser, 'reusable', return_value=None), \
+                patch.object(browser_control, 'send_action', new_callable=AsyncMock) as send:
+            graph = _build_graph().compile(checkpointer=InMemorySaver())
+            await graph.ainvoke(state, config)
+            payload = interrupt_payload(await graph.aget_state(config))
+            self.assertEqual('browser_authorization', payload['kind'])
+            self.assertEqual({'origin': 'https://example.org'}, payload['target'])
+            resume_config = {'configurable': {**config['configurable'],
+                'browser_authorization_pause_id': payload['pauseId'], 'browser_authorization_decision': 'deny'}}
+            result = await graph.ainvoke(Command(resume={'pauseId': payload['pauseId']}), resume_config)
+        send.assert_not_awaited()
+        self.assertEqual(2, legacy_main.await_count)
+        self.assertEqual(1, model.i)
+        self.assertEqual('本次网页访问未获授权。', result['final_reply'])
+
+    async def test_direct_graph_round_trip_uses_native_calls_and_one_answer(self):
+        calls = [tool('get_trending_topics', 't1', {'limit': 3})]
+        invoke = AsyncMock(side_effect=[AIMessage(content='这句话不应交付', tool_calls=calls),
+                                       AIMessage(content='已整理热门话题。')])
+        model = SimpleNamespace(bind_tools=lambda _: SimpleNamespace(ainvoke=invoke))
+        async def run_tool(state):
+            task = state['plan']['tasks'][0]
+            tid = task['task_id']
+            return {'task_results': {tid: {**task, 'status': 'succeeded', 'result': '热门话题'}}}
+        with patch.object(native, 'get_llm', return_value=model), patch.object(native, 'execute_tool_node', run_tool):
+            result = await _build_graph().compile().ainvoke(experiment())
+        self.assertEqual('已整理热门话题。', result['final_reply'])
+        self.assertEqual(2, invoke.await_count)
+        self.assertIsInstance(invoke.await_args.args[0][-1], ToolMessage)
+        self.assertEqual('t1', invoke.await_args.args[0][-1].tool_call_id)
+
+    async def test_independent_reads_overlap_and_restrictions_block_web_and_plugin(self):
+        calls = [tool('get_trending_topics', 'topic', {}), tool('get_article_comments', 'comments', {'article_id': 1}),
+                 tool('web_search', 'web', {'query': 'test'}),
+                 tool('discover_plugin_tools', 'plugin', {'plugin_id': 'github'})]
+        executing = []
+        both = asyncio.Event()
+        async def run_tool(state):
+            task = state['plan']['tasks'][0]
+            executing.append(task['tool_name'])
+            if len(executing) == 2:
+                both.set()
+            await asyncio.wait_for(both.wait(), 2)
+            return {'task_results': {task['task_id']: {'status': 'succeeded'}}}
+        with patch.object(native, 'execute_tool_node', run_tool):
+            output = await native.native_execute_tools(pending(experiment('本轮只查站内'), calls))
+        self.assertCountEqual(executing, ['get_trending_topics', 'get_article_comments'])
+        self.assertEqual(4, len(output['native_messages']) - 1)
+
+    async def test_source_limits_are_inherited_and_recomputed_after_an_explicit_revocation(self):
+        old = {'active_requirements': [{'id': 'only_site', 'quote': '只查站内'}]}
+        self.assertEqual(['plugin_read', 'web_search'],
+                         native.native_run_options('继续查', 'stream', old)['restricted_capabilities'])
+        for message in ('不要联网查资料', '别联网查', '不要联网搜一下', '别联网 查一下'):
+            with self.subTest(message=message):
+                self.assertEqual({'web_search'}, native.source_restrictions(message))
+        self.assertEqual({}, native.native_run_options('整理成项目周报，存成草稿', 'stream'))
+        schema = next(item for item in native.tool_schemas(experiment('只查站内')) if item['name'] == 'search_knowledge')
+        self.assertNotIn('allow_web', schema['parameters']['properties'])
+        for message, expected in (
+            ('取消「只查站内」限制', []),
+            ('取消「只查站内」限制，但不要联网查', ['web_search']),
+            ('可以联网吗？', ['plugin_read', 'web_search']),
+            ('继续查找', ['plugin_read', 'web_search']),
+        ):
+            with self.subTest(message=message):
+                state = {**experiment(message), **native.native_run_options(message, 'direct', old),
+                         'task_context': old}
+                quote = message.partition('，')[0]
+                call = tool('update_task_context', 'scope', {'revoke_requirement_ids': ['only_site'],
+                                                             'revocation_quote': quote})
+                output = await native.native_execute_tools(pending(state, [call]))
+                self.assertEqual(expected, output['restricted_capabilities'])
+        add = tool('update_task_context', 'scope', {'requirements': [{'id': 'only_site', 'quote': '只查站内'}]})
+        output = await native.native_execute_tools(pending(experiment('只查站内'), [add]))
+        self.assertEqual('only_site', output['task_context']['active_requirements'][0]['id'])
+
+    async def test_answer_request_sees_blocked_tools_without_their_arguments(self):
+        state = experiment('只查站内', 'stream')
+        known = ['web_search', 'discover_workflow', 'read_draft', 'create_article_draft',
+                 'delegate_tasks', 'run_browser_task']
+        unknown = 'unregistered_tool'
+        private_argument = 'argument must not be rendered'
+        calls = [tool(name, f'blocked_{index}', {'query': private_argument})
+                 for index, name in enumerate([*known, unknown])]
+        output = await native.native_execute_tools(pending(state, calls))
+        messages = native.render_request({**state, **output}, answering=True)([])
+        body = json.loads(messages[1].content)
+        blocked = body['observations'][-1]['blocked_tools']
+        self.assertEqual([*known, 'unknown'], [item['tool'] for item in blocked])
+        self.assertNotIn(unknown, messages[1].content)
+        self.assertNotIn(private_argument, messages[1].content)
+
+    async def test_web_read_opt_in_is_recoverable_for_current_and_historical_results(self):
+        source = {'status': 'succeeded', 'kind': 'search', 'actor': 'main', 'tool_name': 'web_search',
+                  'result': '公开网页的完整正文。', 'citations': [
+                      {'id': 'web1', 'url': 'https://example.org/', 'title': '公开网页'}]}
+        for tool_name, reference in (
+            ('read_task_result', {'source_task_id': 'web'}),
+            ('read_task_results', {'requests': [{'source_task_id': 'web'}]}),
+        ):
+            for from_history in (False, True):
+                with self.subTest(tool=tool_name, from_history=from_history):
+                    state = experiment()
+                    if from_history:
+                        state['previous_run'] = {'reusable_results': {'web': source}}
+                    else:
+                        state['task_results'] = {'web': source}
+                    denied = pending(state, [tool(tool_name, 'missing_flag', reference)])
+                    execute = AsyncMock(wraps=native.execute_tool_node)
+                    with patch.object(native.settings, 'AGENT_WEB_SEARCH_ENABLED', True), \
+                            patch.object(native, 'execute_tool_node', execute):
+                        blocked = await native.native_execute_tools(denied)
+                        execute.assert_not_awaited()
+                        self.assertIn('allow_web=true',
+                            blocked['observations'][-1]['blocked_tools'][0]['reason'])
+                        retry = pending({**state, 'correction_count': blocked['correction_count']},
+                                        [tool(tool_name, 'retry', {**reference, 'allow_web': True})])
+                        output = await native.native_execute_tools(retry)
+                        self.assertEqual('succeeded', output['task_results']['native_1_0']['status'])
+                        self.assertEqual(0, output['correction_count'])
+
+    async def test_restricted_web_read_never_suggests_enabling_web(self):
+        source = {'status': 'succeeded', 'kind': 'search', 'tool_name': 'web_search',
+                  'result': '网页结果', 'citations': []}
+        state = {**experiment('只查站内'), 'task_results': {'web': source}}
+        for args in ({'source_task_id': 'web'}, {'source_task_id': 'web', 'allow_web': True}):
+            with self.subTest(args=args):
+                execute = AsyncMock()
+                with patch.object(native.settings, 'AGENT_WEB_SEARCH_ENABLED', True), \
+                        patch.object(native, 'execute_tool_node', execute):
+                    output = await native.native_execute_tools(pending(state, [tool('read_task_result', 'read', args)]))
+                execute.assert_not_awaited()
+                self.assertNotIn('allow_web=true', output['observations'][-1]['blocked_tools'][0]['reason'])
+
+    def test_readback_prompt_guides_tool_rounds_and_respects_source_restrictions(self):
+        with patch.object(native.settings, 'AGENT_WEB_SEARCH_ENABLED', True):
+            permitted = native.render_request(experiment(), answering=False)([])[0].content
+            restricted = native.render_request(experiment('只查站内'), answering=False)([])[0].content
+            answer = native.render_request(experiment(strategy='stream'), answering=True)([])[0].content
+        self.assertIn('回读网页结果须设置 allow_web=true', permitted)
+        for prompt in (permitted, restricted):
+            self.assertIn('先用 query 或 queries 定位', prompt)
+            self.assertIn('拿到足以回答问题的关键片段后，结束工具调用', prompt)
+        self.assertNotIn('allow_web=true', restricted)
+        self.assertNotIn('allow_web=true', answer)
+
+    async def test_tool_loop_closes_after_two_failed_batches(self):
+        first = [tool('search_knowledge', 'read_1', {'query': 'first'}),
+                 tool('search_knowledge', 'read_2', {'query': 'parallel'})]
+        second = [tool('search_knowledge', 'read_3', {'query': 'retry'})]
+        chooser = StreamingModel(responses=[[AIMessageChunk(content='', tool_calls=batch)] for batch in (first, second)])
+        answer = FakeListChatModel(responses=['站内工具暂时不可用，本次未能查到资料。'])
+
+        async def unavailable(state):
+            tid = state['plan']['tasks'][0]['task_id']
+            return {'task_results': {tid: {'status': 'tool_error',
+                'tool_failure': {'code': 'TOOL_UNAVAILABLE'}}}}
+
+        with patch.object(native, 'get_llm', side_effect=[chooser, chooser, answer]), \
+                patch.object(native, 'execute_tool_node', side_effect=unavailable) as execute:
+            result = await _build_graph().compile().ainvoke(experiment(strategy='stream'))
+        self.assertEqual(2, chooser.i)
+        self.assertEqual(3, execute.await_count)
+        self.assertEqual(2, result['correction_count'])
+        self.assertIn('暂时不可用', result['final_reply'])
+        messages = native.render_request(result, answering=True)([])
+        self.assertIn('连续两批工具未取得新结果', messages[1].content)
+
+    def test_gemini_schema_removes_unsupported_keywords_and_keeps_nested_arguments(self):
+        state = experiment(strategy='stream')
+        with patch.object(native, 'active_llm_provider', return_value='gemini'):
+            tools = {tool['name']: tool['parameters'] for tool in native.tool_schemas(state)}
+        serialized = json.dumps(tools)
+        for token in ('"$defs"', '"$ref"', '"additionalProperties"'):
+            self.assertNotIn(token, serialized)
+        requests = tools['read_task_results']['properties']['requests']
+        self.assertIn('source_task_id', requests['items']['properties'])
+        with self.assertRaises(native.ValidationError):
+            native.prepare_task(state, 'read_task_result', {'source_task_id': 'web', 'unexpected': True}, 'read')
+
+    async def test_direct_answer_retry_receives_a_correction_without_the_bad_reference(self):
+        model = SimpleNamespace(bind_tools=lambda _: SimpleNamespace(ainvoke=AsyncMock(
+            return_value=AIMessage(content='见 [999]。'))))
+        state = experiment()
+        with patch.object(native, 'get_llm', return_value=model):
+            result = await native.native_main_node(state)
+        self.assertEqual('native_answer', result['main_action'])
+        messages = native.render_request({**state, **result}, answering=True)([])
+        self.assertIn('上一稿未通过', messages[1].content)
+        self.assertNotIn('[999]', messages[1].content)
+
+    async def test_plugin_discovery_is_required_and_write_is_blocked_with_flag_enabled(self):
+        from app.services.plugins import model_tool_details
+        from app.config import settings
+        with patch.object(settings, 'AGENT_GITHUB_ISSUE_WRITE_ENABLED', True):
+            details = model_tool_details()
+        state = experiment()
+        execute = AsyncMock()
+        write = tool('call_plugin_tool', 'write', {'plugin_id': 'github', 'tool_name': 'create_issue',
+            'arguments_json': '{"owner":"a","repo":"b","title":"x"}'})
+        with patch.object(native, 'with_catalog', new=AsyncMock(return_value={
+                **pending(state, [write]), **native.native_plugin_catalog({'available_plugin_tools': [details]})})), \
+                patch.object(native, 'execute_tool_node', execute):
+            await native.native_execute_tools(pending(state, [write]))
+        execute.assert_not_awaited()
+        self.assertTrue(any(item['tool_name'] == 'create_issue' for item in details['tools']))
+        self.assertFalse(any(item['tool_name'] == 'create_issue' for item in
+            native.native_plugin_catalog({'available_plugin_tools': [details]})['available_plugin_tools'][0]['tools']))
+        discovery = native.prepare_task({**state, 'available_plugins': [{'plugin_id': 'github'}]},
+            'discover_plugin_tools', {'plugin_id': 'github'}, 'discover')
+        self.assertEqual('discover_plugin_tools', discovery.tool_name)
+        args = {'plugin_id': 'github', 'tool_name': 'list_pull_requests', 'arguments_json': '{"owner":"a","repo":"b"}'}
+        with self.assertRaises(ValueError):
+            native.prepare_task(state, 'call_plugin_tool', args, 'lookup')
+        self.assertEqual('call_plugin_tool', native.prepare_task({**state, 'available_plugin_tools': [details]},
+            'call_plugin_tool', args, 'lookup').tool_name)
+
+    async def test_checkpoint_resumes_original_graph_path_after_experiment_disabled(self):
+        calls = [tool('search_knowledge', 'read', {'query': 'test'})]
+        invoke = AsyncMock(side_effect=[AIMessage(content='', tool_calls=calls), AIMessage(content='测试完成。')])
+        repository = SimpleNamespace(has_memory_write=AsyncMock(return_value=False))
+        model = SimpleNamespace(bind_tools=lambda _: SimpleNamespace(ainvoke=invoke))
+        cfg = {'configurable': {'thread_id': 'native-test'}}
+        state = {**experiment(), 'conversation_id': 2}
+        graph = _build_graph().compile(checkpointer=InMemorySaver(), interrupt_before=['native_execute_tools'])
+        async def run_tool(state):
+            tid = state['plan']['tasks'][0]['task_id']
+            return {'task_results': {tid: {'status': 'tool_error'}}}
+        with patch.object(native, 'get_llm', return_value=model), patch.object(native, 'execute_tool_node', run_tool):
+            await graph.ainvoke(state, cfg)
+            snapshot = await graph.aget_state(cfg)
+            self.assertTrue(await validate_snapshot(snapshot, state, repository))
+            with patch.object(native.settings, 'AGENT_MAIN_LOOP_MODE', 'structured'):
+                result = await graph.ainvoke(None, cfg)
+        self.assertEqual('native_tools', result['main_loop_mode'])
+        self.assertEqual('direct', result['native_answer_strategy'])
+        self.assertEqual('测试完成。', result['final_reply'])
+
+    async def test_stream_strategy_publishes_plain_text_through_graph_events(self):
+        from app.services.run_metrics import RunMetrics
+        metrics = RunMetrics()
+        model = StreamingModel(responses=[[
+            AIMessageChunk(content='流式'),
+            AIMessageChunk(content='正文。', usage_metadata={'input_tokens': 100, 'output_tokens': 10, 'total_tokens': 110}),
+        ]])
+        stream = DirectAnswerStream(min_interval=0)
+        with patch.object(native, 'get_llm', return_value=model) as get_llm:
+            frames, completed = await streamed_graph(experiment(strategy='stream'), stream, metrics)
+        get_llm.assert_called_once()
+        self.assertEqual(1, model.i)
+        self.assertEqual((100, 10), next(iter(metrics.usage.values())))
+        self.assertEqual(['start', 'delta', 'delta'], [frame['type'] for frame in frames])
+        self.assertEqual('流式正文。', stream.text)
+        self.assertEqual(stream.text, completed['final_reply'])
+
+    async def test_deepseek_retries_connection_before_streaming_answer(self):
+        requests = []
+
+        def respond(request):
+            requests.append(json.loads(request.content))
+            if len(requests) == 1:
+                raise httpx.ConnectError('TLS handshake failed', request=request)
+            chunk = {'id': 'offline', 'object': 'chat.completion.chunk', 'created': 1,
+                     'model': 'deepseek', 'choices': [{'index': 0, 'finish_reason': 'stop',
+                         'delta': {'role': 'assistant', 'content': '连接恢复。'}}]}
+            return httpx.Response(200, headers={'content-type': 'text/event-stream'},
+                                  content=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n')
+
+        stream = DirectAnswerStream(min_interval=0)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            with use_llm_provider('deepseek'), patch.object(settings, 'DEEPSEEK_API_KEY', 'offline-test'), \
+                 patch.object(settings, 'DEEPSEEK_BASE_URL', 'https://offline.test/v1'), \
+                 patch.object(native, 'get_llm', partial(native.get_llm, http_async_client=client)):
+                _, completed = await streamed_graph(experiment(strategy='stream'), stream)
+
+        self.assertEqual(2, len(requests))
+        self.assertEqual(requests[0], requests[1])
+        self.assertEqual('连接恢复。', completed['final_reply'])
+        self.assertEqual(completed['final_reply'], stream.text)
+
+    async def test_late_tool_call_discards_only_its_round_and_answers_on_next_request(self):
+        model = StreamingModel(responses=[
+            [AIMessageChunk(content='我来查一下。'),
+             AIMessageChunk(content='', tool_call_chunks=[
+                 {'index': 0, 'id': 'read1', 'name': 'get_trending_topics', 'args': '{"limit"'}]),
+             AIMessageChunk(content='', tool_call_chunks=[
+                 {'index': 0, 'id': None, 'name': None, 'args': ': 3}'}])],
+            [AIMessageChunk(content='已整理热门话题。')],
+        ])
+        async def run_tool(state):
+            task = state['plan']['tasks'][0]
+            self.assertEqual(('get_trending_topics', 3), (task['tool_name'], task['tool_args']['limit']))
+            return {'task_results': {task['task_id']: {**task, 'status': 'succeeded', 'result': '热门话题'}}}
+        stream = DirectAnswerStream(min_interval=0)
+        with patch.object(native, 'get_llm', return_value=model) as get_llm, \
+                patch.object(native, 'execute_tool_node', side_effect=run_tool) as executor:
+            frames, completed = await streamed_graph(experiment(strategy='stream'), stream)
+        executor.assert_awaited_once()
+        self.assertEqual(2, get_llm.call_count)
+        self.assertEqual([('start', 1), ('delta', 1), ('reset', 1), ('start', 2), ('delta', 2)],
+                         [(frame['type'], frame['round']) for frame in frames])
+        self.assertEqual('已整理热门话题。', completed['final_reply'])
+        self.assertEqual('已整理热门话题。', stream.text)
+        self.assertNotIn('get_trending_topics', json.dumps(frames))
+
+    async def test_truncated_tool_arguments_do_not_execute(self):
+        model = StreamingModel(responses=[
+            [AIMessageChunk(content='', tool_call_chunks=[
+                {'index': 0, 'id': 'truncated', 'name': 'get_trending_topics', 'args': '{"limit": 3'}])],
+            [AIMessageChunk(content='未执行查询。')],
+        ])
+        with patch.object(native, 'get_llm', return_value=model), patch.object(native, 'execute_tool_node') as executor:
+            frames, completed = await streamed_graph(experiment(strategy='stream'), DirectAnswerStream(min_interval=0))
+        executor.assert_not_called()
+        self.assertEqual(2, model.i)
+        self.assertEqual(['start', 'delta'], [frame['type'] for frame in frames])
+        self.assertEqual('未执行查询。', completed['final_reply'])
+
+    def test_only_loaded_sources_are_available_and_native_stream_is_fenced(self):
+        visible = {'read': {'citations': [{'id': '1'}]}, 'index': {
+            'content_scope': 'index_only', 'citations': [{'id': '2'}]}}
+        _, citations, _ = native.evidence_for({}, visible)
+        self.assertEqual([{'id': '1'}], citations)
+        stream = DirectAnswerStream(min_interval=0)
+        stream.controls[('native', 1)] = (citations, native.execution_facts({}))
+        def chunk(text, node='native_answer_node', *, public=True):
+            return {'event': 'on_chat_model_stream', 'run_id': 'x',
+                'metadata': {'langgraph_node': node, 'public_native_answer_stream': public, 'context_round': 1},
+                'data': {'chunk': AIMessageChunk(content=text)}}
+        self.assertEqual([], stream.consume(chunk('无预览权限', 'native_main_node', public=False)))
+        frames = stream.consume(chunk('公开资料[1'))
+        self.assertEqual('公开资料', frames[-1]['content'])
+        self.assertEqual([], stream.consume(chunk(']')))
+        self.assertEqual([{'type': 'reset', 'round': 1}], stream.consume(chunk(' [2] 无效来源')))
+
+    async def test_historical_result_is_used_only_through_its_read_fragment(self):
+        citation = {'id': '1', 'title': 'Article', 'articleId': '5', 'sourceHash': 'hash'}
+        source = {'status': 'succeeded', 'kind': 'search', 'result': '隐藏正文abc',
+                  'previous_run_id': 'older-run', 'citations': [citation]}
+        state = {**experiment(), 'previous_run': {'reusable_results': {'old_doc': source}}}
+        messages = native.render_request(state, answering=False)([])
+        self.assertEqual('index_only', json.loads(messages[1].content)['previous_run']['reusable_results']['old_doc']['content_scope'])
+        self.assertNotIn('隐藏正文abc', messages[1].content)
+        calls = [tool('read_task_result', 'read', {'source_task_id': 'old_doc'})]
+        async def run_tool(state):
+            self.assertEqual(source, state['task_results']['old_doc'])
+            tid = state['plan']['tasks'][0]['task_id']
+            fragment = {'source_task_id': 'old_doc', 'source_version': 'v1', 'field': 'result',
+                        'start_char': 4, 'end_char': 7, 'citation_ids': ['1']}
+            return {'task_results': {tid: {'status': 'succeeded', 'kind': 'tool',
+                'tool_name': 'read_task_result', 'result': 'abc', 'citations': [citation], 'result_reads': [fragment]}}}
+        state = pending(state, calls)
+        with patch.object(native, 'execute_tool_node', run_tool):
+            update = await native.native_execute_tools(state)
+        messages = native.render_request({**state, **update}, answering=True)([])
+        self.assertNotIn('隐藏正文abc', messages[1].content)
+        view = json.loads(messages[1].content)['successful_tasks']
+        scope, citations, _ = native.evidence_for(update, view)
+        self.assertEqual([citation], citations)
+        self.assertEqual(4, scope['1']['reads'][0]['start_char'])

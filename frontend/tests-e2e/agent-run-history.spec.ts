@@ -16,8 +16,11 @@ for (const race of [false, true]) {
       content: '回答内容保留。', runStartedAt: '2026-10-11T01:00:00Z', runFinishedAt: '2026-10-11T01:00:22Z',
       agentEvents: [
         { version: 1, kind: 'commentary', text: '我会直接回答这个问题。' },
-        { version: 1, kind: 'activity', id: 'main', label: '理解请求', status: 'active', timestamp: '2026-10-11T01:00:01Z' },
-        { version: 1, kind: 'activity', id: 'main', label: '理解请求', status: 'done', timestamp: '2026-10-11T01:00:21Z' },
+        { version: 1, kind: 'activity', id: 'lookup/task', taskId: 'lookup', label: '搜索公开网页',
+          target: '杭州天气', status: 'active', timestamp: '2026-10-11T01:00:01Z' },
+        { version: 1, kind: 'activity', id: 'lookup/task', taskId: 'lookup', label: '搜索公开网页',
+          status: 'done', timestamp: '2026-10-11T01:00:21Z' },
+        { version: 1, kind: 'result', id: 'lookup/result', taskId: 'lookup', text: '取得 5 条候选来源。' },
         { version: 1, kind: 'activity', id: 'main/grounding', label: '依据核验完成', status: 'done', timestamp: '2026-10-11T01:00:22Z' },
         { version: 1, kind: 'status', status: 'complete' },
       ] }
@@ -45,6 +48,10 @@ for (const race of [false, true]) {
       await reply.locator('.activity-header').click()
       await expect(reply.locator('.activity-header')).toHaveAttribute('aria-expanded', 'true')
       await expect(reply.locator('.activity-item')).toHaveCount(2)
+      const lookup = reply.locator('.activity-item').filter({ hasText: '搜索公开网页' })
+      await expect(lookup.locator('.item-target')).toHaveText('杭州天气')
+      await expect(lookup.locator('.item-detail')).toHaveText('取得 5 条候选来源。')
+      await expect(reply.locator('.activity-result')).toHaveCount(0)
       await expect(reply.locator('.item-mark.error, .item-mark.active')).toHaveCount(0)
       await expect(reply.locator('.waiting-copy')).toHaveCount(0)
       await expect(reply).toContainText(answer.content)

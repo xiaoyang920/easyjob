@@ -181,7 +181,8 @@ class AgentPluginTests(IsolatedAsyncioTestCase):
         self.assertEqual(99, result['draft_article_id'])
         self.assertEqual('github', review.await_args.args[1][0]['sourceType'])
         self.assertEqual(link, review.await_args.args[1][0]['url'])
-        self.assertIn(f'<a href="{link}">PR #17</a>', save.await_args.args[0]['draft_html'])
+        self.assertIn(f'<a href="{link}" target="_blank" rel="noopener noreferrer">PR #17</a>',
+                      save.await_args.args[0]['draft_html'])
         site_read.assert_not_awaited()
 
     async def test_revocation_before_and_during_dispatch(self):

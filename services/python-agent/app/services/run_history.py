@@ -1,5 +1,6 @@
 """Durable turn projection and bounded, read-only context for a following turn."""
 import json
+from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 
 from app.clients.mysql_client import db
@@ -87,8 +88,8 @@ def project_history(history, runs, frames, events):
                 continue  # Never invent a committed answer or attach it to a different turn.
         elif run['status'] not in TERMINAL or run.get('draft_article_id'):
             continue
-        activity_events = []
-        for frame in frames.get(rid, []):
+        activity_events = list(meta.get('activity_events') or [])
+        for frame in (() if activity_events else frames.get(rid, [])):
             raw = frame['data']
             if raw.startswith('data:__AGENT_EVENT__:'):
                 try:
@@ -98,12 +99,7 @@ def project_history(history, runs, frames, events):
                     continue
         # Stream retention is shorter than run retention; node metadata still survives.
         if not any(event.get('kind') == 'activity' for event in activity_events):
-            for event in events.get(rid, []):
-                status = {'started': 'active', 'succeeded': 'done', 'failed': 'error', 'interrupted': 'paused'}.get(event['status'])
-                if status:
-                    activity_events.append({'version': 1, 'kind': 'activity', 'id': event['node'],
-                        'label': node_label(event['node']), 'status': status,
-                        'timestamp': instant(event['created_at']).isoformat() + 'Z'})
+            activity_events.extend(durable_activities(events.get(rid, [])))
         if run['status'] == 'succeeded':
             existing.update(runId=rid, runStatus='succeeded',
                 agentEvents=activity_events, runStartedAt=instant(run['created_at']).isoformat() + 'Z',
@@ -135,16 +131,42 @@ def project_history(history, runs, frames, events):
     return output
 
 
+def durable_activities(events):
+    pending = defaultdict(deque)
+    browser_pauses = {}
+    for index, event in enumerate(events):
+        status = {'started': 'active', 'succeeded': 'done', 'failed': 'error', 'interrupted': 'paused'}.get(event['status'])
+        if not status:
+            continue
+        node = event['node']
+        timestamp = instant(event['created_at']).isoformat() + 'Z'
+        activity = {'version': 1, 'kind': 'activity', 'id': f'history/{index}',
+                    'label': node_label(node), 'status': status, 'timestamp': timestamp}
+        if status == 'active':
+            if (paused_at := browser_pauses.pop(node, None)) is not None:
+                wait = {**activity, 'id': f'history/{index}/wait', 'label': '等待浏览器授权'}
+                yield {**wait, 'timestamp': paused_at}
+                yield {**wait, 'status': 'done'}
+            pending[node].append(activity['id'])
+        elif pending[node]:
+            activity['id'] = pending[node].popleft()
+        if status == 'paused' and node.split('.')[-1] == 'browser_authorization':
+            browser_pauses[node] = timestamp
+        yield activity
+
+
 def node_label(node):
     name = node.split('.')[-1]
     return {'main_agent': '决定下一步', 'main_retrieve': '检索资料', 'execute_tool': '调用工具', 'main_delegate': '执行委派任务',
+            'native_main_node': '决定下一步', 'native_browser_node': '规划浏览器操作', 'native_answer_node': '生成回答',
+            'native_execute_tools': '执行只读工具', 'browser_authorization': '确认浏览器访问', 'browser_reobserve': '重新读取任务页',
             'generate_draft': '生成草稿', 'approve_draft': '等待审批', 'save_draft': '保存草稿',
             'final_gate': '核验最终交付', 'synthesizer': '整理回答'}.get(name, '执行任务')
 
 
 class RunHistory:
     async def task_context(self, cid, uid, current_run):
-        rows = await self.db.fetch_all('''SELECT r.result_json FROM agent_run r
+        rows = await self.db.fetch_all('''SELECT JSON_REMOVE(r.result_json,'$.activity_events') AS result_json FROM agent_run r
             JOIN ai_conversation c ON c.conversation_id=r.conversation_id
             WHERE r.conversation_id=:cid AND r.user_id=:uid AND c.user_id=:uid AND c.status=1
               AND r.run_id<>:rid AND (
@@ -190,6 +212,7 @@ class RunHistory:
         rows = await self.db.fetch_all(f'''SELECT r.run_id,r.status,r.draft_article_id,{started} AS created_at,r.updated_at,
             JSON_OBJECT('user_message_id',{anchor},
                 'failure_notice',JSON_UNQUOTE(JSON_EXTRACT(r.result_json,'$.failure_notice')),
+                'activity_events',JSON_EXTRACT(r.result_json,'$.activity_events'),
                 'editor_edits',JSON_EXTRACT(r.result_json,'$.editor_edits'),
                 'delivery_status',IF(JSON_UNQUOTE(JSON_EXTRACT(r.result_json,'$.delivery_status'))='incomplete'
                     OR JSON_UNQUOTE(JSON_EXTRACT(r.result_json,'$.progress.decision_contract_audit.last_outcome'))='stopped',
@@ -204,7 +227,11 @@ class RunHistory:
         runs = [dict(row._mapping) for row in rows]
         if not runs:
             return messages
-        selected = {f'r{i}': run['run_id'] for i, run in enumerate(runs)}
+        legacy_runs = [run for run in runs if not any(event.get('kind') == 'activity'
+                       for event in decode(run.get('result_json')).get('activity_events') or [])]
+        if not legacy_runs:
+            return project_history(messages, runs, {}, {})
+        selected = {f'r{i}': run['run_id'] for i, run in enumerate(legacy_runs)}
         keys = ','.join(f':r{i}' for i in range(len(runs)))
         frames, events = {}, {}
         # Batch queries, not one query per turn. Partial answer text is not a committed reply.
@@ -221,8 +248,14 @@ class RunHistory:
                 target.setdefault(item['run_id'], []).append(item)
         return project_history(messages, runs, frames, events)
 
-    async def previous(self, cid, uid, current_run):
-        row = await self.db.fetch_one(f'''SELECT r.*,{_database_time_as_utc('r.created_at')} AS created_at_utc FROM agent_run r
+    async def public_directory(self, cid, uid, current_run):
+        from app.services.public_sources import PublicSources
+        return await PublicSources(self.db).directory(cid, uid, current_run)
+
+    async def previous(self, cid, uid, current_run, *, summary_only=False):
+        fields = ("r.run_id,r.status,r.draft_article_id,JSON_REMOVE(r.result_json,'$.progress.results','$.activity_events') AS result_json"
+                  if summary_only else f"r.*,{_database_time_as_utc('r.created_at')} AS created_at_utc")
+        row = await self.db.fetch_one(f'''SELECT {fields} FROM agent_run r
             JOIN ai_conversation c ON c.conversation_id=r.conversation_id
             WHERE r.conversation_id=:cid AND r.user_id=:uid AND c.user_id=:uid AND c.status=1 AND r.run_id<>:rid
             ORDER BY r.created_at DESC,r.run_id DESC LIMIT 1''', {'cid': cid, 'uid': uid, 'rid': current_run})
@@ -246,7 +279,7 @@ class RunHistory:
             original = await self.db.fetch_val('''SELECT content FROM ai_message WHERE message_id=:mid
                 AND conversation_id=:cid AND role='user' ''', {'mid': meta['user_message_id'], 'cid': cid})
             summary['original_request'] = (original or '')[:4000]
-        if run.get('draft_article_id'):
+        if summary_only or run.get('draft_article_id'):
             return summary, {}  # Committed side effects must never be replayed.
         candidates = dict(progress.get('results') or {})
         rows = await self.db.fetch_all('''SELECT a.task_id,a.result_json FROM agent_task_artifact a

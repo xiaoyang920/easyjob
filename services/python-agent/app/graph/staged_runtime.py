@@ -108,6 +108,7 @@ def task_context(state, task):
             any(r.get('private_context') or r.get('retrieval_target') in ('memory', 'drafts', 'editor')
                 for r in dependencies.values()),
         "capabilities": sorted(task_capabilities(task)),
+        "restricted_capabilities": state.get('restricted_capabilities', []),
         "cancelled": False, "reflection_feedback": "", "worker_results": [],
     }
     if task.kind == 'writing':
@@ -242,6 +243,9 @@ def guard_node(name, function):
             if run_id and metrics and hasattr(run_repository, 'persist_metrics'):
                 await run_repository.persist_metrics(run_id, executor_token(state), metrics)
             if run_id:
+                new_results = (output or {}).get('task_results') or {}
+                if new_results and hasattr(run_repository, 'record_public_sources'):
+                    await run_repository.record_public_sources(run_id, executor_token(state), new_results)
                 if hasattr(run_repository, 'record_progress'):
                     from app.services.run_history import progress_snapshot
                     merged = {**state, **(output or {}), 'task_results': {

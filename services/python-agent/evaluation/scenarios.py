@@ -89,6 +89,7 @@ class StreamCapture:
         self.pending = None
         self.started = self.ended = False
         self.seq = 0
+        self.answer_round = None
         self.first_event_ms = self.first_answer_ms = None
 
     def line(self, line, elapsed_ms):
@@ -112,6 +113,7 @@ class StreamCapture:
         elif tag == '__RUN_ID__': self.answer['runId'] = raw
         elif tag == '__INTERRUPTED__': self.pending = json.loads(raw)
         elif tag == '__CITATIONS__': self.answer['citations'] = json.loads(raw)
+        elif tag == '__REPLY__': self.answer['reply'] = json.loads(raw)['content']
         elif tag == '__AGENT_EVENT__': self.events.append(json.loads(raw))
         elif tag == '__DRAFT_SAVED__': self.answer['draftArticleId'] = json.loads(raw)['draftArticleId']
         elif tag == '__ANSWER__':
@@ -119,6 +121,13 @@ class StreamCapture:
             if value['type'] == 'start':
                 if self.started: raise ValueError('duplicate_answer_start')
                 self.started = True
+                self.answer_round = value.get('round')
+            elif value['type'] == 'reset':
+                if self.started and not self.ended and value.get('round') == self.answer_round:
+                    self.started = False
+                    self.seq = 0
+                    self.text.clear()
+                    self.first_answer_ms = None
             elif value['type'] == 'delta':
                 if not self.started or self.ended or value['seq'] != self.seq: raise ValueError('invalid_answer_sequence')
                 if self.first_answer_ms is None: self.first_answer_ms = round(elapsed_ms)
@@ -131,7 +140,7 @@ class StreamCapture:
     def result(self):
         if not self.answer.get('runId') or not self.answer.get('conversationId'): raise ValueError('missing_stream_identity')
         if not self.pending and not self.ended: raise ValueError('incomplete_answer_stream')
-        self.answer['reply'] = ''.join(self.text)
+        self.answer.setdefault('reply', ''.join(self.text))
         return self.answer
 
 

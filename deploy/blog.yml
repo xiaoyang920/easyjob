@@ -1,8 +1,20 @@
 spring:
   lifecycle:
     timeout-per-shutdown-phase: 300s
+  mail:
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
+      mail.smtp.starttls.required: true
+      mail.smtp.connectiontimeout: 10000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
 server:
   shutdown: graceful
+management:
+  health:
+    mail:
+      enabled: false
 file:
   image:
     max-pixels: 20000000

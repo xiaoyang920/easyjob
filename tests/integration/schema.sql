@@ -162,12 +162,12 @@ CREATE TABLE `article_index_outbox` (
   `routing_key` varchar(100) COLLATE utf8mb4_general_ci NOT NULL,
   `status` varchar(16) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'pending',
   `attempts` int NOT NULL DEFAULT '0',
-  `available_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `available_at` datetime(6) NOT NULL DEFAULT (UTC_TIMESTAMP(6)),
   `lease_until` datetime(6) DEFAULT NULL,
   `lease_token` char(36) COLLATE utf8mb4_general_ci DEFAULT NULL,
   `last_error` varchar(128) COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `created_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-  `updated_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  `created_at` datetime(6) NOT NULL DEFAULT (UTC_TIMESTAMP(6)),
+  `updated_at` datetime(6) NOT NULL DEFAULT (UTC_TIMESTAMP(6)),
   PRIMARY KEY (`job_id`),
   KEY `idx_article_outbox_due` (`status`,`available_at`),
   KEY `idx_article_outbox_lease` (`status`,`lease_until`),
@@ -597,7 +597,8 @@ CREATE TABLE IF NOT EXISTS direct_chat_state (
   permission_source VARCHAR(20) NULL, requested_by BIGINT NULL, requested_at DATETIME(6) NULL,
   handled_at DATETIME(6) NULL, viewed_at DATETIME(6) NULL,
   PRIMARY KEY(user_low_id,user_high_id), UNIQUE KEY uq_direct_conversation(conversation_id),
-  KEY ix_request_sender(requested_by,requested_at)
+  KEY ix_request_sender(requested_by,requested_at),
+  KEY ix_direct_chat_high_state(user_high_id,state,user_low_id)
 );
 CREATE TABLE IF NOT EXISTS direct_chat_alias (
   old_conversation_id BIGINT NOT NULL, conversation_id BIGINT NOT NULL,

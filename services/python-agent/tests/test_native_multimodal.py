@@ -196,7 +196,8 @@ class NativeImageTests(unittest.IsolatedAsyncioTestCase):
         conv = SimpleNamespace(resolve_origin=AsyncMock(return_value=None),
             get_context_for_llm=AsyncMock(return_value=[]), add_message=AsyncMock(return_value=123))
         service = RunService(conv, SimpleNamespace(load_context=AsyncMock(return_value={})),
-            repository(), history=SimpleNamespace(previous=AsyncMock(return_value=({}, {}))))
+            repository(), history=SimpleNamespace(previous=AsyncMock(return_value=({}, {})),
+                                                 public_directory=AsyncMock(return_value={})))
         request = SimpleNamespace(conversation_id=11, request_id='native-image', user_id=7,
             origin_article_id=None, message='解释图片', image_paths=[self.path])
         with patch('app.config.get_llm') as model:

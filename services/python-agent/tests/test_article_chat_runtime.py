@@ -78,6 +78,9 @@ class ArticleRunTests(unittest.IsolatedAsyncioTestCase):
         history = patch('app.services.run_service.run_history.previous', AsyncMock(return_value=({}, {})))
         history.start()
         self.addCleanup(history.stop)
+        directory = patch('app.services.run_service.run_history.public_directory', AsyncMock(return_value={}))
+        directory.start()
+        self.addCleanup(directory.stop)
 
     async def test_first_question_creates_bound_conversation_and_supplies_source_without_model_call(self):
         conv, repo, articles = conversations(), repository(), source()
@@ -112,6 +115,69 @@ class ArticleRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(config['configurable']['llm_provider'], 'gemini')
         self.assertEqual(state['llm_provider'], 'gemini')
         self.assertEqual(repo.create.await_args.args[3], digest({'message': '你好', 'images': [], 'model_provider': 'gemini'}))
+
+    async def test_phase_two_mode_is_frozen_only_for_opted_in_supported_requests(self):
+        service = RunService(conversations(), memory(), repository())
+        for mode, strategy, message, expected in (
+            ('phase2_experiment', 'stream', '请记住我喜欢简洁回答', True),
+            ('phase2_experiment', None, '你好', None),
+            ('phase2_experiment', 'stream', '把周报存成草稿', None),
+            ('readonly_experiment', 'direct', '解释缓存', False),
+            ('readonly_experiment', 'direct', '请记住我喜欢简洁回答', None),
+        ):
+            with self.subTest(mode=mode, strategy=strategy, message=message), \
+                    patch.object(main.settings, 'AGENT_MAIN_LOOP_MODE', mode):
+                request = main.ChatRequest(user_id=7, message=message, native_answer_strategy=strategy)
+                _, _, state = await service.prepare_chat(request, None)
+                self.assertEqual(expected, state.get('native_phase_two'))
+                if expected is not None:
+                    self.assertEqual(strategy, state['native_answer_strategy'])
+
+    async def test_verified_writing_context_preloads_only_draft_tools(self):
+        from app.graph import native_main_agent
+        from app.services.writing_conversations import WritingContext
+
+        service = RunService(conversations(), memory(), repository())
+        with patch.object(main.settings, 'AGENT_MAIN_LOOP_MODE', 'native_stream'), \
+                patch('app.services.writing_conversations.require_writing_article', AsyncMock()) as require:
+            _, _, state = await service.prepare_chat(main.ChatRequest(user_id=7, message='写草稿',
+                writing_context=WritingContext(article_id=42)), None)
+        require.assert_awaited_once_with(7, 42)
+        self.assertEqual(['drafts'], state['native_workflows'])
+        names = {schema['name'] for schema in native_main_agent.tool_schemas(state)}
+        self.assertIn('create_article_draft', names)
+        self.assertIn('read_draft', names)
+        self.assertNotIn('delegate', names)
+        self.assertNotIn('通过 discover_workflow 载入 drafts', native_main_agent.render_request(state, False)([])[0].content)
+
+    async def test_native_stream_mode_accepts_real_web_chat_payloads(self):
+        from app.public_api import ChatInput
+        from test_editor_tools import snapshot
+
+        for message, fields, extension, native, browser in (
+            ('解释缓存', {'browserOnDemand': True}, '', True, False),
+            ('帮我打开网页', {'browserOnDemand': True}, 'extension', True, True),
+            ('帮我修改编辑器里的草稿', {
+                'writingContext': {'article_id': None}, 'editorContext': snapshot()
+            }, '', True, False),
+            ('帮我把这篇存为草稿', {
+                'writingContext': {'article_id': None}, 'editorContext': snapshot()
+            }, '', True, False),
+        ):
+            with self.subTest(message=message), \
+                    patch.object(main.settings, 'AGENT_MAIN_LOOP_MODE', 'native_stream'), \
+                    patch('app.services.browser_control.extension_id', return_value=extension):
+                body = ChatInput.model_validate({'message': message, **fields})
+                request = main.ChatRequest(user_id=7, **body.model_dump(exclude={'mode'}))
+                repo = repository()
+                service = RunService(conversations(), memory(), repo)
+                _, _, state = await service.prepare_chat(request, None)
+                self.assertEqual(native, state.get('main_loop_mode') == 'native_tools')
+                self.assertEqual(browser, state['browser_on_demand'])
+                if native:
+                    self.assertEqual('stream', state['native_answer_strategy'])
+                    self.assertTrue(state['native_phase_two'])
+                self.assertEqual(bool(fields.get('editorContext')), bool(state['editor_context']))
 
     async def test_existing_conversation_derives_origin_and_refreshes_current_version(self):
         conv, articles = conversations(42), source()

@@ -1,3 +1,8 @@
+management:
+  health:
+    mail:
+      enabled: false
+
 spring:
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}

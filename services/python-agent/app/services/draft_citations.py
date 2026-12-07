@@ -56,7 +56,8 @@ def render_cited_markdown(content, citations=(), *, show_citations=True):
         if not show_citations:
             if cid in retained:
                 href, label = retained[cid]
-                token.content = f' <a href="{html.escape(href, quote=True)}">{label}</a>'
+                token.content = (f' <a href="{html.escape(href, quote=True)}" '
+                                 f'target="_blank" rel="noopener noreferrer">{label}</a>')
             return token
         number, href, title = links[cid]
         token.content = ('<sup class="citation-ref"><a class="inline-citation" href="'

@@ -9,13 +9,14 @@ import json
 import logging
 import random
 from uuid import uuid4
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 from fastapi import HTTPException
 from pymysql.err import OperationalError
 
 from app.clients.mysql_client import db
 from app.config import settings
+from app.services.agent_events import merge_activity_events
 
 log = logging.getLogger(__name__)
 CREATE_TRANSACTION_ATTEMPTS = 3
@@ -240,6 +241,10 @@ class RunRepository:
             WHERE run_id=:rid AND execution_token=:token AND status='running' ''',
             {'rid': run_id, 'token': token, 'mid': str(message_id)})
 
+    async def record_public_sources(self, run_id, token, results):
+        from app.services.public_sources import PublicSources
+        await PublicSources(self.db).record(run_id, token, results)
+
     async def record_progress(self, run_id, token, progress):
         await self.db.execute('''UPDATE agent_run SET result_json=JSON_SET(
             COALESCE(result_json,JSON_OBJECT()),'$.progress',CAST(:progress AS JSON))
@@ -309,7 +314,10 @@ class RunRepository:
             if append_message:
                 await append_message()
             # Keep the input anchor/progress through approval, recovery and settlement.
-            result = {**json.loads(current.get('result_json') or '{}'), **result}
+            previous = json.loads(current.get('result_json') or '{}')
+            if result.get('activity_events'):
+                result = {**result, 'activity_events': merge_activity_events(previous, result['activity_events'])}
+            result = {**previous, **result}
             await self.db.execute("""UPDATE agent_run SET status=:status,result_json=:result,draft_hash=COALESCE(:hash,draft_hash),
                 executor_lease_until=NULL,
                 deadline=CASE WHEN :status='awaiting_approval' THEN TIMESTAMPADD(SECOND,:ttl,UTC_TIMESTAMP(6))
@@ -326,13 +334,23 @@ class RunRepository:
                 await self.release_admission(run_id)
             return result
 
-    async def fail(self, run_id, token):
+    async def fail(self, run_id, token, *, activity_events=None):
         # A committed draft is a successful side effect, even if delivery failed.
         # Reconciliation returns it rather than executing generation again.
-        await self.db.execute("""UPDATE agent_run SET status='failed',updated_at=UTC_TIMESTAMP(6)
-            WHERE run_id=:rid AND execution_token=:token AND status='running' AND draft_article_id IS NULL
-            AND JSON_EXTRACT(result_json,'$.draft_commit') IS NULL""",
-            {"rid": run_id, "token": token})
+        async with (self.db.transaction() if activity_events else nullcontext()):
+            replacement = None
+            if activity_events:
+                previous = await self.db.fetch_val("""SELECT result_json FROM agent_run
+                    WHERE run_id=:rid AND execution_token=:token AND status='running' FOR UPDATE""",
+                    {'rid': run_id, 'token': token})
+                result = json.loads(previous or '{}')
+                result['activity_events'] = merge_activity_events(result, activity_events)
+                replacement = json.dumps(result, ensure_ascii=False)
+            await self.db.execute("""UPDATE agent_run SET status='failed',updated_at=UTC_TIMESTAMP(6),
+                result_json=COALESCE(:result,result_json)
+                WHERE run_id=:rid AND execution_token=:token AND status='running' AND draft_article_id IS NULL
+                AND JSON_EXTRACT(result_json,'$.draft_commit') IS NULL""",
+                {"rid": run_id, "token": token, "result": replacement})
         await self.release_admission(run_id)
 
     async def expire_existing(self, cid, uid, run_id):

@@ -7,11 +7,6 @@ Token 计数工具
 """
 import tiktoken
 
-# cl100k_base 用于本地预算估算，不声称与当前 DeepSeek 分词器一致。
-# 初始化一次，后续复用（线程安全）
-_encoder = tiktoken.get_encoding("cl100k_base")
-
-
 def count_tokens(text: str) -> int:
     """
     计算文本的 token 数
@@ -24,7 +19,8 @@ def count_tokens(text: str) -> int:
         return 0
     from app.utils.context_calculations import active_calculations
     calculation = active_calculations.get()
-    encode = lambda value: len(_encoder.encode(value, disallowed_special=()))
+    encoder = tiktoken.get_encoding("cl100k_base")
+    encode = lambda value: len(encoder.encode(value, disallowed_special=()))
     return calculation.count(text, encode) if calculation is not None else encode(text)
 
 
@@ -50,12 +46,13 @@ def truncate_to_token_budget(text: str, max_tokens: int) -> str:
     """
     if max_tokens < 0:
         raise ValueError('max_tokens 必须非负')
-    tokens = _encoder.encode(text, disallowed_special=())
+    encoder = tiktoken.get_encoding("cl100k_base")
+    tokens = encoder.encode(text, disallowed_special=())
     if len(tokens) <= max_tokens:
         return text
     # A token can contain only part of a UTF-8 character. Drop an incomplete
     # suffix rather than introducing replacement characters into the summary.
-    result = _encoder.decode_bytes(tokens[:max_tokens]).decode('utf-8', errors='ignore')
+    result = encoder.decode_bytes(tokens[:max_tokens]).decode('utf-8', errors='ignore')
     while count_tokens(result) > max_tokens:
         result = result[:-1]
     return result
