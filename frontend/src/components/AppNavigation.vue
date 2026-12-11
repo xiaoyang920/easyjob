@@ -87,18 +87,32 @@ const followersPath = computed(() => ({ path: '/followers-following', query: { u
 let accountCloseTimer: ReturnType<typeof setTimeout> | undefined
 let pointerInAccount = false
 const accountRequests = latestRequest()
+const permissionRequests = latestRequest()
 function cancelAccountClose() { clearTimeout(accountCloseTimer); accountCloseTimer = undefined }
-function loadAccountStats() {
+function loadAccountProfile() {
   if (!accountUserId.value || !signedIn.value) return
   const userId = accountUserId.value
   const run = accountRequests.begin()
-  const isCurrent = () => run.isCurrent() && accountUserId.value === userId
   void request.get(`/user/space/${userId}`, { signal: run.signal }).then(({ data }) => {
-    if (!isCurrent()) return
+    if (!run.isCurrent() || localStorage.getItem('userId') !== userId || !signedIn.value) return
+    if (typeof data.avatar === 'string' || data.avatar === null) {
+      localStorage.setItem('avatar', data.avatar ?? '')
+      avatarUrl.value = props.avatar || data.avatar || ''
+    }
+    if (typeof data.nickName === 'string' && data.nickName) {
+      localStorage.setItem('nickName', data.nickName)
+      displayName.value = props.nickname || data.nickName
+    }
     fetchedStats.value = { followingCount: Number(data.followingCount) || 0, followerCount: Number(data.followerCount) || 0, articleCount: Number(data.articleCount) || 0 }
     const level = data.readingProgress?.level
     if (Number.isInteger(level) && level >= 0) readingLevel.value = level
-  }).catch(() => { /* Retry when the menu opens again. */ })
+  }).catch(() => { /* Keep the cached profile and retry on focus or when the menu opens. */ })
+}
+function loadAccountPermissions() {
+  if (!accountUserId.value || !signedIn.value) return
+  const userId = accountUserId.value
+  const run = permissionRequests.begin()
+  const isCurrent = () => run.isCurrent() && accountUserId.value === userId
   void request.get<{ permissions: string[] }>('/admin/me', { signal: run.signal }).then(({ data }) => {
     if (isCurrent()) administrator.value = (data?.permissions?.length ?? 0) > 0
   }).catch(() => {
@@ -108,7 +122,10 @@ function loadAccountStats() {
 function openAccount() {
   cancelAccountClose()
   if (accountOpen.value) return
-  accountOpen.value = true; mobileOpen.value = false; loadAccountStats()
+  accountOpen.value = true
+  mobileOpen.value = false
+  loadAccountProfile()
+  loadAccountPermissions()
 }
 function enterAccount(event: PointerEvent) {
   if (event.pointerType !== 'mouse') return
@@ -221,6 +238,7 @@ async function syncAccount() {
   const uid = session.userId
   if (accountUserId.value !== uid || !session.signedIn) {
     accountRequests.cancel()
+    permissionRequests.cancel()
     resetMessageSummary()
     resetNotifyState()
     stopChatRealtime?.()
@@ -233,12 +251,17 @@ async function syncAccount() {
   }
   accountUserId.value = uid
   displayName.value = props.nickname || localStorage.getItem('nickName') || '用户'
-  avatarUrl.value = (props.avatar || localStorage.getItem('avatar') || '').replace(/^https?:\/\/(?:localhost|127\.0\.0\.1):8080/, '')
+  avatarUrl.value = props.avatar || localStorage.getItem('avatar') || ''
   if (!session.signedIn || !signedIn.value) return
-  if (accountOpen.value) void loadAccountStats()
+  loadAccountProfile()
+  if (accountOpen.value) loadAccountPermissions()
   if(!stopChatRealtime)stopChatRealtime=subscribeChatEvents(chatEvent)
   scheduleMessageSummary()
   await fetchNotifyUnreadCount()
+}
+function refreshOnFocus() {
+  loadAccountProfile()
+  scheduleMessageSummary()
 }
 function login() { emit('login'); if (props.authenticated === undefined) router.push({path:'/',query:{login:'true',redirect:route.fullPath}}) }
 function register() { emit('register'); if (props.authenticated === undefined) router.push({path:'/',query:{register:'true',redirect:route.fullPath}}) }
@@ -263,17 +286,18 @@ onMounted(() => {
   eventBus.on(EVENT_AUTH_CHANGED, syncAccount)
   eventBus.on(EVENT_AUTH_EXPIRED, syncAccount)
   eventBus.on('chat:read-confirmed', readConfirmed)
-  window.addEventListener('focus', scheduleMessageSummary)
+  window.addEventListener('focus', refreshOnFocus)
 })
 onUnmounted(() => {
   accountRequests.cancel()
+  permissionRequests.cancel()
   resetMessageSummary()
   cancelAccountClose()
   document.removeEventListener('pointerdown', clickOutside)
   eventBus.off(EVENT_AUTH_CHANGED, syncAccount)
   eventBus.off(EVENT_AUTH_EXPIRED, syncAccount)
   eventBus.off('chat:read-confirmed', readConfirmed)
-  window.removeEventListener('focus', scheduleMessageSummary)
+  window.removeEventListener('focus', refreshOnFocus)
   stopChatRealtime?.()
 })
 </script>

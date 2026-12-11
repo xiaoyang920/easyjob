@@ -27,6 +27,29 @@ async function account(page: Page, role = 1, status = 1) {
   await page.goto('/ai-chat')
 }
 
+test('navigation refreshes a cached avatar from the profile without opening the account menu', async ({ page }) => {
+  await account(page)
+  await page.evaluate(() => localStorage.setItem('avatar', ''))
+  const avatarImage = (color: string) => 'data:image/svg+xml,' + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="${color}"/></svg>`,
+  )
+  let savedAvatar = avatarImage('purple')
+  await page.route('**/api/user/space/7', route => route.fulfill({
+    json: { code: 200, data: { userId: '7', nickName: '大b', avatar: savedAvatar } },
+  }))
+  await page.reload()
+
+  const menu = page.getByRole('button', { name: '账户菜单', exact: true })
+  const avatar = menu.locator('img.portrait')
+  await expect(avatar).toHaveAttribute('src', savedAvatar)
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
+
+  savedAvatar = avatarImage('green')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(avatar).toHaveAttribute('src', savedAvatar)
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('avatar'))).toBe(savedAvatar)
+})
+
 test('account popover keeps personal settings while the avatar stays anchored during hover', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 }); await account(page)
   const avatar = page.getByRole('button', { name: '账户菜单', exact: true })

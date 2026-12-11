@@ -254,9 +254,7 @@ async function uploadAvatar(event: Event) {
 
     if (res.code === 200 && res.data?.url) {
       profile.value.avatar = res.data.url
-      // 同步更新本地缓存，保证聊天页面使用最新头像
-      localStorage.setItem('avatar', res.data.url)
-      ElMessage.success('头像上传成功')
+      ElMessage.success('头像已上传，保存修改后生效')
     } else {
       ElMessage.error(res.message || '上传失败')
     }
