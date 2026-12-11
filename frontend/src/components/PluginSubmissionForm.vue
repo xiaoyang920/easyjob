@@ -19,8 +19,18 @@
             <label class="field">
               <span class="field-label">上传 JSON 插件配置（可选）<span class="optional-tag" aria-hidden="true">选填</span></span>
               <input type="file" accept=".json,application/json" class="file-input" @change="importConfig">
-              <small>可导入 name、description、endpoint 和可选的 skill。发布方式在这里选择。</small>
+              <small>可导入 name、description、endpoint 和可选的 skill。</small>
             </label>
+          </div>
+
+          <div class="icon-upload">
+            <img v-if="form.icon" :src="form.icon" alt="插件图标预览" class="plugin-icon preview">
+            <label class="field">
+              <span class="field-label">上传插件图标</span>
+              <input type="file" accept="image/png,image/jpeg,image/webp" class="file-input" @change="chooseIcon">
+              <small>支持 PNG、JPG、WebP，最大 2 MB。</small>
+            </label>
+            <button v-if="form.icon" type="button" class="submit-trigger" @click="removeIcon">移除图标</button>
           </div>
 
           <p class="required-legend"><span class="req" aria-hidden="true">*</span> 为必填项</p>
@@ -113,7 +123,7 @@
           </div>
 
           <div class="form-footer">
-            <button type="submit" class="submit-btn-primary">{{ busy ? '正在提交…' : '提交审核' }}</button>
+            <button type="submit" class="submit-btn-primary" :disabled="processingIcon">{{ busy ? '正在提交…' : '提交审核' }}</button>
           </div>
         </fieldset>
       </form>
@@ -122,7 +132,7 @@
     <ul v-if="submissions.length" class="submission-list">
       <li v-for="item in submissions" :key="item.id" class="submission-item">
         <div class="submission-row">
-          <strong>{{ item.name }}</strong>
+          <strong class="submission-name"><img v-if="item.icon" :src="item.icon" class="plugin-icon" alt="">{{ item.name }}</strong>
           <span class="status-pill" :class="item.status">{{ item.marketplace ? '公开上架' : '仅自己使用' }} · {{ statusLabels[item.status] }}</span>
         </div>
         <p v-if="item.reviewNote" class="review-note">{{ item.reviewNote }}</p>
@@ -138,13 +148,13 @@ import request from '@/utils/request'
 import { errorMessage } from '@/utils/feedback'
 
 type Submission = { id: string; name: string; status: 'pending' | 'approved' | 'rejected';
-  marketplace?: object | null; reviewNote?: string }
+  marketplace?: object | null; reviewNote?: string; icon?: string | null }
 
 const statusLabels = { pending: '待审核', approved: '审核通过', rejected: '未通过' }
 const path = '/agent/plugins/submissions'
 const emit = defineEmits<{ submitted: [] }>()
 const initial = () => ({ name: '', description: '', endpoint: '', authMode: 'none', authHeader: '', reviewCredential: '', visibility: 'private', category: '', example: '',
-  coinPrice: 0, includeSkill: false, skill: { name: '', description: '', instructions: '' } })
+  coinPrice: 0, icon: '', includeSkill: false, skill: { name: '', description: '', instructions: '' } })
 const form = reactive(initial())
 const needsReviewCredential = computed(() => form.visibility === 'private' && form.authMode !== 'none')
 const submissions = ref<Submission[]>([])
@@ -152,11 +162,57 @@ const entry = ref<HTMLDetailsElement>()
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
+const processingIcon = ref(false)
+let iconSelection = 0
+
+function removeIcon() {
+  iconSelection += 1
+  processingIcon.value = false
+  form.icon = ''
+}
+
+async function chooseIcon(event: Event) {
+  const input = event.currentTarget as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  const selection = ++iconSelection
+  processingIcon.value = true
+  error.value = ''
+  try {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+      throw new Error('请选择 2 MB 以内的 PNG、JPG 或 WebP 图片')
+    }
+    const image = await createImageBitmap(file)
+    try {
+      if (selection !== iconSelection) return
+      const canvas = document.createElement('canvas')
+      const scale = Math.min(1, 128 / Math.max(image.width, image.height))
+      canvas.width = Math.max(1, Math.round(image.width * scale))
+      canvas.height = Math.max(1, Math.round(image.height * scale))
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('无法处理图标，请重试')
+      context.drawImage(image, 0, 0, canvas.width, canvas.height)
+      const icon = canvas.toDataURL('image/webp', 0.85)
+      if (!/^data:image\/(?:webp|png);base64,/.test(icon) || icon.length > 90_000) throw new Error('无法处理图标，请更换图片')
+      form.icon = icon
+    } finally {
+      image.close()
+    }
+  } catch {
+    if (selection === iconSelection) error.value = '请选择 2 MB 以内的有效 PNG、JPG 或 WebP 图片'
+  } finally {
+    if (selection === iconSelection) processingIcon.value = false
+  }
+}
 
 function open(preset?: { name: string; description: string; endpoint?: string; authMode: string }) {
   if (!entry.value) return
-  if (preset) Object.assign(form, initial(), { name: preset.name, description: preset.description,
-    endpoint: preset.endpoint ?? '', authMode: preset.authMode })
+  if (preset) {
+    removeIcon()
+    Object.assign(form, initial(), { name: preset.name, description: preset.description,
+      endpoint: preset.endpoint ?? '', authMode: preset.authMode })
+  }
   entry.value.open = true
   entry.value.scrollIntoView({ block: 'nearest' })
   entry.value.querySelector<HTMLInputElement>('input:not([type=file])')?.focus({ preventScroll: true })
@@ -200,13 +256,14 @@ async function load() {
 }
 
 async function submit() {
-  if (busy.value) return
+  if (busy.value || processingIcon.value) return
   busy.value = true
   error.value = ''
   notice.value = ''
   try {
     await request.post(path, {
       name: form.name, description: form.description, endpoint: form.endpoint,
+      ...(form.icon ? { icon: form.icon } : {}),
       ...(form.authMode !== 'none' ? { authMode: form.authMode } : {}),
       ...(form.authMode === 'api_key' ? { authHeader: form.authHeader } : {}),
       ...(needsReviewCredential.value ? { reviewCredential: form.reviewCredential } : {}),
@@ -232,6 +289,15 @@ defineExpose({ open })
 </script>
 
 <style scoped>
+.icon-upload, .submission-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.icon-upload { flex-wrap: wrap; }
+.plugin-icon { inline-size: 20px; block-size: 20px; flex: none; object-fit: contain; }
+.plugin-icon.preview { inline-size: 44px; block-size: 44px; border-radius: 8px; }
+
 .submission-panel {
   margin-top: 0;
   padding: clamp(18px, 3vw, 24px) clamp(18px, 3vw, 28px);

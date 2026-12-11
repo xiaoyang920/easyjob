@@ -55,7 +55,8 @@ test('Feishu self-service starts after review and completes both official author
     return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<title>模拟飞书授权</title>' })
   })
   await page.goto('/ai-plugins')
-  await expect(page.getByText('待审核', { exact: true })).toBeVisible()
+  await expect(page.getByText('没有匹配的连接器')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '飞书', exact: true })).toHaveCount(0)
   approved = true
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   await page.getByRole('button', { name: '选择 飞书', exact: true }).click()
@@ -111,7 +112,8 @@ test('QQ Mail is reviewed before acquisition and connects with email and an auth
     await route.fulfill({ json: { code: 200, data } })
   })
   await page.goto('/ai-plugins')
-  await expect(page.getByText('待审核', { exact: true })).toBeVisible()
+  await expect(page.getByText('没有匹配的连接器')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'QQ 邮箱', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '选择 QQ 邮箱' })).toHaveCount(0)
   approved = true
   await page.getByRole('button', { name: '刷新', exact: true }).click()
@@ -261,6 +263,7 @@ test('a preset submission displays review status and uses separate review and co
     localStorage.setItem('userId', '7')
   })
   let submitted = false, approved = false, connected = false
+  let icon = ''
   const entry = { id: 'submitted_docs', name: 'Context7', description: '团队文档', authMode: 'bearer',
     personal: true, available: true, enabled: false }
   const endpoint = 'https://mcp.context7.com/mcp'
@@ -277,30 +280,45 @@ test('a preset submission displays review status and uses separate review and co
       if (request.method() === 'POST') {
         expect(request.postDataJSON()).toMatchObject({ name: entry.name, endpoint,
           authMode: 'bearer', marketplace: null, reviewCredential: 'review-fixture-token' })
+        icon = request.postDataJSON().icon
+        expect(icon).toMatch(/^data:image\/webp;base64,/)
         expect(request.postDataJSON()).not.toHaveProperty('token')
         submitted = true
       } else if (submitted) {
-        data = [{ ...entry, status: approved ? 'approved' : 'pending' }]
+        data = [{ ...entry, icon, status: approved ? 'approved' : 'pending' }]
       }
     } else if (path === base + '/submitted_docs/connection') {
       expect(approved).toBe(true)
       expect(request.postDataJSON()).toEqual({ token: 'fixture-token' })
       connected = true
-    } else if (path === base && approved) data = [{ ...entry, connected }]
+    } else if (path === base && approved) data = [{ ...entry, icon, connected }]
     await route.fulfill({ json: { code: 200, data } })
   })
   await page.goto('/ai-plugins')
   await page.getByRole('button', { name: '选择 Context7' }).click()
   await expect(page.getByLabel('MCP 服务地址')).toHaveValue(endpoint)
+  const image = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 64
+    canvas.height = 64
+    canvas.getContext('2d')!.fillRect(0, 0, 64, 64)
+    return canvas.toDataURL('image/png').split(',')[1]!
+  })
+  await page.getByLabel('上传插件图标').setInputFiles({
+    name: 'docs.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64'),
+  })
+  await expect(page.getByAltText('插件图标预览')).toBeVisible()
   await page.getByLabel('审核凭据').fill('review-fixture-token')
   await page.getByRole('button', { name: '提交审核' }).click()
   await expect(page.getByText('仅自己使用 · 待审核')).toBeVisible()
-  await expect(page.getByText('待审核', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '选择 Context7' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Context7', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '已安装', exact: true }).click()
   await expect(page.getByText('还没有添加连接器')).toBeVisible()
   approved = true
   await page.reload()
   await page.getByRole('button', { name: '已添加', exact: true }).click()
+  await expect(page.locator('.uploaded-plugin-icon')).toHaveAttribute('src', icon)
   await page.getByRole('button', { name: '连接', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: entry.name })
   await dialog.getByLabel('Bearer Token').fill('fixture-token')

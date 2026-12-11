@@ -142,7 +142,6 @@
                       <p>{{ item.description }}</p>
                     </div>
                     <button v-if="item.installed" class="toolbar-button installed-pill" type="button" @click="section = 'installed'">已添加</button>
-                    <span v-else-if="item.reviewStatus === 'pending'" class="entry-status">待审核</span>
                     <button
                       v-else
                       class="entry-add"
@@ -233,6 +232,7 @@
                       <path d="M4 5.5C4 4.7 4.7 4 5.5 4H10.5C11.3 4 12 4.7 12 5.5V19.5C12 18.7 11.3 18 10.5 18H5.5C4.7 18 4 17.3 4 16.5V5.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
                       <path d="M20 5.5C20 4.7 19.3 4 18.5 4H13.5C12.7 4 12 4.7 12 5.5V19.5C12 18.7 12.7 18 13.5 18H18.5C19.3 18 20 17.3 20 16.5V5.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
                     </svg>
+                    <img v-else-if="plugin.icon" :src="plugin.icon" alt="" class="uploaded-plugin-icon">
                     <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none">
                       <path d="M9 3V8M15 3V8M6 8H18V11.5C18 14.8 15.3 17.5 12 17.5C8.7 17.5 6 14.8 6 11.5V8ZM12 17.5V21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
                     </svg>
@@ -299,7 +299,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElDialog, ElMessageBox } from 'element-plus'
 import request from '@/utils/request'
@@ -309,7 +309,8 @@ import PluginSubmissionForm from '@/components/PluginSubmissionForm.vue'
 import SkillSubmission from '@/components/SkillSubmission.vue'
 
 type Plugin = { id: string; name: string; description: string; available: boolean; enabled: boolean;
-  connected: boolean; authMode?: 'none' | 'api_key' | 'bearer' | 'mail_code' | 'oauth2'; authHeader?: string | null; personal?: boolean }
+  connected: boolean; authMode?: 'none' | 'api_key' | 'bearer' | 'mail_code' | 'oauth2'; authHeader?: string | null; personal?: boolean;
+  icon?: string | null }
 type Preset = { id: string; name: string; description: string; category: string;
   authMode: 'none' | 'api_key' | 'bearer' | 'oauth2' | 'mail_code'; available: boolean; installed: boolean;
   endpoint?: string; reviewStatus?: 'pending' | 'approved' | 'rejected' | null }
@@ -343,18 +344,24 @@ const loading = ref(true)
 const error = ref('')
 const notice = ref('')
 
+const visiblePresets = computed(() => presets.value.filter(item => item.reviewStatus !== 'pending' &&
+  (!['github', 'qq_mail', 'feishu'].includes(item.id) || item.reviewStatus === 'approved')))
+
 const categories = computed(() => {
   const seen = new Set<string>()
-  for (const item of presets.value) {
+  for (const item of visiblePresets.value) {
     if (item.category) seen.add(item.category)
   }
   return Array.from(seen)
+})
+watch(categories, list => {
+  if (!list.includes(activeCategory.value)) activeCategory.value = 'all'
 })
 
 const groups = computed(() => {
   const byCategory = new Map<string, Preset[]>()
   const term = search.value.toLowerCase()
-  for (const item of presets.value) {
+  for (const item of visiblePresets.value) {
     if (!item.category) continue
     if (activeCategory.value !== 'all' && item.category !== activeCategory.value) continue
     if (term && ![item.name, item.description, item.category].some(value => value.toLowerCase().includes(term))) continue
@@ -493,12 +500,6 @@ function addPreset(preset: Preset) {
     return
   }
   void run(async () => {
-    if (preset.reviewStatus !== 'approved') {
-      await request.post(base + '/' + preset.id + '/submission')
-      await load()
-      notice.value = '已提交 ' + preset.name + ' 审核'
-      return
-    }
     await request.post('/coins/plugins/' + preset.id + '/acquire', { expectedPrice: 0 })
     section.value = 'installed'
     if (preset.authMode === 'mail_code') {
@@ -654,6 +655,8 @@ onMounted(async () => {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+.uploaded-plugin-icon { inline-size: 100%; block-size: 100%; padding: 5px; box-sizing: border-box; object-fit: contain; }
 
 .toolbar-button.primary {
   background: var(--ej-ink);
@@ -1095,16 +1098,6 @@ onMounted(async () => {
   width: auto;
   padding: 4px 10px;
   font-size: 12px;
-}
-
-.entry-status {
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: color-mix(in srgb, #f6e7c8 var(--ej-tint), var(--ej-canvas));
-  color: color-mix(in srgb, #8c5a08 var(--ej-shade), var(--ej-ink));
-  font-size: 11.5px;
-  font-weight: 650;
-  white-space: nowrap;
 }
 
 .feedback {

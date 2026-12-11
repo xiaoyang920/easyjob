@@ -25,7 +25,7 @@
             <template v-else>免费</template>
           </span>
         </div>
-        <h3>{{ product.name }}</h3>
+        <h3><img v-if="product.icon" :src="product.icon" alt="" class="product-icon">{{ product.name }}</h3>
         <p class="description">{{ product.description }}</p>
         <div v-if="product.example" class="example">
           <span>试着这样问</span>
@@ -55,7 +55,7 @@ import request from '@/utils/request'
 import { confirmAction, errorMessage } from '@/utils/feedback'
 
 type Product = { id: string; name: string; description: string; category: string; example: string;
-  coinPrice: number; acquired: boolean }
+  coinPrice: number; acquired: boolean; icon?: string | null }
 const isSkill = (product: Product) => product.id.startsWith('skill_')
 
 const emit = defineEmits<{ balance: [number]; acquired: [] }>()
@@ -111,6 +111,8 @@ defineExpose({ load })
 </script>
 
 <style scoped>
+.product-icon { inline-size: 24px; block-size: 24px; object-fit: contain; margin-inline-end: 8px; vertical-align: middle; }
+
 .plugin-shop-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .plugin-shop-heading h2 { margin: 0; font-size: 18px; color: var(--ej-ink); }
 .plugin-shop-heading p { margin: 6px 0 0; font-size: 12px; color: var(--ej-muted); }

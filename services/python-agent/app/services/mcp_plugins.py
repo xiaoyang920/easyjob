@@ -473,15 +473,16 @@ class McpPluginDirectory:
             return []
         rows = await self.db.fetch_all(
             f"""SELECT p.plugin_id,p.name,p.description,p.version,p.skill_name,p.skill_description,p.auth_mode,p.auth_header,
-               p.endpoint,p.personal,
+               p.endpoint,p.personal,JSON_UNQUOTE(JSON_EXTRACT(s.proposal,'$.icon')) AS icon,
                (u.user_id IS NOT NULL) AS enabled, (c.credentials IS NOT NULL) AS has_token,
                COALESCE(c.skill_enabled,TRUE) AS skill_enabled
                FROM agent_mcp_plugin p LEFT JOIN agent_mcp_plugin_user u
                ON u.plugin_id=p.plugin_id AND u.user_id=:uid
+               JOIN agent_mcp_plugin_submission s ON s.plugin_id=p.plugin_id AND s.status='approved'
                LEFT JOIN agent_plugin_connection c ON c.plugin_id=p.plugin_id AND c.user_id=:uid
-               WHERE p.published=TRUE AND {ACCESSIBLE} AND {APPROVED} ORDER BY p.plugin_id""",
+               WHERE p.published=TRUE AND {ACCESSIBLE} ORDER BY p.plugin_id""",
             {'uid': uid})
-        return [{'id': row['plugin_id'], 'name': row['name'], 'description': row['description'],
+        return [{'id': row['plugin_id'], 'name': row['name'], 'description': row['description'], 'icon': row['icon'],
                  'version': str(row['version']), 'available': True, 'enabled': bool(row['enabled']),
                  'connected': row['auth_mode'] == 'none' or bool(row['has_token']), 'kind': 'mcp',
                  'authMode': row['auth_mode'], 'authHeader': row['auth_header'], 'personal': bool(row['personal']),
@@ -638,16 +639,18 @@ async def connector_catalog(uid):
     presets = [{k: preset[k] for k in ('id', 'name', 'description', 'category')} | {
         'authMode': preset['auth_mode'], 'available': True, 'endpoint': preset['endpoint'],
         'installed': preset['id'] in active_presets, 'reviewStatus': reviews.get(preset['id']),
-    } for preset in PRESETS.values()]
+    } for preset in PRESETS.values() if reviews.get(preset['id']) != 'pending']
     builtins = []
     for pid, mode, category in ((PLUGIN_ID, 'oauth2', '开发工具'), (QQ_MAIL_ID, 'mail_code', '办公协同'),
                                 (FEISHU_ID, 'oauth2', '办公协同')):
+        if await builtin_review_status(pid) != 'approved':
+            continue
         entry = next((item for item in installed if item['id'] == pid), None)
         if entry is None:
             entry = (await BUILTIN_CONNECTORS[pid].catalog(uid))[0]
         builtins.append({**{k: entry[k] for k in ('id', 'name', 'description', 'available')},
                          'category': category, 'authMode': mode, 'installed': pid in personal_ids,
-                         'reviewStatus': await builtin_review_status(pid)})
+                         'reviewStatus': 'approved'})
     return [*builtins, *presets]
 
 

@@ -1,9 +1,12 @@
 """Review user MCP submissions before granting access or publishing a shop product."""
 import json
+from base64 import b64decode, b64encode
+from io import BytesIO
 from uuid import uuid4
 
 from cryptography.exceptions import InvalidTag
 from fastapi import HTTPException
+from PIL import Image
 
 from app.services.mcp_plugins import authorization_headers, credential_header, endpoint_url, mcp_directory, normalize_credential, preset_for
 from app.services.plugins import PLUGIN_ID, TOOLS, CREATE_ISSUE, unseal
@@ -17,6 +20,26 @@ BUILTIN_PROPOSALS = {PLUGIN_ID: GITHUB_PROPOSAL, QQ_MAIL_ID: QQ_MAIL_PROPOSAL,
                      FEISHU_ID: {'name': FEISHU_NAME, 'description': FEISHU_DESCRIPTION, 'builtin': True}}
 BUILTIN_TOOLS = {PLUGIN_ID: [*TOOLS, CREATE_ISSUE], QQ_MAIL_ID: list(MAIL_TOOLS),
                  FEISHU_ID: [label for _, label in FEISHU_SCOPES.values()]}
+
+ICON_PREFIX = 'data:image/webp;base64,'
+PNG_ICON_PREFIX = 'data:image/png;base64,'
+
+
+def normalize_icon(icon):
+    try:
+        prefix, separator, encoded = icon.partition(',')
+        image_format = {ICON_PREFIX[:-1]: 'WEBP', PNG_ICON_PREFIX[:-1]: 'PNG'}.get(prefix)
+        if not separator or not image_format:
+            raise ValueError()
+        image_bytes = b64decode(encoded, validate=True)
+        with Image.open(BytesIO(image_bytes), formats=[image_format]) as image:
+            if max(image.size) > 128 or getattr(image, 'n_frames', 1) != 1:
+                raise ValueError()
+            output = BytesIO()
+            image.convert('RGBA').save(output, 'WEBP', quality=85)
+        return ICON_PREFIX + b64encode(output.getvalue()).decode('ascii')
+    except (ValueError, OSError, Image.DecompressionBombError):
+        raise HTTPException(422, '无法读取插件图标，请重新选择图片') from None
 
 
 class PluginSubmissions:
@@ -91,6 +114,8 @@ class PluginSubmissions:
 
     async def submit(self, uid, body):
         proposal = body.model_dump(by_alias=True, exclude={'review_credential'})
+        if body.icon is not None:
+            proposal['icon'] = normalize_icon(body.icon)
         credential_header(body.auth_mode, body.auth_header)
         try:
             proposal['endpoint'] = str(endpoint_url(body.endpoint))
@@ -210,10 +235,10 @@ class PluginSubmissions:
     async def publish_shop_product(self, plugin_id, owner_id, proposal):
         if marketplace := proposal.get('marketplace'):
             await self.db.execute(
-                """INSERT INTO agent_plugin_shop_product(plugin_id,author_id,name,description,category,example,coin_price)
-                   VALUES(:id,:owner,:name,:description,:category,:example,:coinPrice)""",
+                """INSERT INTO agent_plugin_shop_product(plugin_id,author_id,name,description,category,example,coin_price,icon)
+                   VALUES(:id,:owner,:name,:description,:category,:example,:coinPrice,:icon)""",
                 {'id': plugin_id, 'owner': owner_id, 'name': proposal['name'],
-                 'description': proposal['description'], **marketplace})
+                 'description': proposal['description'], 'icon': proposal.get('icon'), **marketplace})
 
 
 plugin_submissions = PluginSubmissions()

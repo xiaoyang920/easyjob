@@ -29,7 +29,8 @@ public class PluginShopServiceImpl implements PluginShopService {
         return store.list(uid, (Math.clamp(page, 1, 10000) - 1) * 50).stream()
                 .map(row -> new PluginShopProductVO((String) row.get("plugin_id"), (String) row.get("name"),
                         (String) row.get("description"), (String) row.get("category"), (String) row.get("example"),
-                        CoinAccountService.intVal(row.get("coin_price")), CoinAccountService.isActiveStatus(row.get("acquired"))))
+                        CoinAccountService.intVal(row.get("coin_price")), CoinAccountService.isActiveStatus(row.get("acquired")),
+                        (String) row.get("icon")))
                 .toList();
     }
 

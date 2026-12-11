@@ -90,6 +90,49 @@ test('login from the homepage header submits once and updates the account menu',
   expect(await page.evaluate(() => localStorage.getItem('userId'))).toBe(identity.userId)
 })
 
+test('home loads the latest articles for guests and signed-in users during a recommendation failure', async ({ page }) => {
+  const { identity } = await setup(page)
+  const requests: { endpoint: string; authorization?: string }[] = []
+  let recommendationsAvailable = false
+  await page.route(/\/api\/article\/(recommend|list)\?/, async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const authorization = request.headers()['authorization']
+    const endpoint = url.pathname
+    requests.push({ endpoint, authorization })
+    if (endpoint.endsWith('/recommend') && !recommendationsAvailable) {
+      return route.fulfill({ status: 503, json: { code: 503, message: '推荐暂不可用' } })
+    }
+    const title = endpoint.endsWith('/recommend') ? '恢复后的个性化推荐' : authorization ? '登录后最新发布' : '游客最新发布'
+    return route.fulfill({ json: { code: 200, data: {
+      records: [{ articleId: '701', title, authorName: '作者', requiredLevel: 0, readableNow: true }],
+      pages: 1,
+    } } })
+  })
+  await page.goto('/')
+  await expect(page.getByText('游客最新发布', { exact: true })).toBeVisible()
+  await expect(page.getByText('推荐暂时不可用，当前显示最新发布的文章。')).toBeVisible()
+
+  await page.getByRole('banner', { name: '站点导航' }).getByRole('button', { name: '登录', exact: true }).click()
+  const form = page.locator('.login-form').getByRole('tabpanel', { name: '密码登录', exact: true })
+  await form.getByPlaceholder('请输入邮箱', { exact: true }).fill('register@example.invalid')
+  await form.getByPlaceholder('请输入密码', { exact: true }).fill('test-password')
+  await form.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page.getByText('登录后最新发布', { exact: true })).toBeVisible()
+  await expect(page.getByText('游客最新发布', { exact: true })).toHaveCount(0)
+  expect(requests).toEqual([
+    { endpoint: '/api/article/recommend', authorization: undefined },
+    { endpoint: '/api/article/list', authorization: undefined },
+    { endpoint: '/api/article/recommend', authorization: `Bearer ${identity.token}` },
+    { endpoint: '/api/article/list', authorization: `Bearer ${identity.token}` },
+  ])
+
+  recommendationsAvailable = true
+  await page.getByRole('button', { name: '推荐', exact: true }).click()
+  await expect(page.getByText('恢复后的个性化推荐', { exact: true })).toBeVisible()
+  await expect(page.getByText('推荐暂时不可用，当前显示最新发布的文章。')).toHaveCount(0)
+})
+
 test('homepage registration logs in immediately and survives refresh without another login request', async ({ page, context }) => {
   const { calls, submitted, identity } = await setup(page)
   await page.goto('/?register=true')

@@ -178,6 +178,7 @@ class PluginSubmission(McpEndpoint):
     model_config = ConfigDict(str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(min_length=1, max_length=240)
+    icon: str | None = Field(default=None, max_length=90_000)
     skill: PluginSkill | None = None
     marketplace: MarketplaceDetails | None = None
     auth_mode: Literal['none', 'bearer', 'api_key'] = 'none'

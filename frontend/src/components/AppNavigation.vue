@@ -58,6 +58,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useSessionStore } from '@/stores/session'
 import { EditPen, Document, ChatDotRound, Bell, User, Menu, Close, SwitchButton, Lock, Monitor, Coin, Cpu } from '@element-plus/icons-vue'
 import request from '@/utils/request'
+import { latestRequest } from '@/utils/latestRequest'
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
 import SpaceIcon from '@/components/SpaceIcon.vue'
 import { eventBus, EVENT_AUTH_CHANGED, EVENT_AUTH_EXPIRED } from '@/utils/eventBus'
@@ -85,22 +86,24 @@ const followingPath = computed(() => ({ path: '/followers-following', query: { u
 const followersPath = computed(() => ({ path: '/followers-following', query: { userId: accountUserId.value, tab: 'followers' } }))
 let accountCloseTimer: ReturnType<typeof setTimeout> | undefined
 let pointerInAccount = false
-let statsLoading = false
+const accountRequests = latestRequest()
 function cancelAccountClose() { clearTimeout(accountCloseTimer); accountCloseTimer = undefined }
-async function loadAccountStats() {
-  if (statsLoading || !accountUserId.value || !signedIn.value) return
-  const token = localStorage.getItem('token')
+function loadAccountStats() {
+  if (!accountUserId.value || !signedIn.value) return
   const userId = accountUserId.value
-  statsLoading = true
-  try {
-    const result: any = await request.get(`/user/space/${userId}`)
-    if (localStorage.getItem('token') !== token || accountUserId.value !== userId) return
-    fetchedStats.value = { followingCount: Number(result.data.followingCount) || 0, followerCount: Number(result.data.followerCount) || 0, articleCount: Number(result.data.articleCount) || 0 }
-    const level = result.data.readingProgress?.level
+  const run = accountRequests.begin()
+  const isCurrent = () => run.isCurrent() && accountUserId.value === userId
+  void request.get(`/user/space/${userId}`, { signal: run.signal }).then(({ data }) => {
+    if (!isCurrent()) return
+    fetchedStats.value = { followingCount: Number(data.followingCount) || 0, followerCount: Number(data.followerCount) || 0, articleCount: Number(data.articleCount) || 0 }
+    const level = data.readingProgress?.level
     if (Number.isInteger(level) && level >= 0) readingLevel.value = level
-    administrator.value = [2,3,4].includes(result.data.role) && result.data.status === 1
-  } catch { /* 保留占位，下一次展开时可重试。 */ }
-  finally { statsLoading = false }
+  }).catch(() => { /* Retry when the menu opens again. */ })
+  void request.get<{ permissions: string[] }>('/admin/me', { signal: run.signal }).then(({ data }) => {
+    if (isCurrent()) administrator.value = (data?.permissions?.length ?? 0) > 0
+  }).catch(() => {
+    if (isCurrent()) administrator.value = false
+  })
 }
 function openAccount() {
   cancelAccountClose()
@@ -217,6 +220,7 @@ async function syncAccount() {
   session.refresh()
   const uid = session.userId
   if (accountUserId.value !== uid || !session.signedIn) {
+    accountRequests.cancel()
     resetMessageSummary()
     resetNotifyState()
     stopChatRealtime?.()
@@ -231,6 +235,7 @@ async function syncAccount() {
   displayName.value = props.nickname || localStorage.getItem('nickName') || '用户'
   avatarUrl.value = (props.avatar || localStorage.getItem('avatar') || '').replace(/^https?:\/\/(?:localhost|127\.0\.0\.1):8080/, '')
   if (!session.signedIn || !signedIn.value) return
+  if (accountOpen.value) void loadAccountStats()
   if(!stopChatRealtime)stopChatRealtime=subscribeChatEvents(chatEvent)
   scheduleMessageSummary()
   await fetchNotifyUnreadCount()
@@ -261,6 +266,7 @@ onMounted(() => {
   window.addEventListener('focus', scheduleMessageSummary)
 })
 onUnmounted(() => {
+  accountRequests.cancel()
   resetMessageSummary()
   cancelAccountClose()
   document.removeEventListener('pointerdown', clickOutside)

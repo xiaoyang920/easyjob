@@ -10,7 +10,7 @@
       <p v-if="!queue.length" class="mcp-empty">本页没有待审核的提交。</p>
       <article v-for="submission in queue" :key="submission.id" class="mcp-row" :class="{ active: reviewing?.id === submission.id }">
         <div class="mcp-row-main">
-          <h3>{{ submission.name }}</h3>
+          <h3><img v-if="submission.icon" :src="submission.icon" alt="" class="review-icon">{{ submission.name }}</h3>
           <p><span class="mcp-pill" :class="{ public: submission.marketplace || submission.builtin }">{{ submission.builtin ? '平台内置' : submission.marketplace ? '公开上架' : '仅提交者使用' }}</span> {{ submission.kind === 'skill' ? '技能 · ' : '' }}{{ submission.description }}</p>
         </div>
         <button class="admin-button" :disabled="busy" @click="openReview(submission)">审核</button>
@@ -131,7 +131,7 @@ type Entry = { id: string; name: string; description: string; endpoint: string; 
   published: boolean; toolNames: string[]; skill?: Skill; authMode?: 'none' | 'bearer' | 'api_key'; authHeader?: string;
   personal?: boolean }
 type Submission = Pick<Entry, 'id' | 'name' | 'description' | 'skill' | 'authMode' | 'authHeader'> & {
-  endpoint?: string; kind?: 'skill'
+  endpoint?: string; kind?: 'skill'; icon?: string | null
   marketplace?: { category: string; example: string; coinPrice: number } | null
   builtin?: boolean; builtinTools?: string[]; existingConnector?: boolean; personal?: boolean; hasReviewCredential?: boolean
 }
@@ -268,6 +268,8 @@ defineExpose({ reload })
 </script>
 
 <style scoped>
+.review-icon { inline-size: 24px; block-size: 24px; object-fit: contain; margin-inline-end: 8px; vertical-align: middle; }
+
 /* 多根组件拿不到 AdminConsole 的 scoped 样式，这里自带一份同风格的面板、按钮和表单。 */
 .admin-panel { background: var(--ej-surface); border: 1px solid var(--ej-line); border-radius: 18px; padding: 24px; color: var(--ej-ink); min-width: 0; }
 .admin-panel + .admin-panel { margin-top: 20px; }

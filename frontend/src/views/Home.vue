@@ -49,6 +49,9 @@
             <span>{{ readableOnly ? (isLogin ? '仅展示你现在可以阅读全文的文章' : '仅展示游客可读的文章') : (currentSort === 'recommend' ? (isLogin ? '优先推荐可读文章，兼顾关注领域、近期互动与新内容' : '优先推荐游客可读的文章，兼顾社区热度和新内容') : '文章卡片会标明阅读等级') }}</span>
             <RouterLink v-if="isLogin && currentSort === 'recommend'" to="/ai-memory">调整关注领域 ↗</RouterLink><button v-if="isLogin && currentSort==='recommend'" class="recommend-preferences" @click="showRecommendationPreferences=true">推荐偏好</button>
           </div>
+          <p v-if="recommendationUnavailable && !articleLoadFailed" class="feed-notice" role="status">
+            推荐暂时不可用，当前显示最新发布的文章。
+          </p>
           <div class="article-feed" :class="{ 'article-feed--recommend': currentSort === 'recommend' }">
             <button
               v-if="currentSort === 'recommend'"
@@ -192,6 +195,7 @@ onUnmounted(() => {
 const loading = ref(false)
 const refreshingRecommendation = ref(false)
 const articleLoadFailed = ref(false)
+const recommendationUnavailable = ref(false)
 const articleRequests = latestRequest()
 const articles = ref<any[]>([])
 const currentSort = ref('recommend')
@@ -274,6 +278,10 @@ function handleAuthChanged() {
   const wasLoggedIn = isLogin.value
   init()
   if (articleAccount === previousAccount && isLogin.value === wasLoggedIn) return
+  if (recommendationUnavailable.value) currentSort.value = 'recommend'
+  recommendationUnavailable.value = false
+  articles.value = []
+  totalPages.value = 0
   currentPage.value = 1
   void loadArticles()
 }
@@ -314,22 +322,36 @@ async function loadArticles(page = currentPage.value, refresh = false) {
   refreshingRecommendation.value = refresh
   if (!refresh) articleLoadFailed.value = false
   const recommend = currentSort.value === 'recommend'
-  const endpoint = recommend ? '/article/recommend' : '/article/list'
-  const params: any = { page, size: 12, sort: currentSort.value, readableOnly: readableOnly.value }
-  if (selectedCategoryId.value) params.categoryId = selectedCategoryId.value
+  const filters = { size: 12, readableOnly: readableOnly.value, categoryId: selectedCategoryId.value ?? undefined }
+  async function fetchPage(sort: string, pageNumber: number) {
+    const endpoint = sort === 'recommend' ? '/article/recommend' : '/article/list'
+    const { data } = await request.get(endpoint, { params: { ...filters, page: pageNumber, sort }, signal: run.signal })
+    if (!Array.isArray(data?.records)) throw new Error('文章列表响应格式不正确')
+    return data
+  }
   try {
-    let response = await request.get(endpoint, { params, signal: run.signal })
-    if (!run.isCurrent()) return
-    if (recommend && page > 1 && response.data?.records?.length === 0) {
-      // The result pool can shrink while the user is browsing it.
-      params.page = 1
-      response = await request.get(endpoint, { params, signal: run.signal })
+    let data
+    try {
+      data = await fetchPage(currentSort.value, page)
       if (!run.isCurrent()) return
+      if (recommend && page > 1 && data.records.length === 0) {
+        // The result pool can shrink while the user is browsing it.
+        page = 1
+        data = await fetchPage('recommend', page)
+      }
+    } catch (error) {
+      if (!run.isCurrent()) return
+      if (!recommend || (refresh && articles.value.length)) throw error
+      page = 1
+      data = await fetchPage('latest', page)
+      if (!run.isCurrent()) return
+      currentSort.value = 'latest'
+      recommendationUnavailable.value = true
     }
-    if (!Array.isArray(response.data?.records)) throw new Error('文章列表响应格式不正确')
-    articles.value = response.data.records
-    currentPage.value = params.page
-    totalPages.value = response.data.pages || 1
+    if (!run.isCurrent()) return
+    articles.value = data.records
+    currentPage.value = page
+    totalPages.value = data.pages || 1
     articleLoadFailed.value = false
   } catch {
     if (run.isCurrent()) {
@@ -411,6 +433,7 @@ function filterByCategory(categoryId: number | null) {
 // 切换排序
 function changeSortType(sort: string) {
   if (currentSort.value === sort && !articleLoadFailed.value) return
+  recommendationUnavailable.value = false
   currentSort.value = sort
   currentPage.value = 1
   loadArticles()

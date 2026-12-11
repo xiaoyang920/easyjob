@@ -57,7 +57,17 @@ public class AuthController {
         return signedIn(accounts.register(id,email,name,PASSWORD.encode(input.password())),req,res);
     }
     @PostMapping("/api/auth/send-code")public Map<String,Object> code(@RequestBody Login input){codes.send(VerificationCodes.email(input.email()),"login",true);return ok(null);}
-    @PostMapping("/api/auth/login-by-email")public Map<String,Object> email(@RequestBody Login input,HttpServletRequest req,HttpServletResponse res){String email=VerificationCodes.email(input.email());codes.consume(email,"login",input.code());Account user=accounts.byEmail(email);if(user==null)throw new AuthFailure(401,"邮箱或验证码无效");return signedIn(user,req,res);}
+    @PostMapping("/api/auth/login-by-email")
+    public Map<String, Object> email(@RequestBody Login input, HttpServletRequest req, HttpServletResponse res) {
+        String email = VerificationCodes.email(input.email());
+        Account user = accounts.byEmail(email);
+        if (user == null) {
+            codes.verifyWithoutConsuming(email, "login", input.code());
+            throw new AuthFailure(400, "此邮箱尚未注册，请先注册");
+        }
+        codes.consume(email, "login", input.code());
+        return signedIn(user, req, res);
+    }
     @PostMapping("/api/auth/refresh")public Map<String,Object> refresh(HttpServletRequest req,HttpServletResponse res){browser(req);Session session=sessions.refresh(cookie(req));res.setHeader("Cache-Control","no-store");return ok(Map.of("token",token(session),"userId",Long.toString(session.account().id())));}
     @PostMapping("/api/auth/logout")public Map<String,Object> logout(HttpServletRequest req,HttpServletResponse res){browser(req);sessions.logout(cookie(req));cookie(req,res,"",0);return ok(null);}
     @PostMapping("/api/auth/password/code")public Map<String,Object> resetCode(@RequestBody Login input){String email=VerificationCodes.email(input.email());Account user=accounts.byEmail(email);codes.send(email,"reset",user!=null&&user.status()==1);return ok(null);}

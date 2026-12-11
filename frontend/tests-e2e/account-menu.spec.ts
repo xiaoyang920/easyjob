@@ -9,7 +9,11 @@ async function account(page: Page, role = 1, status = 1) {
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     let data: any = []
-    if (path.endsWith('/user/space/7')) data = { role, status, followingCount: 4, followerCount: 3, articleCount: 9, readingProgress: { level: 4 } }
+    if (path.endsWith('/user/space/7')) data = { role: 1, status, followingCount: 4, followerCount: 3, articleCount: 9, readingProgress: { level: 4 } }
+    else if (path.endsWith('/admin/me')) {
+      if (role !== 2 || status !== 1) return route.fulfill({ status: 403, json: { code: 403, message: '没有后台访问权限' } })
+      data = { permissions: ['overview.read'] }
+    }
     else if (path.endsWith('/growth/wallet')) data = { balance: 20 }
     else if (path.endsWith('/user/space-customization')) data = {
       appearance: { spaceBannerUrl: null, spaceBannerPosition: 50, equippedArtworks: {} },

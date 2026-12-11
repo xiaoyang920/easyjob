@@ -2,7 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.easyjob.mapper.PluginShopMapper">
   <select id="list" resultType="map">
-    SELECT p.plugin_id, p.name, p.description, p.category, p.example, p.coin_price,
+    SELECT p.plugin_id, p.name, p.description, p.category, p.example, p.coin_price, p.icon,
            ((p.author_id IS NOT NULL AND p.author_id = #{uid}) OR o.user_id IS NOT NULL) AS acquired
     FROM agent_plugin_shop_product p
     LEFT JOIN plugin_shop_order o ON o.plugin_id = p.plugin_id AND o.user_id = #{uid}

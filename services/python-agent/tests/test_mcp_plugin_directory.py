@@ -3,6 +3,7 @@ import json
 import socket
 import sqlite3
 from contextlib import asynccontextmanager
+from io import BytesIO
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
@@ -10,11 +11,12 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi import HTTPException
 from mcp import types
+from PIL import Image
 from pydantic import ValidationError
 
 from app.public_api import PluginReview, PluginReviewProbe, PluginSubmission, SkillSubmission
 from app.services import mcp_plugins
-from app.services.plugin_submissions import PluginSubmissions
+from app.services.plugin_submissions import ICON_PREFIX, PluginSubmissions
 from app.services.standalone_skills import StandaloneSkills, import_markdown
 
 URL = 'https://tools.example.org/mcp'
@@ -45,7 +47,7 @@ class CatalogDatabase:
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP);
             CREATE TABLE agent_mcp_plugin_submitter(owner_id INTEGER PRIMARY KEY);
             CREATE TABLE agent_plugin_shop_product(plugin_id TEXT PRIMARY KEY, author_id INTEGER, name TEXT,
-                description TEXT, category TEXT, example TEXT, coin_price INTEGER, listed BOOLEAN DEFAULT 1);
+                description TEXT, category TEXT, example TEXT, coin_price INTEGER, listed BOOLEAN DEFAULT 1, icon TEXT);
             CREATE TABLE plugin_shop_order(plugin_id TEXT,user_id INTEGER,PRIMARY KEY(plugin_id,user_id));
             CREATE TABLE agent_skill_activation(user_id INTEGER,skill_id TEXT,PRIMARY KEY(user_id,skill_id));
         """)
@@ -263,7 +265,13 @@ class McpPluginDirectoryTests(IsolatedAsyncioTestCase):
         submissions = PluginSubmissions(self.service)
         source = {'endpoint': URL, 'name': 'Docs', 'description': 'Search documentation'}
         private = (await submissions.submit(2, PluginSubmission.model_validate(source)))['id']
-        public = (await submissions.submit(2, PluginSubmission.model_validate({**source, 'marketplace': {
+        pixels = BytesIO()
+        Image.new('RGB', (32, 32), 'red').save(pixels, 'WEBP')
+        icon = ICON_PREFIX + base64.b64encode(pixels.getvalue()).decode('ascii')
+        with self.assertRaises(HTTPException) as error:
+            await submissions.submit(2, PluginSubmission.model_validate({**source, 'icon': 'data:image/svg+xml;base64,AAAA'}))
+        self.assertEqual(422, error.exception.status_code)
+        public = (await submissions.submit(2, PluginSubmission.model_validate({**source, 'icon': icon, 'marketplace': {
             'category': 'Developer tools', 'example': 'Find cache documentation', 'coinPrice': 18,
         }})))['id']
         rejected = (await submissions.submit(2, PluginSubmission.model_validate(source)))['id']
@@ -287,8 +295,13 @@ class McpPluginDirectoryTests(IsolatedAsyncioTestCase):
         self.assertEqual(409, error.exception.status_code)
         self.assertEqual([], await submissions.queue(1, 1))
         self.assertEqual({'approved', 'rejected'}, {item['status'] for item in await submissions.mine(2)})
-        offers = self.database.connection.execute('SELECT plugin_id,coin_price FROM agent_plugin_shop_product').fetchall()
-        self.assertEqual([(public, 18)], [tuple(offer) for offer in offers])
+        offers = self.database.connection.execute('SELECT plugin_id,coin_price,icon FROM agent_plugin_shop_product').fetchall()
+        self.assertEqual(1, len(offers))
+        self.assertEqual((public, 18), tuple(offers[0])[:2])
+        published_icon = offers[0]['icon']
+        self.assertTrue(published_icon.startswith(ICON_PREFIX))
+        with Image.open(BytesIO(base64.b64decode(published_icon[len(ICON_PREFIX):]))) as image:
+            self.assertEqual(('WEBP', (32, 32)), (image.format, image.size))
         self.assertEqual({private, public}, {item['id'] for item in await self.service.user_catalog(2)})
         self.assertEqual([], await self.service.user_catalog(3))
         with self.assertRaises(HTTPException):
@@ -296,6 +309,7 @@ class McpPluginDirectoryTests(IsolatedAsyncioTestCase):
         await self.database.execute('INSERT INTO plugin_shop_order VALUES(:id,3)', {'id': public})
         acquired = await self.service.user_catalog(3)
         self.assertEqual([public], [item['id'] for item in acquired])
+        self.assertEqual(published_icon, acquired[0]['icon'])
         self.assertFalse(acquired[0]['enabled'])
         self.assertFalse((await self.service.model_catalog(3, []))['available_plugins'])
         await self.service.set_enabled(3, public, True)

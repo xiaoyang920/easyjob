@@ -547,6 +547,12 @@
   margin-inline-end: calc(var(--recommend-rail-width) + var(--recommend-rail-gap));
 }
 
+.feed-notice {
+  margin: 0 0 12px;
+  color: var(--ej-muted);
+  font-size: 13px;
+}
+
 .recommend-refresh {
   position: absolute;
   inset-block-start: 0;
