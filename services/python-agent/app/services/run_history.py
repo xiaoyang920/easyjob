@@ -232,7 +232,7 @@ class RunHistory:
         if not legacy_runs:
             return project_history(messages, runs, {}, {})
         selected = {f'r{i}': run['run_id'] for i, run in enumerate(legacy_runs)}
-        keys = ','.join(f':r{i}' for i in range(len(runs)))
+        keys = ','.join(f':{key}' for key in selected)
         frames, events = {}, {}
         # Batch queries, not one query per turn. Partial answer text is not a committed reply.
         for table, target, fields, condition in [

@@ -6,7 +6,6 @@ import com.easyjob.dto.CommentCreateDTO;
 import com.easyjob.service.ArticleCommentService;
 import com.easyjob.vo.ArticleCommentVO;
 import com.easyjob.vo.CommentActionVO;
-import com.easyjob.vo.PageVO;
 import com.easyjob.vo.ResponseVO;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
@@ -21,7 +20,7 @@ public class ArticleCommentController {
     @Autowired
     private ArticleCommentService articleCommentService;
     @Autowired private JwtUtil jwtUtil;
-    private ResponseVO read(HttpServletRequest request, Supplier<PageVO> query) {
+    private ResponseVO read(HttpServletRequest request, Supplier<?> query) {
         Long previous = UserContext.getUserId();
         try {
             UserContext.setUserId(jwtUtil.resolveOptionalUserId(request.getHeader("Authorization")));
@@ -36,6 +35,10 @@ public class ArticleCommentController {
     @GetMapping("/list")
     public ResponseVO list(Long articleId, Integer page, Integer size,String sort, HttpServletRequest request) {
         return read(request,()->articleCommentService.getCommentList(articleId, page, size, sort));
+    }
+    @GetMapping("/thread")
+    public ResponseVO thread(@RequestParam Long articleId, @RequestParam Long commentId, HttpServletRequest request) {
+        return read(request, () -> articleCommentService.getCommentThread(articleId, commentId));
     }
     @GetMapping("/quotes")
     public ResponseVO quotes(@RequestParam Long articleId,

@@ -732,13 +732,13 @@
     padding: 8px 20px;
     font-size: 13px;
   }
-
+  
   /* 图片预览 */
   .img-preview img {
     max-width: 100px;
     max-height: 100px;
   }
-
+  
   /* 评论头部 */
   .comment-header {
     padding: 16px 0 12px;
@@ -746,7 +746,7 @@
   .comment-count {
     font-size: 14px;
   }
-
+  
   /* 评论列表 */
   .comment-item {
     gap: 10px;
@@ -786,7 +786,7 @@
     width: 14px;
     height: 14px;
   }
-
+  
   /* 回复区域 */
   .reply-section {
     margin-top: 10px;
@@ -819,7 +819,7 @@
     font-size: 11px;
     gap: 10px;
   }
-
+  
   /* 楼中楼回复输入框 */
   .inline-reply-box {
     gap: 8px;
@@ -843,18 +843,18 @@
     font-size: 12px;
     border-radius: 12px;
   }
-
+  
   /* 加载更多 */
   .load-more-comments {
     padding: 16px;
     font-size: 13px;
   }
-
+  
   /* 加载和空状态 */
   .loading-state, .empty-state {
     padding: 30px;
   }
-
+  
   /* 图片预览弹窗 */
   .image-preview-modal .close-btn {
     top: 16px;
@@ -1289,3 +1289,4 @@
 .mobile-comment-panel { background:var(--ej-surface,var(--ej-canvas)); color:var(--ej-ink); }
 .mobile-comment-panel .panel-header,.mobile-comment-panel .panel-input { background:var(--ej-surface,var(--ej-canvas)); border-color:var(--ej-line); }
 @media (max-width:1050px) { .comment-section.comments-sidebar { right:12px; width:380px; } }
+

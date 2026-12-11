@@ -61,7 +61,7 @@ import request from '@/utils/request'
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
 import SpaceIcon from '@/components/SpaceIcon.vue'
 import { eventBus, EVENT_AUTH_CHANGED, EVENT_AUTH_EXPIRED } from '@/utils/eventBus'
-import { notifyUnreadCount, fetchNotifyUnreadCount, connectNotifyStream, closeNotifyStream, resetNotifyState } from '@/utils/notification'
+import { notifyUnreadCount, fetchNotifyUnreadCount, receiveNotification, scheduleNotificationRefresh, resetNotifyState } from '@/utils/notification'
 
 type AccountStats = { followingCount: number; followerCount: number; articleCount: number }
 const props = withDefaults(defineProps<{ authenticated?: boolean; unreadMessages?: number; avatar?: string; nickname?: string; stats?: AccountStats }>(), { authenticated: undefined })
@@ -204,6 +204,8 @@ function readConfirmed(event: { conversationId?: string; lastReadMessageId?: str
 }
 
 function chatEvent(data: any) {
+  if (data.type === 'notification_update') receiveNotification(data.comment)
+  if (data.type === 'connected') scheduleNotificationRefresh()
   if (data.type === 'social_update') eventBus.emit('social:updated')
   if (data.type === 'unread_update') readConfirmed(data)
   else if (['connected', 'message', 'social_update', 'recall'].includes(data.type)) scheduleMessageSummary()
@@ -216,7 +218,6 @@ async function syncAccount() {
   const uid = session.userId
   if (accountUserId.value !== uid || !session.signedIn) {
     resetMessageSummary()
-    closeNotifyStream()
     resetNotifyState()
     stopChatRealtime?.()
     stopChatRealtime = undefined
@@ -231,7 +232,6 @@ async function syncAccount() {
   avatarUrl.value = (props.avatar || localStorage.getItem('avatar') || '').replace(/^https?:\/\/(?:localhost|127\.0\.0\.1):8080/, '')
   if (!session.signedIn || !signedIn.value) return
   if(!stopChatRealtime)stopChatRealtime=subscribeChatEvents(chatEvent)
-  connectNotifyStream()
   scheduleMessageSummary()
   await fetchNotifyUnreadCount()
 }
@@ -245,7 +245,6 @@ async function signOut() {
   }
   const revocation = signOutSession()
   session.refresh()
-  closeNotifyStream()
   resetNotifyState()
   emit('logout')
   try { await revocation } catch { ElMessage.warning('本地已退出，服务端注销失败，请联网后再次退出') }
@@ -270,7 +269,6 @@ onUnmounted(() => {
   eventBus.off('chat:read-confirmed', readConfirmed)
   window.removeEventListener('focus', scheduleMessageSummary)
   stopChatRealtime?.()
-  closeNotifyStream()
 })
 </script>
 

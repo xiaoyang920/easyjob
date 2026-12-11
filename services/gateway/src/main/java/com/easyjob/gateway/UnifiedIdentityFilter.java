@@ -63,8 +63,8 @@ public class UnifiedIdentityFilter implements GlobalFilter,Ordered {
         Mono<ServerWebExchange> prepared=admission.flatMap(p->{
             String owner=p.anonymous()?"ip:"+ip:"user:"+p.userId();
             boolean observe="GET".equals(method)&&(path.equals("/api/agent/run-overview")||path.equals("/api/notification/unread-count")||path.equals("/api/chat/total-unread-count")||path.matches("/api/agent/runs/[^/]+")||path.matches("/api/agent/conversations/[^/]+/run"));
-            String bucket=RoutePolicy.authRoute(path)?"auth":path.equals("/api/notification/stream")?"stream":observe?"observe":"api";
-            int maximum=bucket.equals("auth")?authLimit:bucket.equals("stream")?30:apiLimit;
+            String bucket=RoutePolicy.authRoute(path)?"auth":observe?"observe":"api";
+            int maximum=bucket.equals("auth")?authLimit:apiLimit;
             Mono<Void> allowed=limit(bucket,owner,maximum);
             if(path.matches("/api/agent/chat(/stream|/resume|/resume/stream)?"))allowed=allowed.then(limit("ai",owner,aiLimit));
             return allowed.then(Mono.fromSupplier(()->{

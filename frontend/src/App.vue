@@ -9,6 +9,7 @@
       </Transition>
     </router-view>
     <AiRunPanel />
+    <CommentNotifications />
     <AuthDialog />
   </div>
 </template>
@@ -19,6 +20,7 @@ import './styles/night.css'
 import './styles/space-skins.css'
 import AuthDialog from './components/AuthDialog.vue'
 import AiRunPanel from './components/AiRunPanel.vue'
+import CommentNotifications from './components/CommentNotifications.vue'
 import AppHeader from './components/AppHeader.vue'
 import { onMounted, onUnmounted } from 'vue'
 import { startAiRunMonitor, stopAiRunMonitor } from './utils/aiRuns'

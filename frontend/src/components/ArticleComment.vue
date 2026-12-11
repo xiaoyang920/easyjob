@@ -1,6 +1,6 @@
 <template>
   <div class="comment-wrapper">
-    <button v-if="!panelOpen" type="button" class="comment-quick-open" :class="isMobile ? 'mobile-comment-btn' : 'desktop-comment-btn'" aria-label="打开文章评论" aria-keyshortcuts="Control+Alt+M" title="打开评论 · Ctrl + Alt + M" @click="openComments">
+    <button v-if="!panelOpen" type="button" class="comment-quick-open" :class="isMobile ? 'mobile-comment-btn' : 'desktop-comment-btn'" aria-label="打开文章评论" aria-keyshortcuts="Control+Alt+M" title="打开评论 · Ctrl + Alt + M" @click="openComments()">
       <svg viewBox="0 0 1024 1024" width="24" height="24">
         <path fill="currentColor" d="M535.552 796.444444H739.555556q70.712889 0 120.661333-50.005333Q910.222222 696.490667 910.222222 625.777778V341.333333q0-70.712889-50.005333-120.661333Q810.268444 170.666667 739.555556 170.666667H284.444444q-70.712889 0-120.661333 50.005333Q113.777778 270.620444 113.777778 341.333333v284.444445q0 70.712889 50.005333 120.661333Q213.731556 796.444444 284.444444 796.444444h13.084445q4.266667 8.533333 9.898667 16.497778 21.219556 30.151111 55.751111 44.487111 34.531556 14.279111 70.883555 7.964445 39.310222-6.826667 68.152889-35.612445L535.552 796.444444zM739.555556 682.666667H512a56.888889 56.888889 0 0 0-40.220444 16.668444l-50.005334 50.005333q-6.485333 6.485333-15.018666 2.958223Q398.222222 748.771556 398.222222 739.555556a56.888889 56.888889 0 0 0-56.888889-56.888889H284.444444q-23.552 0-40.220444-16.668445T227.555556 625.777778V341.333333q0-23.552 16.668444-40.220444T284.444444 284.444444h455.111112q23.552 0 40.220444 16.668445T796.444444 341.333333v284.444445q0 23.552-16.668444 40.220444T739.555556 682.666667zM341.333333 540.444444a56.888889 56.888889 0 1 0 0-113.777777 56.888889 56.888889 0 0 0 0 113.777777z m170.666667 0a56.888889 56.888889 0 1 0 0-113.777777 56.888889 56.888889 0 0 0 0 113.777777z m170.666667 0a56.888889 56.888889 0 1 0 0-113.777777 56.888889 56.888889 0 0 0 0 113.777777z"/>
       </svg>
@@ -419,6 +419,7 @@ import request from '../utils/request'
 import CommentImageInput from './CommentImageInput.vue'
 import CommentImage from './CommentImage.vue'
 import { errorMessage, notify } from '@/utils/feedback'
+import { latestRequest } from '@/utils/latestRequest'
 import { eventBus, EVENT_AUTH_CHANGED, EVENT_AUTH_EXPIRED } from '@/utils/eventBus'
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
 import SpaceIcon from '@/components/SpaceIcon.vue'
@@ -448,13 +449,14 @@ function checkMobile() {
   keyboardBottom.value = Math.max(0, innerHeight - viewportHeight.value - (window.visualViewport?.offsetTop || 0))
 }
 
-async function openComments() {
+async function openComments(focusComposer = true) {
   if (!panelOpen.value) {
     previousFocus = document.activeElement as HTMLElement
     inlineHeight.value = desktopPanel.value?.getBoundingClientRect().height || 0
     panelOpen.value = true; emit('opened'); checkMobile()
   }
   if (!loading.value && comments.value.length === 0) void fetchComments()
+  if (!focusComposer) return
   await nextTick()
   ;(isMobile.value ? mobilePanel.value : desktopPanel.value)?.querySelector<HTMLTextAreaElement>('.comment-textarea')?.focus({ preventScroll: true })
 }
@@ -507,12 +509,14 @@ onMounted(() => {
   eventBus.on(EVENT_AUTH_CHANGED, authChanged)
   eventBus.on(EVENT_AUTH_EXPIRED, authChanged)
   // PC端自动加载评论
-  if (!isMobile.value) {
+  if (isMobile.value && props.targetCommentId) void openComments(false)
+  else if (!isMobile.value) {
     fetchComments()
   }
 })
 
 onUnmounted(() => {
+  targetRequests.cancel()
   window.removeEventListener('resize', checkMobile)
   window.visualViewport?.removeEventListener('resize', checkMobile)
   window.removeEventListener('keydown', commentShortcut)
@@ -523,6 +527,7 @@ onUnmounted(() => {
 
 // 评论数据
 const comments = ref<any[]>([])
+const targetRequests = latestRequest()
 const fetchError = ref('')
 const totalCount = ref(0)
 const loading = ref(false)
@@ -591,18 +596,13 @@ async function fetchComments(isLoadMore = false) {
     if (res.code === 200) {
       const data = res.data
       if (isLoadMore) {
-        comments.value.push(...data.records)
+        const loadedIds = new Set(comments.value.map(comment => comment.commentId))
+        comments.value.push(...data.records.filter((comment: any) => !loadedIds.has(comment.commentId)))
       } else {
         comments.value = data.records
       }
       totalCount.value = data.total
       hasMore.value = data.current < data.pages
-      
-      // 如果有目标评论ID，加载完成后滚动定位
-      if (!isLoadMore && props.targetCommentId) {
-        await nextTick()
-        scrollToTargetComment()
-      }
     }
   } catch (err) {
     fetchError.value = errorMessage(err, '评论暂时无法读取，请重试')
@@ -610,76 +610,50 @@ async function fetchComments(isLoadMore = false) {
     loading.value = false
     loadingMore.value = false
   }
+  if (!isLoadMore && !fetchError.value && props.targetCommentId) void scrollToTargetComment()
 }
 
-// 滚动到目标评论
 async function scrollToTargetComment() {
-  if (!props.targetCommentId) return
-  
-  // 等待DOM更新
+  const commentId = props.targetCommentId
+  if (!commentId) return
+  const articleId = props.articleId
+  const ticket = targetRequests.begin()
+  const findTarget = () => (isMobile.value ? mobilePanel.value : desktopPanel.value)
+    ?.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(commentId)}"]`)
   await nextTick()
-  
-  // 查找目标评论元素
-  const targetElement = document.querySelector(`[data-comment-id="${props.targetCommentId}"]`)
-  
-  if (targetElement) {
-    // 滚动到目标位置
-    targetElement.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    
-    // 添加高亮效果
-    targetElement.classList.add('comment-highlight')
-    
-    // 3秒后移除高亮
-    setTimeout(() => {
-      targetElement.classList.remove('comment-highlight')
-    }, 3000)
-  } else {
-    // 可能是回复，需要在评论列表中找到对应的顶级评论并展开
-    await findAndExpandTargetComment()
-  }
-}
-
-// 查找并展开目标评论（可能是回复）
-async function findAndExpandTargetComment() {
-  if (!props.targetCommentId) return
-  
-  // 遍历所有顶级评论，检查是否需要展开回复列表
-  for (const comment of comments.value) {
-    // 如果目标就是顶级评论，直接滚动
-    if (comment.commentId === props.targetCommentId) {
-      await nextTick()
-      const el = document.querySelector(`[data-comment-id="${props.targetCommentId}"]`)
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        el.classList.add('comment-highlight')
-        setTimeout(() => el.classList.remove('comment-highlight'), 3000)
+  let element = findTarget()
+  if (!element) {
+    try {
+      const response = await request.get('/comment/thread', {
+        params: { articleId, commentId }, signal: ticket.signal
+      })
+      if (!ticket.isCurrent() || articleId !== props.articleId || commentId !== props.targetCommentId) return
+      const [root, reply] = response.data
+      if (!root) return
+      let thread = comments.value.find(comment => comment.commentId === root.commentId)
+      if (!thread) {
+        comments.value.unshift(root)
+        thread = comments.value[0]
       }
-      return
-    }
-    
-    // 如果有回复，尝试加载回复列表
-    if (comment.replyCount > 0 && !comment.showReplies) {
-      // 展开回复列表
-      await loadReplies(comment)
-      await nextTick()
-      
-      // 检查目标是否在回复列表中
-      const targetReply = comment.replies?.find((r: any) => r.commentId === props.targetCommentId)
-      if (targetReply) {
-        await nextTick()
-        const el = document.querySelector(`[data-comment-id="${props.targetCommentId}"]`)
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          el.classList.add('comment-highlight')
-          setTimeout(() => el.classList.remove('comment-highlight'), 3000)
-        }
-        return
-      } else {
-        // 没找到，收起回复
-        comment.showReplies = false
+      if (reply) {
+        const replies = thread.replies || []
+        if (!replies.some((item: any) => item.commentId === reply.commentId)) replies.unshift(reply)
+        thread.replies = replies
+        thread.showReplies = true
+        thread.hasMoreReplies ??= thread.replyCount > replies.length
       }
+      await nextTick()
+      element = findTarget()
+    } catch (error) {
+      if (ticket.isCurrent()) notify.warning(errorMessage(error, '暂时无法定位这条评论'))
     }
   }
+  if (!ticket.isCurrent() || !element) return
+  const target = element
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' })
+  target.classList.add('comment-highlight')
+  setTimeout(() => target.classList.remove('comment-highlight'), 3000)
 }
 
 function loadMoreComments() {
@@ -798,7 +772,7 @@ async function loadReplies(comment: any) {
     if (res.code === 200) {
       comment.replies = res.data.records
       comment.showReplies = true
-      comment.hasMoreReplies = res.data.hasMore
+      comment.hasMoreReplies = res.data.hasMore ?? res.data.pages > 1
       comment.replyPage = 1
     }
   } catch (e) {
@@ -807,14 +781,16 @@ async function loadReplies(comment: any) {
 }
 
 async function loadMoreReplies(comment: any) {
-  comment.replyPage = (comment.replyPage || 1) + 1
+  const replyPage = (comment.replyPage ?? 0) + 1
   try {
     const res = await request.get('/comment/replies', {
-      params: { commentId: comment.commentId, page: comment.replyPage, size: 5 }
+      params: { commentId: comment.commentId, page: replyPage, size: 5 }
     })
     if (res.code === 200) {
-      comment.replies.push(...res.data.records)
-      comment.hasMoreReplies = res.data.hasMore
+      const loadedIds = new Set(comment.replies.map((reply: any) => reply.commentId))
+      comment.replies.push(...res.data.records.filter((reply: any) => !loadedIds.has(reply.commentId)))
+      comment.replyPage = replyPage
+      comment.hasMoreReplies = res.data.hasMore ?? replyPage < res.data.pages
     }
   } catch (e) {
     console.error('加载更多回复失败', e)
@@ -978,7 +954,16 @@ function autoResize(e: Event) {
 }
 
 watch(() => props.articleId, () => {
+  targetRequests.cancel()
   if (props.articleId && !isMobile.value) fetchComments()
+})
+watch(() => props.targetCommentId, commentId => {
+  targetRequests.cancel()
+  if (!commentId) return
+  if (isMobile.value && !panelOpen.value) {
+    void openComments(false)
+  }
+  if (!loading.value) void scrollToTargetComment()
 })
 defineExpose({ refresh: () => fetchComments(), open: openComments, close: closeComments, total: totalCount })
 </script>

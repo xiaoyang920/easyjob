@@ -65,6 +65,36 @@ async def streamed_graph(state, stream, metrics=None):
 
 
 class NativeToolLoopTests(IsolatedAsyncioTestCase):
+    async def test_standalone_skill_instructions_are_loaded_only_by_enabled_id(self):
+        sid = 'skill_' + 'a' * 24
+        unknown = 'skill_' + 'b' * 24
+        skill = {'id': sid, 'name': '周报', 'description': '整理最近进度'}
+        instructions = '先按项目分类，再汇总已完成事项。'
+        state = experiment('用周报技能整理下工作', 'stream')
+        self.assertNotIn(native.LOAD_SKILL, {spec['name'] for spec in native.tool_schemas(state)})
+
+        async def catalog(current):
+            loaded = current.get('loaded_standalone_skill_ids') or []
+            return {**current, 'available_standalone_skills': [skill],
+                    'loaded_standalone_skills': [skill | {'instructions': instructions}] if sid in loaded else []}
+
+        load = [tool(native.LOAD_SKILL, 'unknown', {'skill_id': unknown}),
+                tool(native.LOAD_SKILL, 'known', {'skill_id': sid})]
+        model = StreamingModel(responses=[
+            [AIMessageChunk(content='', tool_calls=load)],
+            [AIMessageChunk(content='请提供工作记录。')],
+        ])
+        with patch.object(native, 'with_catalog', side_effect=catalog), patch.object(native, 'get_llm', return_value=model):
+            result = await _build_graph().compile().ainvoke(state)
+        first = json.loads(model.requests[0][1].content)
+        self.assertEqual([skill], first['available_standalone_skills'])
+        self.assertNotIn('loaded_standalone_skills', first)
+        second = json.loads(model.requests[1][1].content)
+        self.assertEqual([skill | {'instructions': instructions}], second['loaded_standalone_skills'])
+        self.assertEqual('blocked', json.loads(model.requests[1][-2].content)['status'])
+        self.assertEqual([sid], result['loaded_standalone_skill_ids'])
+        self.assertFalse(result['task_results'])
+
     async def test_editor_tool_reads_current_snapshot_and_delivers_only_validated_proposal(self):
         from app import main
         from app.services import grounding
@@ -317,6 +347,43 @@ class NativeToolLoopTests(IsolatedAsyncioTestCase):
         self.assertNotIn('allow_web=true', restricted)
         self.assertNotIn('allow_web=true', answer)
 
+    async def test_discovered_connector_remains_visible_after_incorrect_result_readback(self):
+        directory = {'plugin_id': 'docs', 'name': 'Docs'}
+        expanded = {**directory, 'tools': [{'tool_name': 'search-docs', 'argument_schema': {'type': 'object'}}]}
+        discover = tool('discover_plugin_tools', 'discover', {'plugin_id': 'docs'})
+        reads = [tool('read_task_result', f'read_{i}', {'source_task_id': 'native_1_0'}) for i in range(2)]
+        model = StreamingModel(responses=[[AIMessageChunk(content='', tool_calls=[call])]
+                                          for call in [discover, *reads]] + [[AIMessageChunk(content='Docs 已连接。')]])
+
+        async def catalog(state):
+            loaded = bool(native.discovery_grants(state.get('task_results')))
+            return {**state, 'available_plugins': [] if loaded else [directory],
+                    'available_plugin_tools': [expanded] if loaded else []}
+
+        async def execute_discovery(state):
+            task = state['plan']['tasks'][0]
+            return {'task_results': {task['task_id']: {
+                'kind': 'tool', 'actor': 'main', 'status': 'succeeded', 'tool_name': discover['name'],
+                'result': '已载入插件工具说明。', 'plugin_discovery': {'plugin_id': 'docs', 'version': '1'},
+            }}}
+
+        with patch.object(native, 'with_catalog', side_effect=catalog), \
+                patch.object(native, 'execute_tool_node', side_effect=execute_discovery) as execute, \
+                patch.object(native, 'get_llm', return_value=model):
+            result = await _build_graph().compile().ainvoke(experiment('Docs 连接了吗？', 'stream'))
+        execute.assert_awaited_once()
+        receipt = json.loads(model.requests[1][-1].content)
+        self.assertEqual('docs', receipt['plugin_id'])
+        self.assertNotIn('task_id', receipt)
+        self.assertIn('available_plugin_tools', receipt['message'])
+        rejection = json.loads(model.requests[2][-1].content)
+        self.assertEqual('blocked', rejection['status'])
+        self.assertIn('工具目录不能', rejection['message'])
+        answer_context = json.loads(model.requests[3][1].content)
+        self.assertEqual([directory], answer_context['available_plugin_tools'])
+        self.assertIn('已启用且连接配置齐备', answer_context['connector_status_policy'])
+        self.assertEqual('Docs 已连接。', result['final_reply'])
+
     async def test_tool_loop_closes_after_two_failed_batches(self):
         first = [tool('search_knowledge', 'read_1', {'query': 'first'}),
                  tool('search_knowledge', 'read_2', {'query': 'parallel'})]
@@ -387,6 +454,34 @@ class NativeToolLoopTests(IsolatedAsyncioTestCase):
             native.prepare_task(state, 'call_plugin_tool', args, 'lookup')
         self.assertEqual('call_plugin_tool', native.prepare_task({**state, 'available_plugin_tools': [details]},
             'call_plugin_tool', args, 'lookup').tool_name)
+
+    async def test_remote_mcp_write_routes_to_approval_and_is_never_run_in_a_read_batch(self):
+        state = experiment()
+        args = {'plugin_id': 'personal_docs', 'tool_name': 'create_note', 'arguments_json': '{}'}
+        write = tool('call_plugin_tool', 'write', args)
+        read = tool('get_trending_topics', 'read', {})
+        catalog = {'available_plugin_tools': [{'plugin_id': 'personal_docs', 'tools': [{
+            'tool_name': 'create_note', 'risk': 'write', 'argument_schema': {'type': 'object'}
+        }]}]}
+        model = SimpleNamespace(bind_tools=lambda _: SimpleNamespace(ainvoke=AsyncMock(
+            return_value=AIMessage(content='', tool_calls=[write]))))
+
+        async def with_catalog(current):
+            return {**current, **catalog}
+
+        async def execute(current):
+            task, = current['plan']['tasks']
+            self.assertEqual('get_trending_topics', task['tool_name'])
+            return {'task_results': {task['task_id']: {'status': 'succeeded'}}}
+
+        with patch.object(native, 'with_catalog', side_effect=with_catalog), \
+                patch.object(native, 'get_llm', return_value=model), \
+                patch.object(native, 'execute_tool_node', side_effect=execute) as run:
+            update = await native.native_main_node(state)
+            self.assertEqual('native_execute_write', update['main_action'])
+            result = await native.native_execute_tools(pending(state, [read, write]))
+        run.assert_awaited_once()
+        self.assertIn('单独发起', result['observations'][-1]['blocked_tools'][0]['reason'])
 
     async def test_checkpoint_resumes_original_graph_path_after_experiment_disabled(self):
         calls = [tool('search_knowledge', 'read', {'query': 'test'})]

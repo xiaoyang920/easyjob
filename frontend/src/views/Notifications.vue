@@ -38,7 +38,7 @@
 
       <!-- 列表 -->
       <ContentState v-if="loading" kind="loading" title="正在读取通知" />
-      <ContentState v-else-if="loadError" kind="error" title="通知暂时无法加载" :description="loadError" @retry="loadList" />
+      <ContentState v-else-if="loadError" kind="error" title="通知暂时无法加载" :description="loadError" @retry="loadList()" />
       <div v-else-if="items.length === 0" class="state-block empty">
         <div class="empty-icon">
           <SpaceIcon site name="bell" fallback-name="notice">
@@ -93,8 +93,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useSessionStore } from '@/stores/session'
 import { notificationPath,isReviewNotification } from '@/utils/notificationTarget'
 import { latestRequest } from '@/utils/latestRequest'
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
@@ -105,12 +106,13 @@ import ContentState from '@/components/ContentState.vue'
 import { errorMessage } from '@/utils/feedback'
 import {
   notifyUnreadCount,
-  latestNotify,
-  fetchNotifyUnreadCount,
+  notificationRefresh,
+  scheduleNotificationRefresh,
   type NotifyMessage
 } from '@/utils/notification'
 
 const router = useRouter()
+const session = useSessionStore()
 
 // Tab：null = 全部；0 = 未读；或按 type 分类
 const tabs = [
@@ -154,10 +156,11 @@ function changePage(p: number) {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-async function loadList() {
+async function loadList(background = false) {
+  if (!session.userId) return
   const ticket=listRequests.begin()
   const selected=activeTab.value
-  loading.value = true
+  if (!background || items.value.length === 0) loading.value = true
   loadError.value = ''
   try {
       const res: any = await request.get('/notification/list', {
@@ -166,12 +169,17 @@ async function loadList() {
       })
       if(!ticket.isCurrent())return
       const pageData = res.data || {}
-      items.value = pageData.records || []
       total.value = Number(pageData.total) || 0
+      if (page.value > totalPages.value) {
+        page.value = totalPages.value
+        await loadList(background)
+        return
+      }
+      items.value = pageData.records || []
   } catch (e: any) {
     if(!ticket.isCurrent())return
     console.error('加载通知失败', e)
-    loadError.value = errorMessage(e, '加载通知失败，请稍后重试')
+      if (!background || items.value.length === 0) loadError.value = errorMessage(e, '加载通知失败，请稍后重试')
   } finally {
     if(ticket.isCurrent())loading.value = false
   }
@@ -183,7 +191,7 @@ async function openNotify(n: NotifyMessage) {
     try {
       await request.post(`/notification/${n.notificationId}/read`)
       n.isRead = 1
-      notifyUnreadCount.value = Math.max(0, notifyUnreadCount.value - 1)
+      scheduleNotificationRefresh()
     } catch (e) {
       // 标记失败不影响跳转
     }
@@ -196,7 +204,7 @@ async function markAllRead() {
   try {
     await request.post('/notification/read-all')
     items.value.forEach(n => { n.isRead = 1 })
-    notifyUnreadCount.value = 0
+    scheduleNotificationRefresh()
     ElMessage.success('已全部标记为已读')
   } catch (e: any) {
     ElMessage.error(e?.message || '操作失败')
@@ -225,31 +233,17 @@ function formatTime(t?: string) {
   return `${d.getFullYear()}-${m}-${dd}`
 }
 
-// 实时推送：进入本页时若有新通知到来，追加到列表顶部（仅"全部"和匹配 type 时）
-watch(latestNotify, (msg) => {
-  if (!msg) return
-  const matchTab =
-    activeTab.value === null ||
-    activeTab.value === 0 ||  // 未读分类，新消息一定未读
-    (activeTab.value === 6 && isReviewNotification(msg.type)) ||
-    activeTab.value === msg.type
-  if (matchTab && page.value === 1) {
-    if(items.value.some(n=>String(n.notificationId)===String(msg.notificationId)))return
-    items.value = [{ ...msg, isRead: 0 }, ...items.value]
-    total.value += 1
-  }
-})
-
-onMounted(() => {
-  fetchNotifyUnreadCount()
-  loadList()
-})
-
-onUnmounted(() => {
+watch(notificationRefresh, () => { void loadList(true) })
+watch(() => session.userId, owner => {
   listRequests.cancel()
-  // 离开本页时把本页未读也同步一下（避免其它地方读到过期数据）
-  fetchNotifyUnreadCount()
-})
+  items.value = []
+  total.value = 0
+  page.value = 1
+  loading.value = false
+  loadError.value = ''
+  if (owner) void loadList()
+}, { immediate: true })
+onUnmounted(() => listRequests.cancel())
 </script>
 
 <style scoped>

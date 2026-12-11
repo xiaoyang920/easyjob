@@ -154,6 +154,7 @@ class NativePhaseTwoTests(IsolatedAsyncioTestCase):
         with patch.object(native.settings, 'AGENT_GITHUB_ISSUE_WRITE_ENABLED', True), \
                 patch.object(native, 'get_llm', return_value=model), \
                 patch.object(native, 'agent_plugin_catalog', side_effect=catalog), \
+                patch('app.services.mcp_plugins.github_acquired', new=AsyncMock(return_value=True)), \
                 patch.object(staged_runtime, 'run_repository', repository), \
                 patch.object(tool_approval, 'approved_write', side_effect=approve_with_receipts), \
                 patch.object(plugins, 'configured', return_value=True), \

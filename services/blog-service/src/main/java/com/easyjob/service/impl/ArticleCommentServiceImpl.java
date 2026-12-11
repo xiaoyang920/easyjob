@@ -88,6 +88,23 @@ public class ArticleCommentServiceImpl extends ServiceImpl<ArticleCommentMapper,
     }
 
     @Override
+    public List<ArticleCommentVO> getCommentThread(Long articleId, Long commentId) {
+        requireReadable(articleMapper.selectById(articleId));
+        ArticleComment target = articleCommentMapper.selectById(commentId);
+        if (target == null || !articleId.equals(target.getArticleId()) || !Integer.valueOf(0).equals(target.getStatus())) {
+            throw new BusinessException(404, "评论不存在");
+        }
+        if (Long.valueOf(0).equals(target.getParentId())) return views(List.of(target));
+
+        ArticleComment parent = articleCommentMapper.selectById(target.getParentId());
+        if (parent == null || !articleId.equals(parent.getArticleId()) || !Integer.valueOf(0).equals(parent.getStatus())
+                || !Long.valueOf(0).equals(parent.getParentId())) {
+            throw new BusinessException(404, "评论不存在");
+        }
+        return views(List.of(parent, target));
+    }
+
+    @Override
     public PageVO getQuoteComments(Long articleId, Integer page, Integer size) {
         requireReadable(articleMapper.selectById(articleId));
         IPage<ArticleComment> result = anchors.page(articleId,safePage(page),safeSize(size));

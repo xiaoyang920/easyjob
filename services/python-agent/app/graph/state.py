@@ -47,6 +47,7 @@ class AgentState(TypedDict):
     native_phase_two: NotRequired[bool]
     native_full: NotRequired[bool]
     native_workflows: NotRequired[list[str]]
+    loaded_standalone_skill_ids: NotRequired[list[str]]
     public_source_index: NotRequired[dict[str, dict]]
     native_workflow_call: NotRequired[dict | None]
     native_browser_task: NotRequired[dict | None]
@@ -82,7 +83,7 @@ class AgentState(TypedDict):
     stop_reason: str
     """
     Agent 全局状态
-
+    
     对应 Java OverAllState 中的字段:
     - userMessage -> user_message
     - historyMessages -> history_messages
@@ -103,19 +104,19 @@ class AgentState(TypedDict):
     result_prefetch_metrics: dict
     task_context: dict
     user_message_id: str | None
-
+    
     # Planner 输出：需要执行的 Worker 列表
     active_workers: list[str]
-
+    
     # Planner 输出：每个 Worker 的任务描述
     task_descriptions: dict[str, str]
 
     # Planner 输出：需要的skill
     required_skills: list[str]
-
+    
     # Worker 执行结果 (可累加)
     worker_results: Annotated[list[dict], merge_turn_results]
-
+    
     # 最终回复
     final_reply: str
 

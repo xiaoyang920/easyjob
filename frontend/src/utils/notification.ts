@@ -1,10 +1,9 @@
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
+import { eventBus } from './eventBus'
 import request from './request'
-import { authenticatedFetch } from './authSession'
-import { readSse } from './agentStream'
 
 /**
- * 通知消息体（对应后端 NotificationMessage DTO）
+ * 通知列表中的一条记录
  */
 export interface NotifyMessage {
   notificationId: number | string
@@ -22,95 +21,98 @@ export interface NotifyMessage {
   createTime?: string
 }
 
-/** 全局未读数，响应式，导航栏 / 通知页共用 */
 export const notifyUnreadCount = ref(0)
+export const notificationRefresh = shallowRef({ received: false })
 
-/** 最新一条通知（用于 toast / 首页消息刷新） */
-export const latestNotify = ref<NotifyMessage | null>(null)
-
-let stream: AbortController | null = null
-let reconnectTimer: number | null = null
-let failures = 0
-let unreadPending: Promise<void> | null = null, unreadOwner = ''
-
-/** 建立通知流。凭证通过 Authorization 传输。 */
-export async function connectNotifyStream() {
-  if (stream || reconnectTimer !== null) return
-  const owner = localStorage.getItem('userId')
-  if (!owner || !localStorage.getItem('token')) return
-  const controller = new AbortController()
-  stream = controller
-  let openedAt: number | undefined
-  try {
-    const response = await authenticatedFetch('/api/notification/stream', {
-      headers: { Accept: 'text/event-stream' }, signal: controller.signal
-    })
-    for await (const data of readSse(response)) {
-      if (stream !== controller || localStorage.getItem('userId') !== owner) {
-        controller.abort()
-        break
-      }
-      if (data === 'ok') {
-        openedAt = Date.now()
-        void fetchNotifyUnreadCount()
-        continue
-      }
-      try {
-        const msg: NotifyMessage = JSON.parse(data)
-        if (!msg || typeof msg.content !== 'string') continue
-        latestNotify.value = msg
-        notifyUnreadCount.value += 1
-      } catch {
-        console.warn('[notify] 收到无效通知')
-      }
-    }
-  } catch {
-    // Reopen the stream with backoff when the account is still active.
-  } finally {
-    if (stream === controller) {
-      stream = null
-      if (localStorage.getItem('userId') === owner && localStorage.getItem('token')) {
-        if (openedAt !== undefined && Date.now() - openedAt > 30000) failures = 0
-        const delay = Math.min(60000, 5000 * 2 ** Math.min(failures++, 4))
-        reconnectTimer = window.setTimeout(() => {
-          reconnectTimer = null
-          void connectNotifyStream()
-        }, delay)
-      }
-    }
-  }
+export interface CommentNotification {
+  notificationId: string
+  articleId: string
+  targetId: string
+  senderNickname: string
+  articleTitle: string
+  targetPreview: string
+  content: string
 }
 
-/** 主动断开（登出时调用） */
-export function closeNotifyStream() {
-  failures = 0
-  const prior = stream
-  stream = null
-  prior?.abort()
-  if (reconnectTimer !== null) {
-    window.clearTimeout(reconnectTimer)
-    reconnectTimer = null
-  }
+export const COMMENT_NOTIFICATION_EVENT = 'notification:comment'
+const notificationIdPattern = /^[1-9][0-9]{0,18}$/
+
+export function receiveNotification(comment: unknown) {
+  if (!signedInOwner()) return
+  const preview = comment as Partial<CommentNotification> | undefined
+  const isComment = preview && [preview.notificationId, preview.articleId, preview.targetId]
+    .every(id => typeof id === 'string' && notificationIdPattern.test(id)) &&
+    [preview.senderNickname, preview.articleTitle, preview.targetPreview, preview.content]
+      .every(value => typeof value === 'string')
+  scheduleNotificationRefresh(!isComment)
+  if (isComment && document.visibilityState !== 'hidden') eventBus.emit(COMMENT_NOTIFICATION_EVENT, preview)
 }
 
-/** 拉取未读数（登录后初始化 + 断线重连后对齐） */
+const REFRESH_WINDOW_MS = 200
+let refreshTimer: ReturnType<typeof setTimeout> | undefined
+let receivedNotification = false
+let accountGeneration = 0
+let unreadRequest: {
+  owner: string
+  refreshAgain: boolean
+  promise: Promise<void>
+} | undefined
+
+function signedInOwner() {
+  return localStorage.getItem('token') ? localStorage.getItem('userId') : null
+}
+
 export async function fetchNotifyUnreadCount() {
-  const owner = localStorage.getItem('userId')
-  if (!owner || !localStorage.getItem('token')) return
-  if (unreadPending && unreadOwner === owner) return unreadPending
-  unreadOwner = owner
-  const job = (async () => {
-    try {
-      const res: any = await request.get('/notification/unread-count')
-      if (localStorage.getItem('userId') === owner && localStorage.getItem('token')) notifyUnreadCount.value = Number(res.data) || 0
-    } catch (e) { console.error('[notify] 拉取未读数失败', e) }
-  })()
-  unreadPending = job
-  try { await job } finally { if (unreadPending === job) unreadPending = null }
+  const owner = signedInOwner()
+  if (!owner) return
+  if (unreadRequest?.owner === owner) return unreadRequest.promise
+
+  const generation = accountGeneration
+  const isCurrent = () => generation === accountGeneration && owner === signedInOwner()
+  const job = {
+    owner,
+    refreshAgain: false,
+    promise: Promise.resolve().then(async () => {
+      while (isCurrent()) {
+        job.refreshAgain = false
+        try {
+          const res = await request.get('/notification/unread-count')
+          if (isCurrent()) notifyUnreadCount.value = Number(res.data) || 0
+        } catch (error) {
+          if (isCurrent()) console.error('[notify] 拉取未读数失败', error)
+        }
+        if (!job.refreshAgain) break
+      }
+    }).finally(() => {
+      if (unreadRequest === job) unreadRequest = undefined
+    })
+  }
+  unreadRequest = job
+  return job.promise
 }
 
-/** 重置本地状态（登出时用） */
+export function scheduleNotificationRefresh(received = false) {
+  const owner = signedInOwner()
+  if (!owner) return
+  receivedNotification ||= received
+  if (refreshTimer !== undefined) return
+  refreshTimer = setTimeout(() => {
+    const hasNewNotification = receivedNotification
+    refreshTimer = undefined
+    receivedNotification = false
+    if (owner !== signedInOwner()) return
+    notificationRefresh.value = { received: hasNewNotification }
+    // An HTTP request already in flight may have read before this change committed.
+    if (unreadRequest?.owner === owner) unreadRequest.refreshAgain = true
+    else void fetchNotifyUnreadCount()
+  }, REFRESH_WINDOW_MS)
+}
+
 export function resetNotifyState() {
+  accountGeneration++
+  clearTimeout(refreshTimer)
+  refreshTimer = undefined
+  unreadRequest = undefined
+  receivedNotification = false
   notifyUnreadCount.value = 0
-  latestNotify.value = null
 }

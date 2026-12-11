@@ -1,4 +1,6 @@
 package com.easyjob.config;
+import com.easyjob.dto.NotificationMessage;
+import com.easyjob.listener.NotificationListener;
 import org.junit.jupiter.api.*;
 import org.springframework.web.socket.*;
 import java.util.*;
@@ -33,6 +35,43 @@ class ChatMultiSessionTests {
     @Test void localDeliveryPublishesExactlyOneCrossNodeEnvelope()throws Exception{
         socket(7,"a");socket(7,"b");ArrayList<String> frames=new ArrayList<String>();ChatWebSocketHandler.relay=(uid,data)->frames.add(uid+":"+data);
         ChatWebSocketHandler.sendToUser(7L,"hello");assertEquals(List.of("7:hello"),frames);
+    }
+    @Test void notificationSendsOnlyAnUpdateSignalToTheRecipientsTabsAndRelay() throws Exception {
+        WebSocketSession first = socket(7, "first");
+        WebSocketSession second = socket(7, "second");
+        WebSocketSession unrelated = socket(8, "other-user");
+        clearInvocations(first, second, unrelated);
+        List<String> relayed = new ArrayList<>();
+        ChatWebSocketHandler.relay = (uid, data) -> relayed.add(uid + ":" + data);
+
+        new NotificationListener().handleNotification(NotificationMessage.builder()
+                .userId(7L).senderId(8L).type(2).targetPreview("private notification content").build());
+
+        String signal = "{\"type\":\"notification_update\"}";
+        verify(first).sendMessage(argThat(message -> signal.equals(message.getPayload())));
+        verify(second).sendMessage(argThat(message -> signal.equals(message.getPayload())));
+        verify(unrelated, never()).sendMessage(any());
+        assertEquals(List.of("7:" + signal), relayed);
+    }
+    @Test void commentNotificationCarriesAnExactPreviewOnlyToTheRecipient() throws Exception {
+        WebSocketSession recipient = socket(7, "recipient");
+        WebSocketSession sender = socket(8, "sender");
+        clearInvocations(recipient, sender);
+        long targetId = 9007199254740993L;
+
+        new NotificationListener().handleNotification(NotificationMessage.builder()
+                .userId(7L).senderId(8L).type(1).notificationId(90L).articleId(42L).targetId(targetId)
+                .senderNickname("读者").articleTitle("文章标题").targetPreview("评论摘要")
+                .content("回复了你的评论").build());
+
+        verify(recipient).sendMessage(argThat(message -> {
+            JSONObject frame = com.alibaba.fastjson2.JSON.parseObject(message.getPayload().toString());
+            return frame.equals(Map.of("type", "notification_update", "comment", Map.of(
+                    "notificationId", "90", "articleId", "42", "targetId", Long.toString(targetId),
+                    "senderNickname", "读者", "articleTitle", "文章标题", "targetPreview", "评论摘要",
+                    "content", "回复了你的评论")));
+        }));
+        verify(sender, never()).sendMessage(any());
     }
     @Test void presenceUsesOneRecipientLookupAndReachesOnlyMatchingLocalTabs() throws Exception {
         ChatWebSocketHandler.presenceAudience = uid -> uid == 7 ? Set.of(8L) : Set.of();

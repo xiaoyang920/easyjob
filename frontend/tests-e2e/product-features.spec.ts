@@ -1,18 +1,18 @@
-import {test,expect,type Page} from '@playwright/test'
+import {test,expect,type Page,type WebSocketRoute} from '@playwright/test'
 async function identity(page:Page){
  await page.addInitScript(()=>{localStorage.setItem('token',`qa.${btoa(JSON.stringify({sub:'7',exp:Math.floor(Date.now()/1000)+3600}))}.test`);localStorage.setItem('userId','7')})
  page.on('dialog',d=>void d.accept())
 }
 
 test('the home tab updates navigation and notifications when another tab signs in or out', async ({ page, context }) => {
-  let notificationConnections = 0
+  let socketOpened = false
+  let socketClosed = false
+  await page.routeWebSocket('**/ws/chat', socket => {
+    socketOpened = true
+    socket.onClose(() => { socketClosed = true })
+  })
   await context.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
-    if (path.endsWith('/notification/stream')) {
-      notificationConnections++
-      await route.fulfill({ contentType: 'text/event-stream', body: 'data:ok\n\n' })
-      return
-    }
     const data = path.endsWith('/user/space/7') ? { role: 1, status: 1, nickName: '测试用户' } : []
     await route.fulfill({ json: { code: 200, data } })
   })
@@ -25,7 +25,7 @@ test('the home tab updates navigation and notifications when another tab signs i
     localStorage.setItem('token', `qa.${btoa(JSON.stringify({ sub: '7', exp: Math.floor(Date.now() / 1000) + 3600 }))}.test`)
   })
   await expect(page.getByRole('button', { name: '账户菜单' })).toBeVisible()
-  await expect.poll(() => notificationConnections).toBeGreaterThan(0)
+  await expect.poll(() => socketOpened).toBe(true)
 
   await other.evaluate(() => {
     localStorage.removeItem('token')
@@ -33,7 +33,101 @@ test('the home tab updates navigation and notifications when another tab signs i
   })
   await expect(page.getByRole('button', { name: '账户菜单' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible()
+  await expect.poll(() => socketClosed).toBe(true)
 })
+
+test('notification bursts and reconnect reconcile the badge and open inbox over the shared socket', async ({ page }) => {
+  await identity(page)
+  const sockets: WebSocketRoute[] = []
+  const rows: { notificationId: string, senderId: string, type: number, content: string, isRead: number }[] = []
+  let unreadRequests = 0
+  let listRequests = 0
+  let legacyRequests = 0
+  await page.routeWebSocket('**/ws/chat', socket => { sockets.push(socket) })
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    let data: unknown = []
+    if (path === '/api/notification/unread-count') {
+      unreadRequests++
+      data = rows.length
+    } else if (path === '/api/notification/list') {
+      listRequests++
+      data = { records: rows, total: rows.length }
+    } else if (path === '/api/notification/stream') legacyRequests++
+    await route.fulfill({ json: { code: 200, data } })
+  })
+  await page.goto('/notifications')
+  await expect(page.getByText('暂无通知', { exact: true })).toBeVisible()
+  await expect.poll(() => sockets.length).toBe(1)
+  await expect.poll(() => listRequests).toBe(2)
+  const initialUnreadRequests = unreadRequests
+
+  rows.unshift({ notificationId: '1', senderId: '8', type: 1, content: '收到一条评论', isRead: 0 })
+  for (let i = 0; i < 3; i++) sockets[0].send(JSON.stringify({ type: 'notification_update' }))
+  await expect(page.getByText('收到一条评论')).toBeVisible()
+  await expect(page.locator('.app-nav-link[href="/notifications"]')).toContainText('1')
+  expect(listRequests).toBe(3)
+  expect(unreadRequests).toBe(initialUnreadRequests + 1)
+
+  await sockets[0].close({ code: 1012 })
+  rows.unshift({ notificationId: '2', senderId: '9', type: 2, content: '断线时收到的点赞', isRead: 0 })
+  await expect.poll(() => sockets.length).toBe(2)
+  await expect(page.getByText('断线时收到的点赞')).toBeVisible()
+  await expect(page.locator('.app-nav-link[href="/notifications"]')).toContainText('2')
+  expect(listRequests).toBe(4)
+  expect(unreadRequests).toBe(initialUnreadRequests + 2)
+  expect(legacyRequests).toBe(0)
+})
+
+for (const mobile of [false, true]) {
+  test(`comment notifications open an unloaded reply from another page (${mobile ? 'mobile' : 'desktop'})`, async ({ page }) => {
+    await identity(page)
+    await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const sockets: WebSocketRoute[] = []
+    const lookups: string[] = []
+    const replyId = '9007199254740993'
+    const preview = '<em>这段说明很清楚</em>'
+    const root = { commentId: '15', userId: '7', userNickName: '作者', content: '原评论', replyCount: 8, parentId: '0' }
+    const reply = { commentId: replyId, userId: '9', userNickName: '读者林同学', content: preview, parentId: '15' }
+    let unread = 0
+    await page.routeWebSocket('**/ws/**', socket => { if (socket.url().endsWith('/ws/chat')) sockets.push(socket) })
+    await page.route('**/api/**', async route => {
+      const url = new URL(route.request().url())
+      let data: unknown = []
+      if (url.pathname === '/api/notification/unread-count') data = unread
+      else if (url.pathname === '/api/article/detail/42') {
+        data = { articleId: '42', title: '分享 Java 实践', authorId: '7', authorName: '作者', canReadFull: true, content: '<p>正文</p>' }
+      } else if (url.pathname === '/api/comment/list') data = { records: [], total: 21, current: 1, pages: 3 }
+      else if (url.pathname === '/api/comment/thread') {
+        lookups.push(url.searchParams.get('commentId') || '')
+        data = [root, reply]
+      }
+      await route.fulfill({ json: { code: 200, data } })
+    })
+    await page.goto('/account-security')
+    await expect.poll(() => sockets.length).toBe(1)
+    unread = 1
+    const event = JSON.stringify({ type: 'notification_update', comment: {
+      notificationId: '90', articleId: '42', targetId: replyId, senderNickname: reply.userNickName,
+      articleTitle: '分享 Java 实践', targetPreview: preview, content: '回复了你的评论'
+    } })
+    sockets[0].send(event)
+    sockets[0].send(event)
+    const card = page.locator('.comment-notification')
+    await expect(card).toContainText('读者林同学 回复了你的评论')
+    await expect(card).toContainText('分享 Java 实践')
+    await expect(card).toContainText(preview)
+    await expect(card).toHaveCount(1)
+    expect(lookups).toEqual([])
+    await card.getByRole('link', { name: /查看评论/ }).click()
+    await expect(page).toHaveURL(new RegExp(`/article/42#comment-${replyId}$`))
+    await expect(page.locator(`[data-comment-id="${replyId}"].comment-highlight`)).toBeVisible()
+    if (mobile) await expect(page.getByRole('dialog', { name: '文章评论', exact: true })).toBeVisible()
+    expect(lookups).toEqual([replyId])
+    expect(sockets).toHaveLength(1)
+  })
+}
 async function editor(page:Page,save:(r:any)=>Promise<void>){
  await identity(page)
  await page.route('**/api/**',async r=>{

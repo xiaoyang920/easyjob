@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 import httpx
+import websockets
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'services/python-agent'))
 from app.clients.mysql_client import db
@@ -63,17 +64,19 @@ async def main():
             check('resubmit_creates_distinct_revision',approved_id!=head)
             repeat=await call(owner,'POST',f'/article/{aid}/publish',json={'expectedRevisionId':approved_id});check('duplicate_submit_is_idempotent',repeat['revisionId']==approved_id)
             await call(manager,'POST',f'/admin/reviews/{head}',409,json={'decision':'approve'});check('old_review_cannot_approve_new_content',True)
-            async with owner.stream('GET','/notification/stream') as stream:
-                assert stream.status_code==200
+            async with websockets.connect('ws://127.0.0.1:8090/ws/chat',
+                    additional_headers={'Authorization':owner.headers['Authorization']}, open_timeout=10) as socket:
+                await asyncio.wait_for(socket.recv(),5)
                 results=await asyncio.gather(*(manager.post(f'/admin/reviews/{approved_id}',json={'decision':'approve'}) for _ in range(10)))
                 async def approval_push():
-                    async for line in stream.aiter_lines():
-                        if line.startswith('data:'):
-                            try: msg=json.loads(line[5:])
-                            except ValueError: continue
-                            if isinstance(msg,dict) and msg.get('type')==6:return msg
-                pushed=await asyncio.wait_for(approval_push(),15)
-                check('committed_approval_reaches_online_author_with_exact_string_ids',isinstance(pushed['notificationId'],str) and pushed['articleId']==aid and pushed['targetId']==approved_id and pushed['isRead']==0 and bool(pushed['createTime']))
+                    async for frame in socket:
+                        message=json.loads(frame)
+                        if message.get('type')=='notification_update':return message
+                signal=await asyncio.wait_for(approval_push(),15)
+                check('committed_approval_sends_only_an_update_signal',signal=={'type':'notification_update'})
+                records=(await call(owner,'GET','/notification/list',params={'type':6}))['records']
+                notice=next(record for record in records if record['targetId']==approved_id)
+                check('committed_approval_can_be_fetched_with_exact_string_ids',isinstance(notice['notificationId'],str) and notice['articleId']==aid and notice['isRead']==0 and bool(notice['createTime']))
             codes=[r.json()['code'] for r in results];check('ten_concurrent_approvals_commit_once',codes.count(200)==1 and codes.count(409)==9)
             check('ten_concurrent_approvals_notify_once',await scalar('SELECT COUNT(*) FROM notification WHERE user_id=:uid AND target_id=:rid AND type=6',uid=author,rid=approved_id)==1)
             check('first_approval_counts_once',await scalar('SELECT article_count FROM user_info WHERE user_id=:id',id=author)==1)

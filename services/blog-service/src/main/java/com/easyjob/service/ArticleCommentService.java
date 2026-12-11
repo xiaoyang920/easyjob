@@ -9,8 +9,12 @@ import com.easyjob.vo.ArticleCommentVO;
 import com.easyjob.vo.CommentActionVO;
 import com.easyjob.vo.PageVO;
 
+import java.util.List;
+
 public interface ArticleCommentService extends IService<ArticleComment> {
     PageVO getCommentList(Long articleId, Integer page, Integer size, String sort);
+
+    List<ArticleCommentVO> getCommentThread(Long articleId, Long commentId);
 
     PageVO getReplies(Long commentId, Integer page, Integer size);
     PageVO getQuoteComments(Long articleId, Integer page, Integer size);

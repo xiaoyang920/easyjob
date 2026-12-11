@@ -54,3 +54,4 @@ export interface SelectedImage {
   preview: string
   path: string  // 上传后的服务器路径
 }
+

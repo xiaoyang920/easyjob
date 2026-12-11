@@ -6,7 +6,6 @@ for(const tabCount of [2,6]) test(`${tabCount} tabs consume shared run snapshots
   await context.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;let data:any=[]
     if(path.endsWith('/agent/run-overview'))data={items:[],serverTime:new Date(Date.now()+polls++).toISOString()}
-    else if(path.endsWith('/notification/stream'))return route.fulfill({contentType:'text/event-stream',body:'event: connected\ndata: ok\n\n'})
     else if(path.endsWith('/user/space/7'))data={role:1,status:1,nickName:'多标签页测试'}
     else if(path.endsWith('/unread-count'))data=0
     await route.fulfill({json:{code:200,data}})

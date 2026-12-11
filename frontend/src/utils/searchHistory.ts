@@ -50,3 +50,4 @@ export function deleteSearch(query: string, storage: HistoryStorage | undefined 
 export function clearSearchHistory(storage: HistoryStorage | undefined = browserStorage()): void {
   try { storage?.removeItem(searchHistoryKey(storage)) } catch { /* 不阻塞交互。 */ }
 }
+

@@ -2,8 +2,6 @@ package com.easyjob.config;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
-import com.easyjob.dto.NotificationMessage;
-import com.easyjob.service.impl.SseEmitterService;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -59,18 +57,15 @@ public class CommunityRealtimeRelay implements MessageListener {
     private final String node = UUID.randomUUID().toString();
     private final StringRedisTemplate redis;
     private final ObjectProvider<ArticleWebSocketHandler> rooms;
-    private final SseEmitterService notifications;
     private final Object[] roomLocks = IntStream.range(0, 64).mapToObj(i -> new Object()).toArray();
     private final Set<String> publishedRooms = ConcurrentHashMap.newKeySet();
     private volatile boolean closing;
 
     public record Participant(String userId, String nickName, String avatar) {}
 
-    public CommunityRealtimeRelay(StringRedisTemplate redis, ObjectProvider<ArticleWebSocketHandler> rooms,
-                                  SseEmitterService notifications) {
+    public CommunityRealtimeRelay(StringRedisTemplate redis, ObjectProvider<ArticleWebSocketHandler> rooms) {
         this.redis = redis;
         this.rooms = rooms;
-        this.notifications = notifications;
     }
 
     @Bean
@@ -79,11 +74,6 @@ public class CommunityRealtimeRelay implements MessageListener {
         container.setConnectionFactory(factory);
         container.addMessageListener(this, new ChannelTopic(TOPIC));
         return container;
-    }
-
-    public void notifyUser(NotificationMessage notification) {
-        notifications.sendToUser(notification.getUserId(), notification);
-        publish("notification", notification.getUserId().toString(), JSON.toJSONString(notification));
     }
 
     void sendArticleMessage(String room, String payload) {
@@ -175,8 +165,6 @@ public class CommunityRealtimeRelay implements MessageListener {
             String target = envelope.getString("target");
             String payload = envelope.getString("payload");
             switch (envelope.getString("kind")) {
-                case "notification" -> notifications.sendToUser(Long.valueOf(target),
-                        JSON.parseObject(payload, NotificationMessage.class));
                 case "article_chat" -> rooms.getObject().broadcastToArticle(target, payload);
                 case "article_presence" -> rooms.getObject().refreshPresence(target);
                 default -> { }

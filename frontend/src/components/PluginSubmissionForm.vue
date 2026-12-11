@@ -4,7 +4,7 @@
       <div>
         <span class="submission-eyebrow">自定义接入</span>
         <h2>我的插件提交</h2>
-        <p class="submission-subtitle">提交自己的只读 MCP 服务，审核通过后可自用或公开上架到硬币商城。</p>
+        <p class="submission-subtitle">所有连接器须先提交审核，通过后才能启用。</p>
       </div>
     </div>
 
@@ -17,15 +17,17 @@
         <fieldset :disabled="busy">
           <div class="import-box">
             <label class="field">
-              <span class="field-label">上传 JSON 插件配置（可选）</span>
+              <span class="field-label">上传 JSON 插件配置（可选）<span class="optional-tag" aria-hidden="true">选填</span></span>
               <input type="file" accept=".json,application/json" class="file-input" @change="importConfig">
               <small>可导入 name、description、endpoint 和可选的 skill。发布方式在这里选择。</small>
             </label>
           </div>
 
+          <p class="required-legend"><span class="req" aria-hidden="true">*</span> 为必填项</p>
+
           <div class="field-grid">
             <label class="field">
-              <span class="field-label">插件名称</span>
+              <span class="field-label">插件名称<span class="req" aria-hidden="true">*</span></span>
               <input v-model.trim="form.name" required maxlength="80" placeholder="例如：团队文档检索">
             </label>
             <label class="field">
@@ -38,30 +40,50 @@
           </div>
 
           <label class="field">
-            <span class="field-label">用途简介</span>
+            <span class="field-label">用途简介<span class="req" aria-hidden="true">*</span></span>
             <textarea v-model.trim="form.description" required maxlength="240" rows="2" placeholder="说明插件适合解决什么问题"></textarea>
           </label>
 
           <label class="field">
-            <span class="field-label">MCP 服务地址</span>
+            <span class="field-label">MCP 服务地址<span class="req" aria-hidden="true">*</span></span>
             <input v-model.trim="form.endpoint" type="url" required maxlength="512" placeholder="https://…">
+          </label>
+          <div :class="form.authMode === 'api_key' ? 'field-grid' : undefined">
+            <label class="field">
+              <span class="field-label">鉴权方式</span>
+              <select v-model="form.authMode">
+                <option value="none">无需凭据</option>
+                <option value="bearer">Bearer Token</option>
+                <option value="api_key">API Key 请求头</option>
+              </select>
+            </label>
+            <label v-if="form.authMode === 'api_key'" class="field">
+              <span class="field-label">请求头名称<span class="req" aria-hidden="true">*</span></span>
+              <input v-model.trim="form.authHeader" required maxlength="64" placeholder="X-API-Key">
+            </label>
+          </div>
+          <label v-if="needsReviewCredential" class="field">
+            <span class="field-label">审核凭据<span class="req" aria-hidden="true">*</span></span>
+            <input v-model="form.reviewCredential" type="password" autocomplete="off" required maxlength="2048"
+              :placeholder="form.authMode === 'bearer' ? 'Token 或 Bearer …' : '请输入 API Key'">
+            <small>服务端只用它读取所填地址的工具清单。审核员看不到凭据，审核结束后会清除。</small>
           </label>
 
           <div v-if="form.visibility === 'public'" class="sub-section">
             <p class="sub-section-title">硬币商城展示信息</p>
             <div class="field-grid">
               <label class="field">
-                <span class="field-label">商城分类</span>
+                <span class="field-label">商城分类<span class="req" aria-hidden="true">*</span></span>
                 <input v-model.trim="form.category" required maxlength="40" placeholder="例如：开发工具">
               </label>
               <label class="field">
-                <span class="field-label">价格（硬币）</span>
+                <span class="field-label">价格（硬币）<span class="req" aria-hidden="true">*</span></span>
                 <input v-model.number="form.coinPrice" type="number" required min="0" max="100000" step="1">
                 <small>填 0 可免费添加。</small>
               </label>
             </div>
             <label class="field">
-              <span class="field-label">使用示例</span>
+              <span class="field-label">使用示例<span class="req" aria-hidden="true">*</span></span>
               <textarea v-model.trim="form.example" rows="2" required maxlength="500" placeholder="展示一句用户在对话中可以直接提问的示例"></textarea>
             </label>
           </div>
@@ -69,22 +91,23 @@
           <label class="check">
             <input v-model="form.includeSkill" type="checkbox">
             <span>附带工作流程（Skill）</span>
+            <span class="optional-tag" aria-hidden="true">选填</span>
           </label>
 
           <div v-if="form.includeSkill" class="sub-section">
             <p class="sub-section-title">工作流程定义</p>
             <div class="field-grid">
               <label class="field">
-                <span class="field-label">流程名称</span>
+                <span class="field-label">流程名称<span class="req" aria-hidden="true">*</span></span>
                 <input v-model.trim="form.skill.name" required maxlength="80" placeholder="例如：项目周报整理">
               </label>
               <label class="field">
-                <span class="field-label">适用场景</span>
+                <span class="field-label">适用场景<span class="req" aria-hidden="true">*</span></span>
                 <input v-model.trim="form.skill.description" required maxlength="240" placeholder="告诉助手什么时候加载该流程">
               </label>
             </div>
             <label class="field">
-              <span class="field-label">流程步骤</span>
+              <span class="field-label">流程步骤<span class="req" aria-hidden="true">*</span></span>
               <textarea v-model.trim="form.skill.instructions" required maxlength="1600" rows="5" placeholder="按步骤写出调用工具和整理输出的要求"></textarea>
             </label>
           </div>
@@ -110,7 +133,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import request from '@/utils/request'
 import { errorMessage } from '@/utils/feedback'
 
@@ -119,14 +142,25 @@ type Submission = { id: string; name: string; status: 'pending' | 'approved' | '
 
 const statusLabels = { pending: '待审核', approved: '审核通过', rejected: '未通过' }
 const path = '/agent/plugins/submissions'
-const initial = () => ({ name: '', description: '', endpoint: '', visibility: 'private', category: '', example: '',
+const emit = defineEmits<{ submitted: [] }>()
+const initial = () => ({ name: '', description: '', endpoint: '', authMode: 'none', authHeader: '', reviewCredential: '', visibility: 'private', category: '', example: '',
   coinPrice: 0, includeSkill: false, skill: { name: '', description: '', instructions: '' } })
 const form = reactive(initial())
+const needsReviewCredential = computed(() => form.visibility === 'private' && form.authMode !== 'none')
 const submissions = ref<Submission[]>([])
 const entry = ref<HTMLDetailsElement>()
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
+
+function open(preset?: { name: string; description: string; endpoint?: string; authMode: string }) {
+  if (!entry.value) return
+  if (preset) Object.assign(form, initial(), { name: preset.name, description: preset.description,
+    endpoint: preset.endpoint ?? '', authMode: preset.authMode })
+  entry.value.open = true
+  entry.value.scrollIntoView({ block: 'nearest' })
+  entry.value.querySelector<HTMLInputElement>('input:not([type=file])')?.focus({ preventScroll: true })
+}
 
 async function importConfig(event: Event) {
   const input = event.currentTarget as HTMLInputElement
@@ -173,6 +207,9 @@ async function submit() {
   try {
     await request.post(path, {
       name: form.name, description: form.description, endpoint: form.endpoint,
+      ...(form.authMode !== 'none' ? { authMode: form.authMode } : {}),
+      ...(form.authMode === 'api_key' ? { authHeader: form.authHeader } : {}),
+      ...(needsReviewCredential.value ? { reviewCredential: form.reviewCredential } : {}),
       skill: form.includeSkill ? form.skill : null,
       marketplace: form.visibility === 'public' ? {
         category: form.category, example: form.example, coinPrice: form.coinPrice,
@@ -181,6 +218,7 @@ async function submit() {
     Object.assign(form, initial())
     if (entry.value) entry.value.open = false
     notice.value = '已提交审核。'
+    emit('submitted')
     await load()
   } catch (cause) {
     error.value = errorMessage(cause, '插件提交失败')
@@ -190,20 +228,21 @@ async function submit() {
 }
 
 onMounted(load)
+defineExpose({ open })
 </script>
 
 <style scoped>
 .submission-panel {
-  margin-top: 32px;
-  padding: 24px 26px;
+  margin-top: 0;
+  padding: clamp(18px, 3vw, 24px) clamp(18px, 3vw, 28px);
   background: var(--ej-surface);
-  border: 1px solid var(--ej-ink);
-  border-radius: var(--ej-radius);
-  box-shadow: var(--ej-shadow);
+  border: 1px solid var(--ej-line);
+  border-radius: 20px;
+  box-shadow: 0 2px 12px rgb(17 17 15 / 0.04);
 }
 
 .submission-head {
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 .submission-eyebrow {
@@ -215,9 +254,9 @@ onMounted(load)
 }
 
 .submission-head h2 {
-  margin: 6px 0 6px;
-  font-size: 20px;
-  font-weight: 800;
+  margin: 4px 0 4px;
+  font-size: 17px;
+  font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--ej-ink);
 }
@@ -225,33 +264,33 @@ onMounted(load)
 .submission-subtitle {
   margin: 0;
   font-size: 13px;
-  line-height: 1.65;
+  line-height: 1.55;
   color: var(--ej-muted);
 }
 
 .feedback-banner {
-  margin: 0 0 16px;
-  padding: 12px 15px;
+  margin: 0 0 14px;
+  padding: 11px 14px;
   border-radius: 12px;
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.55;
   border: 1px solid var(--ej-line);
 }
 
 .feedback-banner.notice {
-  background: var(--studio-lime-soft);
-  border-color: var(--ej-ink);
+  background: color-mix(in srgb, var(--studio-lime-soft) 65%, var(--ej-surface));
+  border-color: color-mix(in srgb, #4f7a28 32%, var(--ej-line));
   color: var(--ej-on-color);
 }
 
 .feedback-banner.error {
   background: color-mix(in srgb, #f7ded5 var(--ej-tint), var(--ej-surface));
-  border-color: color-mix(in srgb, var(--ej-coral-text) 45%, var(--ej-line));
+  border-color: color-mix(in srgb, var(--ej-coral-text) 40%, var(--ej-line));
   color: var(--ej-coral-text);
 }
 
 .submit-drawer {
-  margin-bottom: 18px;
+  margin-bottom: 14px;
 }
 
 .submit-trigger {
@@ -259,16 +298,16 @@ onMounted(load)
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 18px;
-  border: 1px solid var(--ej-ink);
+  padding: 7px 15px;
+  border: 1px solid var(--ej-line);
   border-radius: 999px;
-  background: var(--ej-ink);
-  color: var(--ej-surface);
+  background: var(--ej-canvas);
+  color: var(--ej-ink);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
   cursor: pointer;
   user-select: none;
-  transition: background 180ms ease, color 180ms ease, transform 220ms var(--studio-spring), box-shadow 220ms ease;
+  transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
 }
 
 .submit-trigger::-webkit-details-marker {
@@ -277,12 +316,13 @@ onMounted(load)
 
 .submit-trigger::after {
   content: '＋';
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1;
 }
 
 .submit-drawer[open] .submit-trigger {
-  background: var(--ej-canvas);
+  background: var(--ej-surface);
+  border-color: var(--ej-ink);
   color: var(--ej-ink);
 }
 
@@ -291,15 +331,14 @@ onMounted(load)
 }
 
 .submit-trigger:hover {
-  background: var(--studio-lime);
-  color: var(--ej-on-color);
-  transform: translateY(-2px);
-  box-shadow: var(--ej-shadow);
+  background: var(--ej-ink);
+  border-color: var(--ej-ink);
+  color: var(--ej-surface);
 }
 
 .submit-form {
-  margin-top: 18px;
-  padding-top: 18px;
+  margin-top: 16px;
+  padding-top: 16px;
   border-top: 1px solid var(--ej-hairline);
 }
 
@@ -308,20 +347,20 @@ fieldset {
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 16px;
+  gap: 14px;
 }
 
 .import-box {
-  padding: 14px 16px;
+  padding: 13px 15px;
   border-radius: 14px;
-  background: var(--ej-canvas);
+  background: color-mix(in srgb, var(--ej-canvas) 72%, var(--ej-surface));
   border: 1px dashed var(--ej-line);
 }
 
 .field-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 12px;
 }
 
 .field {
@@ -331,9 +370,35 @@ fieldset {
 }
 
 .field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--ej-ink);
+}
+
+.req {
+  color: var(--ej-coral-text);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.required-legend {
+  margin: -2px 0 -4px;
+  font-size: 12px;
+  color: var(--ej-muted);
+}
+
+.optional-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ej-canvas);
+  border: 1px solid var(--ej-hairline);
+  font-size: 10.5px;
+  font-weight: 550;
+  color: var(--ej-muted);
+  line-height: 1.4;
 }
 
 .field small {
@@ -353,8 +418,8 @@ fieldset {
   background: var(--ej-canvas);
   border: 1px solid var(--ej-line);
   border-radius: 12px;
-  padding: 10px 12px;
-  transition: border-color 160ms ease, box-shadow 180ms ease, background 160ms ease;
+  padding: 9px 12px;
+  transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
 }
 
 .field textarea {
@@ -368,7 +433,12 @@ fieldset {
   outline: none;
   background: var(--ej-surface);
   border-color: var(--ej-ink);
-  box-shadow: var(--ej-shadow);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ej-accent) 14%, transparent);
+}
+
+.field input:not([type="checkbox"]):not([type="file"]):user-invalid,
+.field textarea:user-invalid {
+  border-color: color-mix(in srgb, var(--ej-coral-text) 60%, var(--ej-line));
 }
 
 .file-input {
@@ -379,8 +449,8 @@ fieldset {
 
 .file-input::file-selector-button {
   margin-right: 10px;
-  padding: 6px 12px;
-  border: 1px solid var(--ej-ink);
+  padding: 5px 12px;
+  border: 1px solid var(--ej-line);
   border-radius: 999px;
   background: var(--ej-surface);
   color: var(--ej-ink);
@@ -388,17 +458,19 @@ fieldset {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
 }
 
 .file-input::file-selector-button:hover {
-  background: var(--studio-lime);
-  color: var(--ej-on-color);
+  background: var(--ej-ink);
+  border-color: var(--ej-ink);
+  color: var(--ej-surface);
 }
 
 .sub-section {
   display: grid;
-  gap: 14px;
-  padding: 16px 18px;
+  gap: 12px;
+  padding: 15px 16px;
   border-radius: 14px;
   background: color-mix(in srgb, var(--ej-canvas) 75%, var(--ej-surface));
   border: 1px solid var(--ej-hairline);
@@ -415,7 +487,7 @@ fieldset {
 .check {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   width: fit-content;
   font-size: 13px;
   font-weight: 600;
@@ -426,25 +498,26 @@ fieldset {
 .form-footer {
   display: flex;
   justify-content: flex-start;
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
 .submit-btn-primary {
-  padding: 10px 22px;
+  padding: 9px 20px;
   border: 1px solid var(--ej-ink);
   border-radius: 999px;
-  background: var(--studio-lime);
-  color: var(--ej-on-color);
+  background: var(--ej-ink);
+  color: var(--ej-surface);
   font: inherit;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 650;
   cursor: pointer;
-  transition: transform 200ms var(--studio-spring), box-shadow 200ms ease;
+  transition: background 160ms ease, transform 180ms var(--ej-ease), box-shadow 180ms ease;
 }
 
 .submit-btn-primary:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: var(--ej-shadow);
+  background: color-mix(in srgb, var(--ej-ink) 86%, var(--ej-accent));
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgb(17 17 15 / 0.12);
 }
 
 .submit-btn-primary:disabled {
@@ -454,17 +527,17 @@ fieldset {
 
 .submission-list {
   list-style: none;
-  margin: 18px 0 0;
-  padding: 18px 0 0;
+  margin: 16px 0 0;
+  padding: 16px 0 0;
   border-top: 1px solid var(--ej-hairline);
   display: grid;
   gap: 10px;
 }
 
 .submission-item {
-  padding: 13px 16px;
+  padding: 12px 15px;
   border-radius: 14px;
-  background: var(--ej-canvas);
+  background: color-mix(in srgb, var(--ej-canvas) 62%, var(--ej-surface));
   border: 1px solid var(--ej-hairline);
 }
 
@@ -478,6 +551,7 @@ fieldset {
 
 .submission-row strong {
   font-size: 14px;
+  font-weight: 650;
   color: var(--ej-ink);
   overflow-wrap: anywhere;
 }
@@ -485,24 +559,23 @@ fieldset {
 .status-pill {
   display: inline-flex;
   align-items: center;
-  padding: 4px 10px;
+  padding: 3px 10px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 650;
-  border: 1px solid var(--ej-line);
+  border: 1px solid transparent;
   white-space: nowrap;
 }
 
 .status-pill.pending {
-  background: var(--ej-accent-soft);
-  color: var(--ej-ink);
-  border-color: transparent;
+  background: color-mix(in srgb, #f6e7c8 var(--ej-tint), var(--ej-canvas));
+  color: color-mix(in srgb, #8c5a08 var(--ej-shade), var(--ej-ink));
 }
 
 .status-pill.approved {
-  background: var(--studio-lime-soft);
+  background: color-mix(in srgb, var(--studio-lime-soft) 72%, var(--ej-surface));
   color: var(--ej-on-color);
-  border-color: var(--ej-ink);
+  border-color: color-mix(in srgb, #4f7a28 32%, var(--ej-line));
 }
 
 .status-pill.rejected {
@@ -522,7 +595,7 @@ fieldset {
 }
 
 .empty-hint {
-  margin: 14px 0 0;
+  margin: 8px 0 0;
   font-size: 13px;
   color: var(--ej-muted);
 }

@@ -89,7 +89,7 @@ const sections=[
   {key:'spaceProducts' as Section,title:'装扮商品管理',description:'上传原创头像挂件，管理作品库和商城商品。',icon:Coin},
   {key:'excelTemplates' as Section,title:'报表模板',description:'配置 Excel 工作表、检查样例并发布新版本。',icon:Document},
   {key:'operations' as Section,title:'运行与任务',description:'检查后台积压、失败任务和索引同步状态。',icon:DataAnalysis},
-  {key:'mcpPlugins' as Section,title:'MCP 插件',description:'登记远程服务，选择用户可启用的工具。',icon:Document},
+  {key:'mcpPlugins' as Section,title:'连接器与技能',description:'审核用户提交的连接器和技能。',icon:Document},
   {key:'agentMetrics' as Section,title:'Agent 指标',description:'查看运行结果、活跃时长及供应商实际返回的 Token 使用量。',icon:DataAnalysis},
   {key:'logs' as Section,title:'操作日志',description:'查看用户与内容变更、任务重试及索引对账记录。',icon:Tickets}
 ]

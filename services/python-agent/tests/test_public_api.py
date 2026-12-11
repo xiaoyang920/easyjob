@@ -45,6 +45,23 @@ class PublicApiTests(unittest.TestCase):
     def call(self, method, path, *, changes=None, **kwargs):
         return self.client.request(method, path, headers={'X-Easyjob-Identity': self.token(path.split('?')[0], method, **(changes or {}))}, **kwargs)
 
+    def test_qq_mail_reports_invalid_fields_without_returning_credentials(self):
+        path = '/api/agent/plugins/qq_mail/connection'
+        with patch.object(public_api, 'builtin_acquired', AsyncMock(return_value=True)), \
+                patch.object(public_api.qq_mail, 'connect', AsyncMock()) as connect, \
+                patch.object(public_api, 'user_plugin_catalog', AsyncMock(return_value=[])):
+            invalid = self.call('PUT', path, json={'email': 'test@qq.com', 'code': 'fake1234'})
+            self.assertEqual(422, invalid.status_code)
+            self.assertIn('16 位授权码', invalid.json()['message'])
+            self.assertNotIn('fake1234', invalid.text)
+            invalid_address = self.call('PUT', path, json={'email': 'test@example.com', 'code': 'abcdefghijklmnop'})
+            self.assertEqual(422, invalid_address.status_code)
+            self.assertIn('完整的 QQ 邮箱地址', invalid_address.json()['message'])
+            connect.assert_not_awaited()
+            valid = self.call('PUT', path, json={'email': 'test@QQ.COM', 'code': 'abcdefghijklmnop'})
+            self.assertEqual(200, valid.status_code)
+            connect.assert_awaited_once()
+
     def test_stream_replay_accepts_legacy_and_redis_cursors(self):
         async def replay(*args):
             return StreamingResponse(iter(['data:[DONE]\n\n']), media_type='text/event-stream')

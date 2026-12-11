@@ -41,7 +41,7 @@ public class CoinAccountService {
         return account;
     }
 
-    Map<String, Object> lockAccount(Long userId) {
+    public Map<String, Object> lockAccount(Long userId) {
         return store.lockAccount(userId);
     }
 
@@ -51,7 +51,7 @@ public class CoinAccountService {
         }
     }
 
-    static boolean isActiveStatus(Object value) {
+    public static boolean isActiveStatus(Object value) {
         if (value instanceof Boolean b) return b;
         if (value instanceof Number n) return n.intValue() != 0;
         return false;
@@ -136,7 +136,7 @@ public class CoinAccountService {
         return clean.length() <= 120 ? clean : clean.substring(0, 119) + "…";
     }
 
-    static int intVal(Object value) {
+    public static int intVal(Object value) {
         return value instanceof Number n ? n.intValue() : 0;
     }
 

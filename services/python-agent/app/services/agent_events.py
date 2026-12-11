@@ -81,7 +81,7 @@ async def node_activity(state, node, status):
     labels = {"main_agent": "理解请求", "planner": "调整任务计划", "main_retrieve": "检索相关资料", "execute_tool": "调用工具",
         "native_main_node": "决定下一步", "native_execute_tools": "执行只读工具", "native_answer_node": "生成回答",
         "native_browser_node": "规划浏览器操作",
-        "native_execute_write": "审批 GitHub Issue",
+        "native_execute_write": "确认外部操作",
         "main_answer": "整理检索结果", "main_task": "执行任务", "generate_draft": "生成草稿",
         "verify_draft": "核验草稿依据", "plan_draft_lookup": "补充草稿资料", "lookup_draft_evidence": "检索草稿缺失资料",
         "approve_draft": "等待确认草稿", "save_draft": "保存草稿", "synthesizer": "整理最终回答",

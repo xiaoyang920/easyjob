@@ -1,22 +1,31 @@
 package com.easyjob.listener;
 
+import com.easyjob.config.ChatWebSocketHandler;
 import com.easyjob.constants.RabbitMqConstants;
 import com.easyjob.dto.NotificationMessage;
-import com.easyjob.config.CommunityRealtimeRelay;
-import lombok.extern.slf4j.Slf4j;
+import com.easyjob.enums.NotificationTypeEnum;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.util.Map;
+import java.util.Objects;
+
 @Component
-@Slf4j
 public class NotificationListener {
-    @Autowired
-    CommunityRealtimeRelay relay;
     @RabbitListener(queues = RabbitMqConstants.QUEUE_NOTIFICATION)
-    public void handleNotification(NotificationMessage msg){
-        log.info("收到通知消息: receiver={}, type={}", msg.getUserId(), msg.getType());
-        // 推送给在线用户（如果不在线就忽略，用户下次登录会拉取）
-        relay.notifyUser(msg);
+    public void handleNotification(NotificationMessage message) {
+        Map<String, Object> frame = Map.of("type", "notification_update");
+        if (NotificationTypeEnum.COMMENT_REPLY.getCode().equals(message.getType())
+                && message.getNotificationId() != null && message.getArticleId() != null && message.getTargetId() != null) {
+            frame = Map.of("type", "notification_update", "comment", Map.of(
+                    "notificationId", message.getNotificationId().toString(),
+                    "articleId", message.getArticleId().toString(),
+                    "targetId", message.getTargetId().toString(),
+                    "senderNickname", Objects.toString(message.getSenderNickname(), ""),
+                    "articleTitle", Objects.toString(message.getArticleTitle(), ""),
+                    "targetPreview", Objects.toString(message.getTargetPreview(), ""),
+                    "content", Objects.toString(message.getContent(), "")));
+        }
+        ChatWebSocketHandler.sendToUser(message.getUserId(), frame);
     }
 }

@@ -4,14 +4,14 @@
     <p v-if="notice" role="status" class="mcp-feedback">{{ notice }}</p>
     <section class="published-plugins review-queue">
       <div class="mcp-section-heading">
-        <h2>插件提交审核</h2>
+        <h2>连接器与技能审核</h2>
         <span v-if="queue.length" class="mcp-count">{{ queue.length }} 条待处理</span>
       </div>
       <p v-if="!queue.length" class="mcp-empty">本页没有待审核的提交。</p>
       <article v-for="submission in queue" :key="submission.id" class="mcp-row" :class="{ active: reviewing?.id === submission.id }">
         <div class="mcp-row-main">
           <h3>{{ submission.name }}</h3>
-          <p><span class="mcp-pill" :class="{ public: submission.marketplace }">{{ submission.marketplace ? '公开上架' : '仅提交者使用' }}</span> {{ submission.description }}</p>
+          <p><span class="mcp-pill" :class="{ public: submission.marketplace || submission.builtin }">{{ submission.builtin ? '平台内置' : submission.marketplace ? '公开上架' : '仅提交者使用' }}</span> {{ submission.kind === 'skill' ? '技能 · ' : '' }}{{ submission.description }}</p>
         </div>
         <button class="admin-button" :disabled="busy" @click="openReview(submission)">审核</button>
       </article>
@@ -25,33 +25,47 @@
         <legend>审核 {{ reviewing.name }}</legend>
         <div class="review-facts">
           <p>{{ reviewing.description }}</p>
-          <p class="mono">MCP 地址 · {{ reviewing.endpoint }}</p>
+          <p v-if="reviewing.endpoint" class="mono">MCP 地址 · {{ reviewing.endpoint }}</p>
           <template v-if="reviewing.marketplace">
             <p>公开上架 · {{ reviewing.marketplace.category }} · {{ reviewing.marketplace.coinPrice }} 硬币</p>
             <p>使用示例 · {{ reviewing.marketplace.example }}</p>
           </template>
+          <p v-else-if="reviewing.builtin">审核后在硬币商城开放。工具包括 {{ reviewing.builtinTools?.join('、') }}。</p>
+          <p v-else-if="reviewing.existingConnector">迁移前已存在的连接器，审核后恢复使用。</p>
           <p v-else>仅提交者使用</p>
         </div>
-        <details v-if="reviewing.skill" class="skill-details">
+        <details v-if="reviewing.skill" :open="reviewing.kind === 'skill'" class="skill-details">
           <summary>工作流程 · {{ reviewing.skill.name }}</summary>
           <p>{{ reviewing.skill.description }}</p>
           <p class="skill-instructions">{{ reviewing.skill.instructions }}</p>
         </details>
+        <p v-if="reviewing.hasReviewCredential">已提供审核凭据，可直接读取工具清单。</p>
+        <label v-else-if="reviewing.authMode && reviewing.authMode !== 'none'">审核用访问凭据
+          <input v-model="reviewToken" type="password" maxlength="2048" autocomplete="off">
+        </label>
         <label>审核意见 <textarea v-model.trim="reviewNote" maxlength="500" rows="3"></textarea></label>
         <div class="actions">
-          <button class="admin-button primary" type="button" @click="inspect">读取工具</button>
+          <button v-if="reviewing.builtin || reviewing.kind === 'skill'" class="admin-button primary" type="button" @click="review('approve')">通过审核</button>
+          <button v-else class="admin-button primary" type="button" @click="inspect">读取工具</button>
           <button class="admin-button danger" type="button" :disabled="!reviewNote" @click="review('reject')">退回</button>
           <button class="admin-button" type="button" @click="reset()">关闭审核</button>
         </div>
       </fieldset>
     </section>
-    <form v-else class="plugin-form" @submit.prevent="inspect">
+    <form v-else-if="form.version" class="plugin-form" @submit.prevent="inspect">
       <fieldset :disabled="busy">
-        <legend>{{ form.version ? '发布新版本' : '登记 MCP 服务' }}</legend>
+        <legend>发布新版本</legend>
         <label>插件标识 <input v-model.trim="form.id" required pattern="[a-z][a-z0-9_]{0,39}" maxlength="40" :readonly="!!form.version"></label>
         <label>名称 <input v-model.trim="form.name" required maxlength="80"></label>
         <label>用途 <input v-model.trim="form.description" required maxlength="240"></label>
         <label>MCP 地址 <input v-model.trim="form.endpoint" type="url" required maxlength="512"></label>
+        <label>鉴权方式
+          <select v-model="form.authMode">
+            <option value="none">无需凭据</option><option value="bearer">Bearer Token</option><option value="api_key">API Key 请求头</option>
+          </select>
+        </label>
+        <label v-if="form.authMode === 'api_key'">请求头名称 <input v-model.trim="form.authHeader" maxlength="64" required></label>
+        <label v-if="form.authMode !== 'none'">审核用访问凭据 <input v-model="reviewToken" type="password" maxlength="2048" autocomplete="off" required></label>
         <label class="skill-toggle"><input v-model="form.includeSkill" type="checkbox"> 附带工作流程（Skill）</label>
         <div v-if="form.includeSkill" class="skill-fields">
           <label>流程名称 <input v-model.trim="form.skill.name" required maxlength="80"></label>
@@ -60,13 +74,13 @@
         </div>
         <div class="actions">
           <button class="admin-button primary" type="submit">读取工具</button>
-          <button v-if="form.version" class="admin-button" type="button" @click="reset()">登记另一个插件</button>
+          <button class="admin-button" type="button" @click="reset()">关闭编辑</button>
         </div>
       </fieldset>
     </form>
     <fieldset v-if="preview" :disabled="busy" class="tool-list">
       <legend>选择可发布的工具</legend>
-      <p class="tool-hint">仅发布你信任服务提供方的只读工具。工具声明供审核使用。<span>已选 {{ selected.length }} / 16</span></p>
+      <p class="tool-hint">{{ reviewAllowsConfirmation ? '请核对个人连接器可以使用的工具。' : '公开目录仅发布已核验的只读工具。' }}<span>已选 {{ selected.length }} / 16</span></p>
       <p v-if="!preview.tools.length" class="mcp-empty">服务没有返回工具。</p>
       <label v-for="(tool, index) in preview.tools" :key="index" class="tool-card"
              :class="{ ineligible: !tool.eligible, checked: selected.includes(tool.name) }">
@@ -109,14 +123,17 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import request from '@/utils/request'
 
 type Skill = { name: string; description: string; instructions: string }
 type Entry = { id: string; name: string; description: string; endpoint: string; version: number;
-  published: boolean; toolNames: string[]; skill?: Skill }
-type Submission = Pick<Entry, 'id' | 'name' | 'description' | 'endpoint' | 'skill'> & {
+  published: boolean; toolNames: string[]; skill?: Skill; authMode?: 'none' | 'bearer' | 'api_key'; authHeader?: string;
+  personal?: boolean }
+type Submission = Pick<Entry, 'id' | 'name' | 'description' | 'skill' | 'authMode' | 'authHeader'> & {
+  endpoint?: string; kind?: 'skill'
   marketplace?: { category: string; example: string; coinPrice: number } | null
+  builtin?: boolean; builtinTools?: string[]; existingConnector?: boolean; personal?: boolean; hasReviewCredential?: boolean
 }
 type Tool = { name: string; description: string; eligible: boolean; reason?: string; schema?: unknown }
 type Preview = { fingerprint: string; tools: Tool[] }
@@ -127,6 +144,7 @@ const queue = ref<Submission[]>([])
 const page = ref(1)
 const reviewing = ref<Submission>()
 const reviewNote = ref('')
+const reviewToken = ref('')
 const preview = ref<Preview>()
 const previewEndpoint = ref('')
 const selected = ref<string[]>([])
@@ -134,8 +152,13 @@ const busy = ref(false)
 const error = ref('')
 const notice = ref('')
 const emptySkill = () => ({ name: '', description: '', instructions: '' })
-const form = reactive({ id: '', name: '', description: '', endpoint: '', version: 0,
-  includeSkill: false, skill: emptySkill() })
+const form = reactive({ id: '', name: '', description: '', endpoint: '', authMode: 'none', authHeader: '', version: 0,
+  personal: false, includeSkill: false, skill: emptySkill() })
+const reviewAllowsConfirmation = computed(() => reviewing.value
+  ? (reviewing.value.existingConnector ? !!reviewing.value.personal : !reviewing.value.marketplace)
+  : form.personal)
+
+watch([reviewToken, () => form.authMode, () => form.authHeader], () => { preview.value = undefined; selected.value = [] })
 
 async function run(action: () => Promise<void>) {
   if (busy.value) return
@@ -150,8 +173,11 @@ async function run(action: () => Promise<void>) {
 function reset(plugin?: Entry) {
   reviewing.value = undefined
   reviewNote.value = ''
+  reviewToken.value = ''
   Object.assign(form, { id: plugin?.id || '', name: plugin?.name || '', description: plugin?.description || '',
     endpoint: plugin?.endpoint || '', version: plugin?.version || 0, includeSkill: !!plugin?.skill,
+    authMode: plugin?.authMode || 'none', authHeader: plugin?.authHeader || '',
+    personal: !!plugin?.personal,
     skill: plugin?.skill ? { ...plugin.skill } : emptySkill() })
   preview.value = undefined
   previewEndpoint.value = ''
@@ -176,24 +202,37 @@ function reload() {
 function openReview(submission: Submission) {
   reset()
   reviewing.value = submission
-  form.endpoint = submission.endpoint
+  form.endpoint = submission.endpoint || ''
 }
 
 const review = (decision: 'approve' | 'reject') => run(async () => {
-  if (!reviewing.value || (decision === 'approve' && (!preview.value || previewEndpoint.value !== form.endpoint))) return
-  const body = decision === 'approve' ? { fingerprint: preview.value?.fingerprint, toolNames: selected.value } : {}
+  if (!reviewing.value) return
+  const needsToolReview = decision === 'approve' && !reviewing.value.builtin && reviewing.value.kind !== 'skill'
+  if (needsToolReview && (!preview.value || previewEndpoint.value !== form.endpoint)) return
+  const body = needsToolReview ? { fingerprint: preview.value?.fingerprint, toolNames: selected.value,
+    ...(reviewToken.value ? { token: reviewToken.value } : {}) } : {}
   await request.post(path + '/submissions/' + encodeURIComponent(reviewing.value.id) + '/review',
     { decision, note: reviewNote.value, ...body }, { timeout: 25000 })
   const target = page.value > 1 && queue.value.length === 1 ? page.value - 1 : page.value
+  const label = reviewing.value.kind === 'skill' ? '技能' : '插件'
   reset()
-  notice.value = decision === 'approve' ? '插件审核已通过。' : '插件已退回。'
+  notice.value = decision === 'approve' ? label + '审核已通过。' : label + '已退回。'
   await Promise.all([loadPlugins(), loadQueue(target)])
 })
 
 const inspect = () => run(async () => {
   preview.value = undefined
   selected.value = []
-  const result = await request.post<Preview>(path + '/inspect', { endpoint: form.endpoint }, { timeout: 25000 })
+  const token = reviewToken.value
+  const auth = reviewing.value?.authMode ?? form.authMode
+  const header = reviewing.value?.authHeader ?? (form.authHeader || undefined)
+  const result = reviewing.value
+    ? await request.post<Preview>(path + '/submissions/' + reviewing.value.id + '/inspect', token ? { token } : {}, { timeout: 25000 })
+    : await request.post<Preview>(path + '/inspect', { endpoint: form.endpoint,
+      ...(reviewAllowsConfirmation.value ? { allowConfirmed: true } : {}),
+      ...(auth !== 'none' ? { authMode: auth, header, token } : {})
+    }, { timeout: 25000 })
+  if (token !== reviewToken.value) return
   preview.value = result.data
   previewEndpoint.value = form.endpoint
   const prior = plugins.value.find(plugin => plugin.id === form.id)
@@ -209,6 +248,8 @@ const publish = () => run(async () => {
   plugins.value = (await request.put<Entry[]>(path + '/' + encodeURIComponent(form.id), {
     name: form.name, description: form.description, endpoint: form.endpoint, expectedVersion: form.version,
     fingerprint: preview.value.fingerprint, toolNames: selected.value, skill: form.includeSkill ? form.skill : null,
+    ...(form.authMode !== 'none' ? { authMode: form.authMode, token: reviewToken.value } : {}),
+    ...(form.authMode === 'api_key' ? { authHeader: form.authHeader } : {}),
   }, { timeout: 25000 })).data
   reset()
   notice.value = '插件已发布，用户可以在智能助手中启用。'

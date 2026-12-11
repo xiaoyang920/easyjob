@@ -192,7 +192,7 @@
           ref="commentRef"
           :article-id="String(article.articleId)"
           :article-author-id="String(article.authorId || article.userId)"
-          :target-comment-id="String(route.query.commentId || '')"
+          :target-comment-id="targetCommentId"
           @locate-quote="annotationRef?.locate($event)"
           @changed="annotationRef?.refresh()"
           @opened="showAiQuestion = false; annotationRef?.close(false)"
@@ -376,6 +376,11 @@ import { readingFingerprint, sectionId, readBookmark, saveBookmark, type Reading
 const AiChat = defineAsyncComponent(() => import('./AiChat.vue'))
 
 const route = useRoute()
+const targetCommentId = computed(() => {
+  const query = route.query.commentId
+  if (typeof query === 'string' && /^[1-9][0-9]{0,18}$/.test(query)) return query
+  return /^#comment-([1-9][0-9]{0,18})$/.exec(route.hash)?.[1]
+})
 const router = useRouter()
 
 const article = ref<any>({

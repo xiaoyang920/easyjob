@@ -1,9 +1,11 @@
 import { expect, test } from '@playwright/test'
 
-test('refresh restores the tool approval and confirmation resumes once', async ({ page }) => {
+for (const generic of [false, true]) test(`refresh restores the ${generic ? 'remote MCP' : 'GitHub'} approval and confirmation resumes once`, async ({ page }) => {
   const payload = {
     kind: 'tool_approval', runId: 'tool-write-run', approvalId: 'a'.repeat(64),
-    toolLabel: '创建 GitHub Issue', targetLabel: 'example/project',
+    toolLabel: generic ? '个人连接器 · update_repo' : '创建 GitHub Issue',
+    targetLabel: generic ? 'tools.example.com' : 'example/project',
+    operation: generic ? 'personal_repo.update_repo' : 'github.create_issue',
     arguments: { owner: 'example', repo: 'project', title: '修正文档标题', body: '第一行\n<script>第二行</script>' },
   }
   const requests: unknown[] = []
@@ -40,6 +42,7 @@ test('refresh restores the tool approval and confirmation resumes once', async (
   await page.reload()
   await expect(page.getByRole('heading', { name: payload.toolLabel })).toBeVisible()
   await expect(page.getByText(payload.targetLabel, { exact: true })).toBeVisible()
+  await expect(page.getByText('project', { exact: true })).toHaveCount(generic ? 1 : 0)
   await expect(page.getByText(/<script>第二行<\/script>/)).toBeVisible()
   await expect(page.getByRole('button', { name: '保存草稿' })).toHaveCount(0)
   expect(requests).toHaveLength(0)

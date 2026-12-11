@@ -72,6 +72,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 .excludePathPatterns("/api/category/list") // 首页分类导航
                 .excludePathPatterns("/api/comment/list")// 评论
                 .excludePathPatterns("/api/comment/replies")
+                .excludePathPatterns("/api/comment/thread")
                 .excludePathPatterns("/api/comment/quotes")
                 .excludePathPatterns("/api/comment/quote-markers")
                 // 排除搜索接口（公开）

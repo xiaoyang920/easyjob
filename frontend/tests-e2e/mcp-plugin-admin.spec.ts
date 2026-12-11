@@ -7,7 +7,7 @@ test('admin publishes MCP tools with a workflow and users can enable the bundle'
   })
   const base = '/api/agent/admin/mcp-plugins'
   const plugin = { id: 'docs', name: '文档检索', description: '查阅产品文档', endpoint: 'https://tools.example.org/mcp',
-    version: 1, published: false, toolNames: ['search-docs'] }
+    version: 1, published: true, toolNames: ['search-docs'] }
   const skill = { name: '文档研究', description: '整理术语和使用说明', instructions: '先查询官方文档，再按主题归纳。' }
   let enabled = false
   await page.route('**/api/**', async route => {
@@ -26,12 +26,15 @@ test('admin publishes MCP tools with a workflow and users can enable the bundle'
     }
     if (path === base + '/docs') {
       expect(req.postDataJSON()).toMatchObject({
-        fingerprint: 'snapshot', toolNames: ['search-docs'], expectedVersion: 0, skill,
+        fingerprint: 'snapshot', toolNames: ['search-docs'], expectedVersion: 1, skill,
       })
       plugin.published = true
       data = [{ ...plugin, skill }]
     }
     if (path === '/api/agent/plugins/docs') enabled = req.postDataJSON().enabled
+    if (path === '/api/agent/plugins/skills' && plugin.published) {
+      data = [{ pluginId: 'docs', pluginName: plugin.name, name: skill.name, description: skill.description, enabled: true }]
+    }
     if (path === '/api/agent/plugins/docs' || path === '/api/agent/plugins') {
       data = plugin.published ? [{ ...plugin, available: true, enabled, connected: true,
         skill: { name: skill.name, description: skill.description } }] : []
@@ -40,8 +43,8 @@ test('admin publishes MCP tools with a workflow and users can enable the bundle'
   })
 
   await page.goto('/admin?section=mcpPlugins')
-  await page.getByLabel('插件标识').fill(plugin.id)
-  await page.getByLabel('名称').fill(plugin.name)
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  await page.getByLabel('名称', { exact: true }).fill(plugin.name)
   await page.getByLabel('用途').fill(plugin.description)
   await page.getByLabel('MCP 地址').fill(plugin.endpoint)
   await page.getByRole('checkbox', { name: '附带工作流程（Skill）' }).check()
@@ -56,7 +59,9 @@ test('admin publishes MCP tools with a workflow and users can enable the bundle'
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   await expect(page.getByLabel('流程步骤')).toHaveValue(skill.instructions)
   await page.goto('/ai-plugins')
+  await page.getByRole('button', { name: '技能', exact: true }).click()
   await expect(page.getByText(skill.name, { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '已安装', exact: true }).click()
   await page.getByRole('button', { name: '启用', exact: true }).click()
   await expect(page.getByRole('button', { name: '停用', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '连接 GitHub' })).toHaveCount(0)
@@ -99,6 +104,10 @@ test('submit private and public plugins, review a listing, and acquire it from t
       ]
     }
     if (path === base + '/submissions' && publicSubmitted && !approved) data = [item]
+    if (path === base + '/submissions/docs_shop/inspect') {
+      expect(req.postDataJSON()).toEqual({})
+      data = { fingerprint: 'snapshot', tools: [{ name: 'search-docs', description: 'Read docs', eligible: true }] }
+    }
     if (path === base + '/inspect') {
       expect(req.postDataJSON()).toEqual({ endpoint })
       data = { fingerprint: 'snapshot', tools: [{ name: 'search-docs', description: 'Read docs', eligible: true }] }

@@ -87,8 +87,8 @@ public class EdgeFilter implements GlobalFilter, Ordered {
                 path.equals("/api/agent/run-overview") || path.equals("/api/notification/unread-count")
                 || path.equals("/api/chat/total-unread-count") || path.matches("/api/agent/runs/[^/]+")
                 || path.matches("/api/agent/conversations/[^/]+/run"));
-        String bucket=path.startsWith("/api/auth/")?"auth":path.equals("/api/notification/stream")?"stream":observation?"observe":"api";
-        int limit=bucket.equals("auth")?authLimit:bucket.equals("stream")?30:apiLimit;
+        String bucket=path.startsWith("/api/auth/")?"auth":observation?"observe":"api";
+        int limit=bucket.equals("auth")?authLimit:apiLimit;
         // Stop/status/reconnect use the general budget so an exhausted AI budget cannot trap a running task.
         boolean aiStart=path.matches("/api/agent/chat(/stream|/resume|/resume/stream)?");
         Mono<Boolean> admitted=allow(bucket,principal,limit);

@@ -1,3 +1,4 @@
+import base64
 import json
 import socket
 import sqlite3
@@ -11,9 +12,10 @@ from fastapi import HTTPException
 from mcp import types
 from pydantic import ValidationError
 
-from app.public_api import PluginReview, PluginSubmission
+from app.public_api import PluginReview, PluginReviewProbe, PluginSubmission, SkillSubmission
 from app.services import mcp_plugins
 from app.services.plugin_submissions import PluginSubmissions
+from app.services.standalone_skills import StandaloneSkills, import_markdown
 
 URL = 'https://tools.example.org/mcp'
 SEARCH = {'name': 'search-docs', 'description': 'Find docs', 'eligible': True, 'schema': {
@@ -27,13 +29,17 @@ class CatalogDatabase:
     def __init__(self):
         self.connection = sqlite3.connect(':memory:', isolation_level=None)
         self.connection.row_factory = sqlite3.Row
+        self.connection.create_function('JSON_UNQUOTE', 1, lambda value: value)
         self.connection.executescript("""
             CREATE TABLE user_info(user_id INTEGER PRIMARY KEY, role INTEGER, status INTEGER);
             INSERT INTO user_info VALUES (1,2,1),(2,1,1),(3,1,1),(4,2,0);
             CREATE TABLE agent_mcp_plugin(plugin_id TEXT PRIMARY KEY,name TEXT,description TEXT,endpoint TEXT,
                 tools_json TEXT,updated_by INTEGER,version INTEGER DEFAULT 1,published BOOLEAN DEFAULT 1,
-                skill_name TEXT,skill_description TEXT,skill_instructions TEXT,owner_id INTEGER);
+                skill_name TEXT,skill_description TEXT,skill_instructions TEXT,owner_id INTEGER,
+                auth_mode TEXT DEFAULT 'none',auth_header TEXT,personal BOOLEAN DEFAULT 0);
             CREATE TABLE agent_mcp_plugin_user(plugin_id TEXT,user_id INTEGER,PRIMARY KEY(plugin_id,user_id));
+            CREATE TABLE agent_plugin_connection(user_id INTEGER,plugin_id TEXT,connection_version TEXT,
+                key_id TEXT,credentials BLOB,skill_enabled BOOLEAN DEFAULT 1,PRIMARY KEY(user_id,plugin_id));
             CREATE TABLE agent_mcp_plugin_submission(plugin_id TEXT PRIMARY KEY, owner_id INTEGER, proposal TEXT,
                 status TEXT DEFAULT 'pending', review_note TEXT, reviewed_by INTEGER, reviewed_at TEXT,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -41,12 +47,15 @@ class CatalogDatabase:
             CREATE TABLE agent_plugin_shop_product(plugin_id TEXT PRIMARY KEY, author_id INTEGER, name TEXT,
                 description TEXT, category TEXT, example TEXT, coin_price INTEGER, listed BOOLEAN DEFAULT 1);
             CREATE TABLE plugin_shop_order(plugin_id TEXT,user_id INTEGER,PRIMARY KEY(plugin_id,user_id));
+            CREATE TABLE agent_skill_activation(user_id INTEGER,skill_id TEXT,PRIMARY KEY(user_id,skill_id));
         """)
 
     def query(self, sql, values):
         sql = sql.removesuffix(' FOR UPDATE').replace('INSERT IGNORE', 'INSERT OR IGNORE')
         sql = sql.replace('UTC_TIMESTAMP(6)', 'CURRENT_TIMESTAMP')
         sql = sql.replace('ON DUPLICATE KEY UPDATE owner_id=owner_id', 'ON CONFLICT(owner_id) DO NOTHING')
+        sql = sql.replace('ON DUPLICATE KEY UPDATE connection_version=',
+                          'ON CONFLICT(user_id,plugin_id) DO UPDATE SET connection_version=')
         return self.connection.execute(sql, values or {})
 
     async def fetch_val(self, sql, values=None):
@@ -77,7 +86,7 @@ class CatalogDatabase:
 def body(remote, version=0, endpoint=URL, skill=None):
     return SimpleNamespace(endpoint=endpoint, name='Docs', description='Search documentation',
                            fingerprint=mcp_plugins.digest(endpoint, remote), expected_version=version,
-                           tool_names=['search-docs'], skill=skill)
+                           tool_names=['search-docs'], skill=skill, token=None, auth_mode='none', auth_header=None)
 
 
 def call(uid, grants=None, *, plugin_id='docs', tool='search-docs'):
@@ -88,6 +97,12 @@ def call(uid, grants=None, *, plugin_id='docs', tool='search-docs'):
 class McpPluginDirectoryTests(IsolatedAsyncioTestCase):
     def setUp(self):
         self.database = CatalogDatabase()
+        self.database.connection.executemany(
+            "INSERT INTO agent_mcp_plugin_submission(plugin_id,owner_id,proposal,status) VALUES(?,0,'{}','approved')",
+            [('docs',), ('releases',)])
+        self.database.connection.executemany(
+            "INSERT INTO agent_mcp_plugin(plugin_id,version,published,endpoint,tools_json) VALUES(?,0,FALSE,?,'[]')",
+            [('docs', URL), ('releases', URL)])
         self.addCleanup(self.database.connection.close)
         self.fetch = AsyncMock(return_value=[SEARCH, OTHER])
         self.invoke = AsyncMock(return_value='Cache documentation')
@@ -99,6 +114,150 @@ class McpPluginDirectoryTests(IsolatedAsyncioTestCase):
                 await self.service.inspect(user, URL)
             self.assertEqual(403, error.exception.status_code)
         self.fetch.assert_not_awaited()
+
+    async def test_personal_connector_must_be_reviewed_before_its_owner_connects_or_enables_it(self):
+        from app.services.plugins import settings
+        fake_key = base64.b64encode(b'x' * 32).decode()
+        token = 'fixture-personal-token'
+        review_token = 'fixture-review-token'
+        self.enterContext(patch.object(settings, 'AGENT_PLUGIN_ACTIVE_KEY', 'test'))
+        self.enterContext(patch.object(settings, 'AGENT_PLUGIN_KEYS_JSON', json.dumps({'test': fake_key})))
+        self.fetch.return_value = [SEARCH]
+        submissions = PluginSubmissions(self.service)
+        proposal = PluginSubmission(endpoint=URL, name='Private docs', description='Read notes',
+                                    auth_mode='api_key', auth_header='X-API-Key', review_credential=review_token)
+        plugin_id = (await submissions.submit(2, proposal))['id']
+        self.fetch.assert_not_awaited()
+        self.assertEqual([], await self.service.user_catalog(2))
+        with self.assertRaises(HTTPException):
+            await submissions.review(1, plugin_id, PluginReview(decision='approve'))
+
+        for call_before_approval in (self.service.set_enabled(2, plugin_id, True),
+                                     self.service.reconnect(2, plugin_id, token),
+                                     self.service.publish(1, plugin_id, body([SEARCH]))):
+            with self.assertRaises(HTTPException):
+                await call_before_approval
+        self.fetch.assert_not_awaited()
+
+        ciphertext = await self.database.fetch_val('SELECT credentials FROM agent_plugin_connection')
+        self.assertNotIn(review_token.encode(), ciphertext)
+        with self.assertRaises(HTTPException):
+            await submissions.inspect(2, plugin_id, PluginReviewProbe())
+        inspected = await submissions.inspect(1, plugin_id, PluginReviewProbe())
+        self.fetch.assert_awaited_once_with(URL, headers={'X-API-Key': review_token}, allow_confirmed=True)
+        await submissions.review(1, plugin_id, PluginReview(decision='approve',
+                                   fingerprint=inspected['fingerprint'], tool_names=['search-docs']))
+        self.assertIsNone(await self.database.fetch_val('SELECT credentials FROM agent_plugin_connection'))
+        self.assertNotIn(review_token, json.dumps(await submissions.mine(2)))
+        self.assertEqual([], await self.service.user_catalog(3))
+        with patch.object(settings, 'AGENT_PLUGIN_ACTIVE_KEY', 'test'), \
+                patch.object(settings, 'AGENT_PLUGIN_KEYS_JSON', json.dumps({'test': fake_key})):
+            await self.service.reconnect(2, plugin_id, token)
+            await self.service.set_enabled(2, plugin_id, True)
+            ciphertext = await self.database.fetch_val('SELECT credentials FROM agent_plugin_connection')
+            self.assertNotIn(token.encode(), ciphertext)
+            ctx = call(2, plugin_id=plugin_id)
+            grant = (await self.service.discover(ctx))['plugin_discovery']
+            ctx.update(plugin_discoveries=[grant], run_id='run-2')
+            self.assertEqual('tool_error', (await self.service.execute(ctx))['status'])
+            self.invoke.assert_not_awaited()
+
+            async def approved(_ctx, **operation):
+                self.assertEqual(grant, operation['binding'])
+                return await operation['dispatch']()
+
+            self.invoke.return_value = 'Remote result'
+            with patch.object(mcp_plugins, 'approved_write', side_effect=approved) as approval:
+                result = await self.service.execute({**ctx, 'plugin_approval_node': True})
+            self.assertEqual('succeeded', result['status'])
+            approval.assert_awaited_once()
+            self.invoke.assert_awaited_once_with(URL, 'search-docs', {'query': 'cache'}, headers={'X-API-Key': token})
+
+            await self.service.disconnect(2, plugin_id)
+            self.assertFalse((await self.service.user_catalog(2))[0]['connected'])
+
+    async def test_preset_status_follows_submission_and_prevents_duplicate_requests(self):
+        submissions = PluginSubmissions(self.service)
+        preset = mcp_plugins.PRESETS['deepwiki']
+        self.fetch.return_value = [{**SEARCH, 'name': 'read_wiki_structure'}]
+        body = PluginSubmission(endpoint=preset['endpoint'], name=preset['name'], description=preset['description'])
+        plugin_id = (await submissions.submit(2, body))['id']
+        self.assertEqual({'deepwiki': 'pending'}, await self.service.preset_reviews(2))
+        with self.assertRaises(HTTPException):
+            await submissions.submit(2, body)
+        inspected = await submissions.inspect(1, plugin_id, PluginReviewProbe())
+        await submissions.review(1, plugin_id, PluginReview(decision='approve', fingerprint=inspected['fingerprint'],
+                                 tool_names=['read_wiki_structure']))
+        self.assertEqual('deepwiki', (await self.service.user_catalog(2))[0]['presetId'])
+        with self.assertRaises(HTTPException):
+            await submissions.submit(2, body)
+
+    def test_bearer_header_normalizes_pasted_prefix(self):
+        self.assertEqual({'Authorization': 'Bearer abc12345'},
+                         mcp_plugins.authorization_headers('bearer', token='  bearer abc12345 '))
+
+    async def test_github_publication_waits_for_platform_review(self):
+        submissions = PluginSubmissions(self.service)
+        await self.database.execute(
+            "INSERT INTO agent_plugin_shop_product(plugin_id,name,listed) VALUES('github','GitHub',FALSE)")
+        self.assertEqual('pending', await submissions.submit_github())
+        self.assertEqual(0, await self.database.fetch_val("SELECT listed FROM agent_plugin_shop_product"))
+        with self.assertRaises(HTTPException):
+            await submissions.review(2, 'github', PluginReview(decision='approve'))
+        await submissions.review(1, 'github', PluginReview(decision='approve'))
+        self.assertEqual('approved', await submissions.submit_github())
+        self.assertEqual(1, await self.database.fetch_val("SELECT listed FROM agent_plugin_shop_product"))
+
+    async def test_unreviewed_legacy_connector_cannot_use_its_previous_activation(self):
+        await self.database.execute('''INSERT INTO agent_mcp_plugin(plugin_id,owner_id,name,description,endpoint,tools_json)
+            VALUES('legacy',2,'Legacy','Legacy',:endpoint,:tools)''', {'endpoint': URL, 'tools': json.dumps([SEARCH])})
+        await self.database.execute("INSERT INTO agent_mcp_plugin_user VALUES('legacy',2)")
+        self.assertEqual([], await self.service.user_catalog(2))
+        old_grant = [{'plugin_id': 'legacy', 'version': '1'}]
+        result = await self.service.execute(call(2, old_grant, plugin_id='legacy'))
+        self.assertEqual('tool_error', result['status'])
+        self.invoke.assert_not_awaited()
+
+    async def test_standalone_skill_review_shop_entitlement_and_prompt_loading(self):
+        submitted = PluginSubmissions(self.service)
+        skills = StandaloneSkills(self.database)
+        draft = import_markdown('---\nname: 周报\ndescription: 整理工作日志\n---\n按项目列出已完成事项。')
+        self.assertEqual('周报', draft.name)
+        with self.assertRaises(HTTPException):
+            import_markdown('---\nname: [invalid]\n---\n正文')
+        private = (await submitted.submit_skill(2, SkillSubmission(skill=draft)))['id']
+        public = (await submitted.submit_skill(2, SkillSubmission(skill=draft, marketplace={
+            'category': '办公', 'example': '做一份工作周报', 'coinPrice': 3})))['id']
+        rejected = (await submitted.submit_skill(2, SkillSubmission(skill=draft)))['id']
+        self.assertEqual([], await submitted.mine(2))
+        self.assertEqual(3, len(await submitted.mine(2, skills=True)))
+        self.assertEqual([], await skills.catalog(2))
+        with self.assertRaises(HTTPException) as error:
+            await skills.set_enabled(2, private, True)
+        self.assertEqual(404, error.exception.status_code)
+        with self.assertRaises(HTTPException) as error:
+            await submitted.review(3, private, PluginReview(decision='approve'))
+        self.assertEqual(403, error.exception.status_code)
+        for sid in (private, public):
+            await submitted.review(1, sid, PluginReview(decision='approve'))
+        await submitted.review(1, rejected, PluginReview(decision='reject', note='请补充实际步骤'))
+        self.fetch.assert_not_awaited()
+        self.assertEqual(1, await self.database.fetch_val('SELECT COUNT(*) FROM agent_plugin_shop_product'))
+        self.assertEqual(3, await self.database.fetch_val('SELECT coin_price FROM agent_plugin_shop_product'))
+        self.assertEqual([], await skills.catalog(3))
+        self.assertEqual({}, await skills.model_context(2, [private, public]))
+        await skills.set_enabled(2, private, True)
+        self.assertNotIn(draft.instructions, str(await skills.model_context(2, [])))
+        context = await skills.model_context(2, [private, rejected])
+        self.assertEqual(draft.instructions, context['loaded_standalone_skills'][0]['instructions'])
+        self.assertEqual([private], [item['id'] for item in context['loaded_standalone_skills']])
+        await skills.set_enabled(2, private, False)
+        self.assertEqual({}, await skills.model_context(2, [private]))
+        await self.database.execute('INSERT INTO plugin_shop_order(plugin_id,user_id) VALUES(:id,3)', {'id': public})
+        self.assertEqual([public], [item['id'] for item in await skills.catalog(3)])
+        await skills.set_enabled(3, public, True)
+        self.assertEqual([public], [item['id'] for item in (await skills.model_context(3, [public, private]))['loaded_standalone_skills']])
+        self.assertEqual({}, await skills.model_context(2, [public]))
 
     async def test_marketplace_review_separates_private_plugins_from_public_entitlements(self):
         submissions = PluginSubmissions(self.service)
@@ -203,7 +362,8 @@ class McpPluginDirectoryTests(IsolatedAsyncioTestCase):
         self.assertFalse((await self.service.user_catalog(2))[0]['enabled'])
         await self.service.set_enabled(2, 'docs', True)
         catalog = await self.service.model_catalog(2, [])
-        self.assertEqual([{'plugin_id': 'docs', 'description': 'Search documentation'}], catalog['available_plugins'])
+        self.assertEqual([{'plugin_id': 'docs', 'name': 'Docs', 'description': 'Search documentation'}],
+                         catalog['available_plugins'])
         self.assertEqual([], catalog['available_plugin_tools'])
         self.assertEqual([], (await self.service.model_catalog(3, []))['available_plugins'])
         loaded = await self.service.discover(call(2))
@@ -296,6 +456,7 @@ class McpPluginDirectoryTests(IsolatedAsyncioTestCase):
         requests = []
 
         async def server(request):
+            self.assertEqual('Bearer test-credential', request.headers.get('authorization'))
             payload = json.loads(request.content)
             method = payload['method']
             requests.append(method)
@@ -318,9 +479,11 @@ class McpPluginDirectoryTests(IsolatedAsyncioTestCase):
 
         with patch.object(mcp_plugins, 'public_address', AsyncMock(return_value='8.8.8.8')), \
              patch.object(mcp_plugins, 'PinnedTransport', lambda *_: httpx.MockTransport(server)):
-            tools = await mcp_plugins.fetch_tools(URL)
+            headers = {'Authorization': 'Bearer test-credential'}
+            tools = await mcp_plugins.fetch_tools(URL, headers=headers)
             self.assertEqual(['search-docs', 'second'], [tool['name'] for tool in tools])
-            self.assertEqual('Cache documentation', await mcp_plugins.invoke_tool(URL, 'search-docs', {'query': 'cache'}))
+            self.assertEqual('Cache documentation', await mcp_plugins.invoke_tool(
+                URL, 'search-docs', {'query': 'cache'}, headers=headers))
         self.assertEqual(['initialize', 'notifications/initialized', 'tools/list', 'tools/list',
                           'initialize', 'notifications/initialized', 'tools/call'], requests)
 

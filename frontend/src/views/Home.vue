@@ -166,7 +166,7 @@ import { articleCoverUrl, DEFAULT_ARTICLE_COVER, getThumbUrl } from '@/utils/ima
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
 import SpaceIcon from '@/components/SpaceIcon.vue'
 import { eventBus, EVENT_AUTH_EXPIRED, EVENT_AUTH_CHANGED } from '@/utils/eventBus'
-import { latestNotify } from '@/utils/notification'
+import { notificationRefresh } from '@/utils/notification'
 import { watch } from 'vue'
 
 const router = useRouter()
@@ -452,11 +452,10 @@ function goToCreate() {
 }
 
 // 新通知到达时弹 toast（不在通知页时才提示）
-watch(latestNotify, (msg) => {
-  if (!msg) return
-  if (route.path === '/notifications') return
+watch(notificationRefresh, ({ received }) => {
+  if (!received || route.path === '/notifications') return
   ElMessage({
-    message: `${msg.senderNickname || '有人'} ${msg.content}`,
+    message: '你有新的通知',
     type: 'info',
     duration: 3000,
     showClose: true

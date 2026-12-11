@@ -31,7 +31,7 @@ async def approved_write(context, *, name, label, arguments, binding, target, di
         return prior
     payload = {
         'kind': KIND, 'approvalId': approval_id, 'runId': rid,
-        'toolLabel': label, 'targetLabel': target, 'arguments': arguments,
+        'toolLabel': label, 'targetLabel': target, 'operation': name, 'arguments': arguments,
     }
     decision = interrupt(payload)
     if not isinstance(decision, dict) or decision.get('approvalId') != approval_id or decision.get('runId') != rid:

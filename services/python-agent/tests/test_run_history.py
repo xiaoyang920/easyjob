@@ -205,6 +205,30 @@ class HistoryQueryTests(unittest.IsolatedAsyncioTestCase):
         for field in ('failure_notice', 'delivery_status', 'assistant_message_id', 'last_outcome'):
             self.assertIn(field, sql)
 
+    async def test_mixed_history_queries_fallback_only_for_legacy_runs(self):
+        from sqlalchemy import text
+
+        legacy = run(status='succeeded')
+        event = {'version': 1, 'kind': 'activity', 'id': 'new', 'status': 'done', 'label': '生成回答'}
+        recent = run(run_id='recent', status='succeeded', result_json=json.dumps({'activity_events': [event]}))
+        queries = []
+
+        async def fetch_all(sql, params):
+            text(sql).bindparams(**params).compile().construct_params()
+            queries.append(params)
+            if len(queries) == 1:
+                return [row(**legacy), row(**recent)]
+            if len(queries) == 3:
+                return [row(run_id=RID, node='native_main_node', status='succeeded',
+                            created_at=datetime(2026, 10, 11, 1, 0, 3))]
+            return []
+
+        messages = [{'role': 'assistant', 'runId': rid, 'content': '回答'} for rid in (RID, 'recent')]
+        projected = await RunHistory(SimpleNamespace(fetch_all=fetch_all)).history(11, 7, messages)
+        self.assertEqual(queries[1:], [{'cid': 11, 'uid': 7, 'r0': RID}] * 2)
+        self.assertEqual(projected[0]['agentEvents'][0]['label'], '决定下一步')
+        self.assertEqual(projected[1]['agentEvents'], [event])
+
     async def test_settled_boundary_reply_marks_delivery_incomplete(self):
         service = RunService(SimpleNamespace(add_message=AsyncMock()), SimpleNamespace())
         values = create_initial_state(7, '写文章', [])

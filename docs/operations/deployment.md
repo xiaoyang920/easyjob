@@ -29,6 +29,12 @@ Agent 容器默认使用 DeepSeek。若要在聊天页选用 Gemini，在 `deplo
 
 前端地址为 `http://127.0.0.1:8088`。同一宿主机并行启动另一套环境时，分别设置 `WEB_PORT`、`EASYJOB_EDGE_SUBNET`、`EASYJOB_EDGE_WEB_IP` 和 `EASYJOB_EDGE_DYNAMIC_RANGE`。Web 的静态 IP 和动态地址段都需位于入口网段内，静态 IP 须位于动态地址段外。基础 Compose 使用持久化的单节点 Nacos，注册中心只在容器网络内提供服务。网页绑定回环地址。本地 HTTP 入口使用非 Secure 登录 Cookie。
 
+## 飞书 CLI 连接器
+
+Agent 镜像包含固定版本的官方 `lark-cli`。插件审核通过并添加后，用户从「AI 连接器」发起连接，在飞书网页完成个人应用初始化和用户授权。EasyJob 按用户加密保存凭据，调用 CLI 时使用当前账号权限。首次连接的两个确认步骤都在飞书网页完成。之前通过站点级飞书应用或远程 MCP 绑定的用户需重新连接。 [飞书 CLI 官方说明](https://github.com/larksuite/cli#quick-start-ai-agent)
+
+飞书连接需要现有的 `AGENT_PLUGIN_ACTIVE_KEY` 和 `AGENT_PLUGIN_KEYS_JSON`。对于限制创建个人应用或授权所需权限的组织，飞书会拒绝相应操作。
+
 ## HTTPS 单机部署
 
 使用 `deploy/compose.prod.yml` 启用 HTTPS、ES 与 Redis 鉴权、Secure Cookie 和容器资源限额。

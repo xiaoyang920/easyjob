@@ -46,6 +46,29 @@ class ArticleCommentQuoteTests {
         doAnswer(invocation->{ ((ArticleComment)invocation.getArgument(0)).setCommentId(101L); return 1; }).when(comments).insert(any(ArticleComment.class));
     }
     @AfterEach void clear() { UserContext.clear(); }
+    @Test void targetedReplyReturnsItsThreadOnlyForTheReadableArticle() {
+        ArticleComment root = new ArticleComment();
+        root.setCommentId(15L);
+        root.setArticleId(42L);
+        root.setParentId(0L);
+        root.setStatus(0);
+        ArticleComment reply = new ArticleComment();
+        reply.setCommentId(9007199254740993L);
+        reply.setArticleId(42L);
+        reply.setParentId(15L);
+        reply.setStatus(0);
+        when(comments.selectById(15L)).thenReturn(root);
+        when(comments.selectById(reply.getCommentId())).thenReturn(reply);
+
+        assertEquals(List.of("15", "9007199254740993"), service.getCommentThread(42L, reply.getCommentId())
+                .stream().map(ArticleCommentVO::getCommentId).toList());
+        verify(access).requireReadablePublished(article, 7L);
+        reply.setArticleId(43L);
+        assertThrows(BusinessException.class, () -> service.getCommentThread(42L, reply.getCommentId()));
+        reply.setArticleId(42L);
+        root.setStatus(1);
+        assertThrows(BusinessException.class, () -> service.getCommentThread(42L, reply.getCommentId()));
+    }
     @Test void quoteAndCommentShareCreationAndAuthorComesFromServer() {
         CommentQuote quote=new CommentQuote(); quote.setExact("正文"); dto.setQuote(quote);
         when(anchors.validate(quote,article.getContent())).thenReturn(quote);

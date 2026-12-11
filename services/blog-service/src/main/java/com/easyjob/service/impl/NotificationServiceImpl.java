@@ -37,6 +37,7 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
      * 关注类通知 articleId/articleTitle/targetPreview 可为 null。
      * 不给自己发通知。
      */
+    @Override
     @Transactional
     public void send(NotificationMessage msg) {
         boolean review=msg!=null && (NotificationTypeEnum.REVIEW_APPROVED.getCode().equals(msg.getType())
@@ -84,6 +85,7 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
     /**
      * 获取未读消息（最多 50 条）
      */
+    @Override
     public List<Notification> getUnread(Long userId) {
         return notificationMapper.findUnread(userId);
     }
@@ -94,6 +96,7 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
     public IPage<Notification> getAll(Long userId, Integer page, Integer size) {
         return getAll(userId,page,size,null,false);
     }
+    @Override
     public IPage<Notification> getAll(Long userId, Integer page, Integer size,Integer type,boolean unreadOnly) {
         if(page==null || page<1 || page>10000 || size==null || size<1 || size>100
                 || (type!=null && (type<1 || type>8))) throw new BusinessException(400,"通知查询参数无效");
@@ -111,6 +114,7 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
     /**
      * 标记单条为已读（带 userId 校验，防越权）
      */
+    @Override
     public void markAsRead(Long notificationId, Long userId) {
         notificationMapper.update(null,
                 new LambdaUpdateWrapper<Notification>()
@@ -123,6 +127,7 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
     /**
      * 全部标记已读
      */
+    @Override
     public void markAllAsRead(Long userId) {
         notificationMapper.update(null,
                 new LambdaUpdateWrapper<Notification>()
@@ -135,6 +140,7 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
     /**
      * 获取未读消息数
      */
+    @Override
     public Integer getUnreadCount(Long userId) {
         return Math.toIntExact(notificationMapper.selectCount(new LambdaQueryWrapper<Notification>()
                 .eq(Notification::getUserId, userId)

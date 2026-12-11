@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, WebSocket
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, StreamingResponse
 
@@ -25,9 +25,13 @@ from app.services.memory_management import ProfileEdit, RecordEdit
 from app.services.browser_control import ID as BROWSER_ID, browser, extension_id
 from app.services.plugins import PLUGIN_ID, plugin_service
 from app.services.mcp_plugins import (
-    MAX_PUBLISHED_TOOLS, PLUGIN_ID_PATTERN, TOOL_NAME_PATTERN, github_acquired, mcp_directory, user_plugin_catalog,
+    MAX_PUBLISHED_TOOLS, PLUGIN_ID_PATTERN, TOOL_NAME_PATTERN, builtin_acquired, connector_catalog, github_acquired, mcp_directory,
+    set_plugin_skill, user_plugin_catalog,
 )
 from app.services.plugin_submissions import plugin_submissions
+from app.services.standalone_skills import SKILL_ID_PATTERN, StandaloneSkill, import_markdown, standalone_skills
+from app.services.qq_mail import QQ_MAIL_ID, QQMailConnection, qq_mail
+from app.services.feishu import FEISHU_ID, feishu
 
 log = logging.getLogger(__name__)
 
@@ -117,6 +121,18 @@ class McpEndpoint(Input):
     endpoint: str = Field(min_length=1, max_length=512)
 
 
+class ConnectorToken(Input):
+    token: SecretStr = Field(min_length=8, max_length=2048)
+
+
+class ConnectorProbe(Input):
+    endpoint: str = Field(default='', max_length=512)
+    auth_mode: Literal['none', 'bearer', 'api_key'] = 'none'
+    header: str | None = Field(default=None, max_length=64)
+    token: SecretStr | None = Field(default=None, min_length=8, max_length=2048)
+    allow_confirmed: bool = Field(default=False, strict=True)
+
+
 class PluginSkill(Input):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
 
@@ -133,6 +149,9 @@ class McpPublish(McpEndpoint):
     tool_names: list[Annotated[str, Field(pattern=TOOL_NAME_PATTERN)]] = Field(
         min_length=1, max_length=MAX_PUBLISHED_TOOLS)
     skill: PluginSkill | None = None
+    auth_mode: Literal['none', 'bearer', 'api_key'] = 'none'
+    auth_header: str | None = Field(default=None, max_length=64)
+    token: SecretStr | None = Field(default=None, min_length=8, max_length=2048)
 
 
 class McpUnpublish(Input):
@@ -146,12 +165,28 @@ class MarketplaceDetails(Input):
     coin_price: int = Field(ge=0, le=100_000, strict=True)
 
 
+class SkillSubmission(Input):
+    skill: StandaloneSkill
+    marketplace: MarketplaceDetails | None = None
+
+
+class SkillFile(Input):
+    markdown: str = Field(min_length=1, max_length=16000)
+
+
 class PluginSubmission(McpEndpoint):
     model_config = ConfigDict(str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(min_length=1, max_length=240)
     skill: PluginSkill | None = None
     marketplace: MarketplaceDetails | None = None
+    auth_mode: Literal['none', 'bearer', 'api_key'] = 'none'
+    auth_header: str | None = Field(default=None, max_length=64)
+    review_credential: SecretStr | None = Field(default=None, max_length=2048)
+
+
+class PluginReviewProbe(Input):
+    token: SecretStr | None = Field(default=None, max_length=2048)
 
 
 class PluginReview(Input):
@@ -159,13 +194,12 @@ class PluginReview(Input):
     decision: Literal['approve', 'reject']
     note: str = Field(default='', max_length=500)
     fingerprint: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+    token: SecretStr | None = Field(default=None, min_length=8, max_length=2048)
     tool_names: list[Annotated[str, Field(pattern=TOOL_NAME_PATTERN)]] = Field(
         default_factory=list, max_length=MAX_PUBLISHED_TOOLS)
 
     @model_validator(mode='after')
     def validate_review(self):
-        if self.decision == 'approve' and not (self.fingerprint and self.tool_names):
-            raise ValueError('通过审核前需核对并选择工具')
         if self.decision == 'reject' and not self.note:
             raise ValueError('请填写驳回原因')
         return self
@@ -174,6 +208,10 @@ class PluginReview(Input):
 class PluginOAuthCallback(Input):
     state: str = Field(pattern=r'^[A-Za-z0-9_-]{43}$')
     code: str = Field(min_length=1, max_length=512)
+
+
+class FeishuSetupPoll(Input):
+    setup_id: str = Field(pattern=r'^[a-f0-9]{32}$')
 
 
 class BrowserConnect(Input):
@@ -242,6 +280,95 @@ def router(application):
     async def plugins(user: User):
         return success(await user_plugin_catalog(user.user_id))
 
+    @api.get('/plugins/catalog')
+    async def list_connectors(user: User):
+        return success(await connector_catalog(user.user_id))
+
+    @api.post('/plugins/github/submission')
+    async def submit_github(user: User):
+        return success({'status': await plugin_submissions.submit_github()})
+
+    @api.post('/plugins/qq_mail/submission')
+    async def submit_qq_mail(user: User):
+        return success({'status': await plugin_submissions.submit_builtin(QQ_MAIL_ID)})
+
+    @api.post('/plugins/feishu/submission')
+    async def submit_feishu(user: User):
+        return success({'status': await plugin_submissions.submit_builtin(FEISHU_ID)})
+
+    @api.post('/plugins/feishu/oauth/start')
+    async def start_feishu_oauth(user: User):
+        if not await builtin_acquired(user.user_id, FEISHU_ID):
+            raise HTTPException(403, '请在审核通过后添加飞书连接器')
+        return success(await feishu.begin(user.user_id))
+
+    @api.post('/plugins/feishu/oauth/status')
+    async def poll_feishu_oauth(body: FeishuSetupPoll, user: User):
+        if not await builtin_acquired(user.user_id, FEISHU_ID):
+            raise HTTPException(403, '请在审核通过后添加飞书连接器')
+        return success(await feishu.status(user.user_id, body.setup_id))
+
+    @api.delete('/plugins/feishu/connection')
+    async def disconnect_feishu(user: User):
+        await feishu.disconnect(user.user_id)
+        return success(await user_plugin_catalog(user.user_id))
+
+    @api.put('/plugins/qq_mail/connection')
+    async def connect_qq_mail(body: QQMailConnection, user: User):
+        if not await builtin_acquired(user.user_id, QQ_MAIL_ID):
+            raise HTTPException(403, '请在审核通过后添加 QQ 邮箱连接器')
+        await qq_mail.connect(user.user_id, body)
+        return success(await user_plugin_catalog(user.user_id))
+
+    @api.delete('/plugins/qq_mail/connection')
+    async def disconnect_qq_mail(user: User):
+        await qq_mail.disconnect(user.user_id)
+        return success(await user_plugin_catalog(user.user_id))
+
+    @api.delete('/plugins/personal/{plugin_id}')
+    async def remove_connector(plugin_id: PluginId, user: User):
+        await mcp_directory.remove_personal(user.user_id, plugin_id)
+        return success(await user_plugin_catalog(user.user_id))
+
+    @api.put('/plugins/{plugin_id}/connection')
+    async def connect_remote_connector(plugin_id: PluginId, body: ConnectorToken, user: User):
+        await mcp_directory.reconnect(user.user_id, plugin_id, body.token.get_secret_value())
+        return success(await user_plugin_catalog(user.user_id))
+
+    @api.delete('/plugins/remote/{plugin_id}/connection')
+    async def disconnect_remote_connector(plugin_id: PluginId, user: User):
+        await mcp_directory.disconnect(user.user_id, plugin_id)
+        return success(await user_plugin_catalog(user.user_id))
+
+    @api.get('/plugins/skills')
+    async def plugin_skills(user: User):
+        attached = [{'id': plugin['id'], 'pluginId': plugin['id'], 'pluginName': plugin['name'],
+                     'kind': 'connector', 'enabled': plugin['skillEnabled'], **plugin['skill']}
+                    for plugin in await user_plugin_catalog(user.user_id) if 'skill' in plugin]
+        return success(attached + await standalone_skills.catalog(user.user_id))
+
+    @api.post('/plugins/skills/import')
+    async def import_skill(body: SkillFile, user: User):
+        return success(import_markdown(body.markdown).model_dump())
+
+    @api.put('/plugins/skills/{skill_id}')
+    async def toggle_standalone_skill(skill_id: Annotated[str, Path(pattern=SKILL_ID_PATTERN)], body: PluginEnable, user: User):
+        await standalone_skills.set_enabled(user.user_id, skill_id, body.enabled)
+        return success(None)
+
+    @api.get('/plugins/skill-submissions')
+    async def my_skill_submissions(user: User):
+        return success(await plugin_submissions.mine(user.user_id, skills=True))
+
+    @api.post('/plugins/skill-submissions')
+    async def submit_skill(body: SkillSubmission, user: User):
+        return success(await plugin_submissions.submit_skill(user.user_id, body))
+
+    @api.put('/plugins/{plugin_id}/skill')
+    async def toggle_plugin_skill(plugin_id: PluginId, body: PluginEnable, user: User):
+        await set_plugin_skill(user.user_id, plugin_id, body.enabled)
+        return success(None)
+
     @api.get('/plugins/submissions')
     async def my_plugin_submissions(user: User):
         return success(await plugin_submissions.mine(user.user_id))
@@ -254,8 +381,16 @@ def router(application):
     async def enable_plugin(plugin_id: PluginId, body: PluginEnable, user: User):
         if plugin_id == PLUGIN_ID:
             if not await github_acquired(user.user_id):
-                raise HTTPException(403, '请先在硬币商城添加 GitHub 插件')
+                raise HTTPException(403, '请在插件审核通过后，从硬币商城添加 GitHub 插件')
             await plugin_service.enabled(user.user_id, body.enabled)
+        elif plugin_id == QQ_MAIL_ID:
+            if not await builtin_acquired(user.user_id, QQ_MAIL_ID):
+                raise HTTPException(403, '请在审核通过后添加 QQ 邮箱连接器')
+            await qq_mail.enabled(user.user_id, body.enabled)
+        elif plugin_id == FEISHU_ID:
+            if not await builtin_acquired(user.user_id, FEISHU_ID):
+                raise HTTPException(403, '请在审核通过后添加飞书连接器')
+            await feishu.enabled(user.user_id, body.enabled)
         else:
             await mcp_directory.set_enabled(user.user_id, plugin_id, body.enabled)
         return success(await user_plugin_catalog(user.user_id))
@@ -273,9 +408,15 @@ def router(application):
         await plugin_submissions.review(user.user_id, plugin_id, body)
         return success(None)
 
+    @api.post('/admin/mcp-plugins/submissions/{plugin_id}/inspect')
+    async def inspect_plugin_submission(plugin_id: PluginId, body: PluginReviewProbe, user: User):
+        return success(await plugin_submissions.inspect(user.user_id, plugin_id, body))
+
     @api.post('/admin/mcp-plugins/inspect')
-    async def inspect_mcp_plugin(body: McpEndpoint, user: User):
-        return success(await mcp_directory.inspect(user.user_id, body.endpoint))
+    async def inspect_mcp_plugin(body: ConnectorProbe, user: User):
+        return success(await mcp_directory.inspect(user.user_id, body.endpoint, body.auth_mode, body.header,
+                                                   body.token.get_secret_value() if body.token else None,
+                                                   allow_confirmed=body.allow_confirmed))
 
     @api.put('/admin/mcp-plugins/{plugin_id}')
     async def publish_mcp_plugin(plugin_id: PluginId, body: McpPublish, user: User):
@@ -287,10 +428,14 @@ def router(application):
 
     @api.post('/plugins/github/oauth/start')
     async def start_github_oauth(user: User):
+        if not await github_acquired(user.user_id):
+            raise HTTPException(403, '请在插件审核通过后添加 GitHub 插件')
         return success({'authorizationUrl': await plugin_service.begin(user.user_id)})
 
     @api.post('/plugins/github/oauth/finish')
     async def finish_github_oauth(body: PluginOAuthCallback, user: User):
+        if not await github_acquired(user.user_id):
+            raise HTTPException(403, '请在插件审核通过后添加 GitHub 插件')
         await plugin_service.finish(user.user_id, body.state, body.code)
         return success(await user_plugin_catalog(user.user_id))
 
@@ -523,6 +668,12 @@ def install(app, application):
                         getattr(request.state, 'gateway_trace_id', None))
         message = str(exc.detail) if isinstance(exc, StarletteHTTPException) and status < 500 else (
             '请求参数无效，请检查后重试' if status == 422 else '智能助手服务暂时不可用，请稍后重试')
+        if isinstance(exc, RequestValidationError) and request.url.path == '/api/agent/plugins/qq_mail/connection':
+            fields = {tuple(issue['loc']) for issue in exc.errors()}
+            if ('body', 'email') in fields:
+                message = '请输入完整的 QQ 邮箱地址，例如 yourname@qq.com。'
+            elif ('body', 'code') in fields:
+                message = '请输入 QQ 邮箱生成的 16 位授权码。'
         return JSONResponse({'status': 'error', 'code': status, 'message': message, 'data': None}, status_code=status)
 
     app.add_exception_handler(StarletteHTTPException, error)

@@ -106,16 +106,16 @@ class Settings:
         if provider == "gemini-neon":
             return GEMINI_NEON_MODEL
         return self.GEMINI_MODEL if provider == "gemini" else self.DEEPSEEK_MODEL
-
+    
     # DashScope (阿里云 Reranker)
     DASHSCOPE_API_KEY: str = os.getenv("DASHSCOPE_API_KEY", "")
-
+    
     # Elasticsearch
     ES_HOST: str = os.getenv("ES_HOST", "localhost")
     ES_PORT: int = int(os.getenv("ES_PORT", "9200"))
     ES_USERNAME: str = os.getenv("ES_USERNAME", "")
     ES_PASSWORD: str = os.getenv("ES_PASSWORD", "")
-
+    
     # Redis（会话缓存等，跟 Java 共用同一个）
     REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
     REDIS_PORT: int = int(os.getenv("REDIS_PORT", "6379"))
@@ -127,10 +127,10 @@ class Settings:
     REDIS_STACK_PORT: int = int(os.getenv("REDIS_STACK_PORT", "6379"))
     REDIS_STACK_DB: int = int(os.getenv("REDIS_STACK_DB", "0"))
     REDIS_STACK_PASSWORD: str = os.getenv("REDIS_STACK_PASSWORD")
-
+    
     # DeepSeek Search / Fetch 与模型共用 API Key，工具端点独立于聊天代理地址。
     DEEPSEEK_TOOLS_BASE_URL: str = os.getenv("DEEPSEEK_TOOLS_BASE_URL", "https://api.deepseek.com/v1")
-
+    
     # RAG 参数
     COARSE_TOP_K: int = max(1, min(100, int(os.getenv("COARSE_TOP_K", "20"))))
     QUERY_VECTOR_CACHE_CAPACITY: int = max(0, min(4096, int(os.getenv("AGENT_QUERY_VECTOR_CACHE_CAPACITY", "512"))))
@@ -163,6 +163,7 @@ class Settings:
     AGENT_GITHUB_CLIENT_SECRET: str = os.getenv('AGENT_GITHUB_CLIENT_SECRET', '')
     AGENT_GITHUB_CALLBACK_URL: str = os.getenv('AGENT_GITHUB_CALLBACK_URL', '')
     AGENT_GITHUB_MCP_URL: str = os.getenv('AGENT_GITHUB_MCP_URL', 'https://api.githubcopilot.com/mcp/readonly')
+    AGENT_FEISHU_CLI_PATH: str = os.getenv('AGENT_FEISHU_CLI_PATH', '/usr/local/bin/lark-cli')
     AGENT_PLUGIN_KEYS_JSON: str = os.getenv('AGENT_PLUGIN_KEYS_JSON', '{}')
     AGENT_PLUGIN_ACTIVE_KEY: str = os.getenv('AGENT_PLUGIN_ACTIVE_KEY', '')
     MCP_SERVERS_JSON: str = os.getenv("MCP_SERVERS_JSON", "{}")

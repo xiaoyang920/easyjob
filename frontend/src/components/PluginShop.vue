@@ -2,10 +2,10 @@
   <div class="plugin-shop">
     <div class="plugin-shop-heading">
       <div>
-        <h2>给智能助手添加外部工具</h2>
-        <p>添加后在「AI 插件」页启用，助手会在对话中按需调用。</p>
+        <h2>给智能助手添加连接器和技能</h2>
+        <p>添加后在管理页启用，助手会在对话中按需使用。</p>
       </div>
-      <RouterLink to="/ai-plugins" class="manage-link">管理我的插件 ↗</RouterLink>
+      <RouterLink to="/ai-plugins?tab=installed" class="manage-link">管理我的插件 ↗</RouterLink>
     </div>
     <p v-if="error" role="alert" class="shop-feedback error">{{ error }}<button type="button" @click="load()">重新加载</button></p>
     <p v-if="notice" role="status" class="shop-feedback">{{ notice }}</p>
@@ -15,11 +15,11 @@
     </div>
     <ContentState v-if="loading && !products.length" kind="loading" title="正在加载插件…" />
     <ContentState v-else-if="!products.length && !error" kind="empty" title="暂无插件。"
-      description="审核通过的公开插件会出现在这里，也可以在 AI 插件页提交自己的 MCP 服务。" />
+      description="审核通过的公开连接器和技能会出现在这里。" />
     <div v-else class="plugin-grid" :aria-busy="loading">
       <article v-for="product in visibleProducts" :key="product.id" class="plugin-product" :class="{ acquired: product.acquired }">
         <div class="product-top">
-          <span class="category">{{ product.category }}</span>
+          <span class="category">{{ isSkill(product) ? '技能 · ' : '' }}{{ product.category }}</span>
           <span class="price" :class="{ free: !product.coinPrice }">
             <template v-if="product.coinPrice"><Coin aria-hidden="true" />{{ product.coinPrice }}</template>
             <template v-else>免费</template>
@@ -32,7 +32,8 @@
           <p>{{ product.example }}</p>
         </div>
         <div class="product-action">
-          <RouterLink v-if="product.acquired" to="/ai-plugins" class="acquired-link">已添加 · 管理插件 ↗</RouterLink>
+          <RouterLink v-if="product.acquired" :to="isSkill(product) ? '/ai-plugins?tab=skills' : '/ai-plugins?tab=installed'"
+            class="acquired-link">已添加 · {{ isSkill(product) ? '管理技能' : '管理插件' }} ↗</RouterLink>
           <button v-else type="button" class="shop-button primary" :disabled="!!busy" @click="acquire(product)">
             {{ busy === product.id ? '处理中…' : product.coinPrice ? `用 ${product.coinPrice} 硬币获取` : '免费添加' }}
           </button>
@@ -55,6 +56,7 @@ import { confirmAction, errorMessage } from '@/utils/feedback'
 
 type Product = { id: string; name: string; description: string; category: string; example: string;
   coinPrice: number; acquired: boolean }
+const isSkill = (product: Product) => product.id.startsWith('skill_')
 
 const emit = defineEmits<{ balance: [number]; acquired: [] }>()
 const products = ref<Product[]>([])
@@ -89,15 +91,16 @@ async function acquire(product: Product) {
   error.value = ''
   notice.value = ''
   try {
-    if (product.coinPrice && !await confirmAction(`用 ${product.coinPrice} 硬币获取「${product.name}」？`, '获取插件')) return
+    if (product.coinPrice && !await confirmAction(`用 ${product.coinPrice} 硬币获取「${product.name}」？`,
+      isSkill(product) ? '获取技能' : '获取插件')) return
     const { data } = await request.post<{ acquired: boolean; balance: number }>(
       `/coins/plugins/${product.id}/acquire`, { expectedPrice: product.coinPrice })
     product.acquired = data.acquired
     emit('balance', data.balance)
     emit('acquired')
-    notice.value = '已添加。打开 AI 插件页即可启用。'
+    notice.value = isSkill(product) ? '已添加。打开「技能」页即可启用。' : '已添加。打开 AI 插件页即可启用。'
   } catch (cause) {
-    error.value = errorMessage(cause, '获取插件失败')
+    error.value = errorMessage(cause, '获取商品失败')
   } finally {
     busy.value = ''
   }

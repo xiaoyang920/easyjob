@@ -68,6 +68,7 @@ async def execute_tool_node(state):
         context['readable_task_results'] = state.get('task_results') or {}
     if task.tool_name == PLUGIN_TOOL:
         context['plugin_discoveries'] = discovery_grants(state.get('task_results'))
+        context['plugin_approval_node'] = state.get('plugin_approval_node', False)
     memory_lookup = task.retrieval_target == "memory"
     editor_lookup = task.retrieval_target == 'editor'
     label = spec.label

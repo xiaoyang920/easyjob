@@ -56,7 +56,8 @@ class PluginDatabaseGrantTests(TestCase):
         for role in ('agent', 'blog'):
             statements = run_verify(role)
             for table in grants.PLUGIN_TABLES:
-                key = 'owner_id' if table == 'agent_mcp_plugin_submitter' else 'plugin_id'
+                key = {'agent_mcp_plugin_submitter': 'owner_id', 'agent_skill_activation': 'skill_id',
+                       'agent_feishu_oauth_client': 'callback_hash'}.get(table, 'plugin_id')
                 self.assertIn(f'SELECT {key} FROM `easyjob`.`{table}` LIMIT 0', statements)
                 self.assertIn(f'UPDATE `easyjob`.`{table}` SET {key}={key} WHERE 1=0', statements)
             self.assertIn('SELECT credentials FROM `easyjob`.`agent_plugin_connection` LIMIT 0', statements)

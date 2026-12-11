@@ -1,9 +1,22 @@
+# syntax=docker/dockerfile:1
+FROM scratch AS lark-cli-amd64
+ADD --checksum=sha256:cd7363f731c9e5dd2becd909837922cffea8aad229d581a84eb13c6aa0ce6808 https://github.com/larksuite/cli/releases/download/v1.0.100/lark-cli-1.0.100-linux-amd64.tar.gz /lark-cli.tar.gz
+
+FROM scratch AS lark-cli-arm64
+ADD --checksum=sha256:166e95ffaec34f82123f50316480250329884c09e71a6f92313047e2c5c3fa5d https://github.com/larksuite/cli/releases/download/v1.0.100/lark-cli-1.0.100-linux-arm64.tar.gz /lark-cli.tar.gz
+
+FROM lark-cli-${TARGETARCH} AS lark-cli
+
 FROM python:3.12-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 ARG AGENT_REQUIREMENTS=requirements.txt
 COPY services/python-agent/requirements.txt services/python-agent/requirements-tracing.txt services/python-agent/requirements-gemini.txt ./
 RUN pip install --no-cache-dir -r "$AGENT_REQUIREMENTS" && pip check && useradd -u 10001 -m app
+RUN --mount=from=lark-cli,source=/lark-cli.tar.gz,target=/tmp/lark-cli.tar.gz \
+    install -d /usr/local/share/licenses/lark-cli \
+    && tar -xzf /tmp/lark-cli.tar.gz -C /usr/local/bin --no-same-owner lark-cli \
+    && tar -xzf /tmp/lark-cli.tar.gz -C /usr/local/share/licenses/lark-cli --no-same-owner LICENSE
 COPY services/python-agent/app ./app
 COPY services/python-agent/migrations ./migrations
 COPY deploy/bootstrap.py ./bootstrap.py

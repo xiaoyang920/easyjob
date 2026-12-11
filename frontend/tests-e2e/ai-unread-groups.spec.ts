@@ -39,8 +39,7 @@ async function setup(page: Page) {
       const frames = ['__CONV_ID__:101', '__RUN_ID__:live-run', '__INPUT_ID__:u-new',
         '__REPLY__:{"content":"这条回复已经在当前页面看过。"}', '__PROGRESS__:done', '[DONE]']
       return route.fulfill({ contentType: 'text/event-stream', body: frames.map(frame => `data:${frame}\n\n`).join('') })
-    } else if (path.endsWith('/notification/stream')) return route.fulfill({ contentType: 'text/event-stream', body: 'event: connected\ndata: ok\n\n' })
-    else if (path.endsWith('/unread-count')) data = 0
+    } else if (path.endsWith('/unread-count')) data = 0
     await route.fulfill({ json: { code: 200, data } })
   })
   await page.goto('/ai-chat?conversationId=101')

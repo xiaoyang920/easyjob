@@ -97,13 +97,8 @@ async def main():
             expect('password_change_revokes_previous_access',(await user.get('/api/agent/conversations',headers=auth(b))).status_code==401)
             expect('previous_password_rejected',(await user.post('/api/auth/login',json={'email':emails[1],'password':password})).status_code==401)
             response=await user.post('/api/auth/login',json={'email':emails[1],'password':newer});expect('new_password_login',response.status_code==200);b=response.json()['data']['token'];sids.add(jwt.decode(b,options={'verify_signature':False})['sid'])
-            async with user.stream('GET','/api/notification/stream',headers=auth(b)) as stream:
-                expect('notification_sse_connected',stream.status_code==200)
-                lines=stream.aiter_lines();await asyncio.wait_for(anext(lines),5)
-                response=await user.post('/api/auth/logout',headers={'X-Auth-Refresh':'1'});expect('logout_with_sse_connected',response.status_code==200)
-                async def drained():
-                    async for _ in lines:pass
-                await asyncio.wait_for(drained(),8);expect('logout_closes_notification_sse',True)
+            response=await user.post('/api/auth/logout',headers={'X-Auth-Refresh':'1'})
+            expect('logout_after_password_change',response.status_code==200)
             email=emails[1];code='654321';digest=hashlib.sha256(email.encode()).hexdigest()
             await redis.set('auth:v2:code:login:'+digest,hashlib.sha256((email+':'+code).encode()).hexdigest(),ex=600)
             response=await user.post('/api/auth/login-by-email',json={'email':email,'code':code})

@@ -51,12 +51,6 @@ spring:
               uri: lb:ws://easyjob-blog
               predicates:
                 - Path=/ws,/ws/**
-            - id: blog-notification-stream
-              uri: lb://easyjob-blog
-              metadata:
-                response-timeout: 330000
-              predicates:
-                - Path=/api/notification/stream
             - id: blog-api
               uri: lb://easyjob-blog
               predicates:

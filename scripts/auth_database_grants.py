@@ -3,7 +3,8 @@ import re
 import pymysql
 
 PLUGIN_TABLES = ('agent_plugin_connection', 'agent_mcp_plugin', 'agent_mcp_plugin_user',
-                 'agent_mcp_plugin_submission', 'agent_mcp_plugin_submitter')
+                 'agent_mcp_plugin_submission', 'agent_mcp_plugin_submitter', 'agent_skill_activation',
+                 'agent_feishu_oauth_client')
 
 
 def identifier(value):
@@ -139,7 +140,8 @@ def verify(connection, role, database=None, *, plugin_tables=()):
         for table in plugin_tables:
             target = (f'{identifier(database)}.' if database else '') + identifier(table)
             check = probe.execute if role == 'agent' else denied
-            key = 'owner_id' if table == 'agent_mcp_plugin_submitter' else 'plugin_id'
+            key = {'agent_mcp_plugin_submitter': 'owner_id', 'agent_skill_activation': 'skill_id',
+                   'agent_feishu_oauth_client': 'callback_hash'}.get(table, 'plugin_id')
             check(f'SELECT {key} FROM {target} LIMIT 0')
             check(f'UPDATE {target} SET {key}={key} WHERE 1=0')
             if table == 'agent_plugin_connection':

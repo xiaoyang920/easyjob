@@ -37,8 +37,6 @@ async function setup(page: Page, fail = false) {
       data = { records: [], total: 0, pages: 1 }
     else if (url.pathname.endsWith('/total-unread-count') || url.pathname.endsWith('/unread-count')) data = 0
     else if (url.pathname === '/api/agent/run-overview') data = { items: [], serverTime: new Date().toISOString() }
-    else if (url.pathname === '/api/notification/stream')
-      return route.fulfill({ contentType: 'text/event-stream', body: ': isolated test\n\n' })
     return route.fulfill({ json: { code: 200, status: 'success', data } })
   })
   return { identity, calls, submitted, feedCalls }

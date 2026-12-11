@@ -1,27 +1,22 @@
 package com.easyjob.controller;
 
-import com.easyjob.service.impl.NotificationServiceImpl;
-import com.easyjob.service.impl.SseEmitterService;
+import com.easyjob.service.NotificationService;
 import com.easyjob.utils.UserContext;
 import com.easyjob.vo.ResponseVO;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.web.bind.annotation.*;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/notification")
 public class NotificationController {
-    @Autowired
-    private NotificationServiceImpl notificationService;
-    @Autowired
-    private SseEmitterService sseEmitterService;
+    private final NotificationService notificationService;
 
-    /**
-     * 建立 SSE 连接（前端 EventSource 调用）
-     */
-    @GetMapping("/stream")
-    public SseEmitter stream() {
-        return sseEmitterService.connect(UserContext.getUserId());
+    public NotificationController(NotificationService notificationService) {
+        this.notificationService = notificationService;
     }
 
     /**
@@ -46,9 +41,9 @@ public class NotificationController {
     @GetMapping("/list")
     public ResponseVO<?> list(@RequestParam(defaultValue = "1") Integer page,
                               @RequestParam(defaultValue = "20") Integer size,
-                              @RequestParam(required=false) Integer type,
-                              @RequestParam(defaultValue="false") boolean unreadOnly) {
-        return ResponseVO.success(notificationService.getAll(UserContext.getUserId(), page, size,type,unreadOnly));
+                              @RequestParam(required = false) Integer type,
+                              @RequestParam(defaultValue = "false") boolean unreadOnly) {
+        return ResponseVO.success(notificationService.getAll(UserContext.getUserId(), page, size, type, unreadOnly));
     }
 
     /**

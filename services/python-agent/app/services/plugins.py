@@ -58,7 +58,7 @@ WEEKLY_REPORT_INSTRUCTIONS = (
     '仅在需要确认变更细节时查看对应 PR 文件。用已核验的 PR 链接支撑摘要，按主题归纳已交付变更，'
     '只从已读资料提取风险和待跟进事项。用户要求存为草稿时，走 EasyJob 的草稿写作和确认流程。'
 )
-PLUGIN_DIRECTORY = {'plugin_id': PLUGIN_ID, 'description': '读取 GitHub Issue、PR 和变更文件。',
+PLUGIN_DIRECTORY = {'plugin_id': PLUGIN_ID, 'name': 'GitHub 仓库资料', 'description': '读取 GitHub Issue、PR 和变更文件。',
                     'skill': WEEKLY_REPORT}
 VALIDATORS = {
     name: Draft202012Validator({
@@ -91,7 +91,7 @@ def discovery_grant(connection_version):
 
 def model_tool_details():
     details = {
-        'plugin_id': PLUGIN_ID, 'version': PLUGIN_VERSION,
+        'plugin_id': PLUGIN_ID, 'name': PLUGIN_DIRECTORY['name'], 'version': PLUGIN_VERSION,
         'skill': {**WEEKLY_REPORT, 'instructions': WEEKLY_REPORT_INSTRUCTIONS},
         'common_required': {key: ARGUMENTS['properties'][key] for key in ARGUMENTS['required']},
         'tools': [
@@ -125,8 +125,8 @@ def state_hash(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def binding(uid, version):
-    return f'{PLUGIN_ID}:{uid}:{version}'.encode()
+def binding(uid, version, plugin_id=PLUGIN_ID):
+    return f'{plugin_id}:{uid}:{version}'.encode()
 
 
 def keyring():
@@ -134,17 +134,20 @@ def keyring():
     return {key: base64.b64decode(value, validate=True) for key, value in keys.items()}
 
 
-def seal(uid, version, payload):
+def seal(uid, version, payload, *, plugin_id=PLUGIN_ID):
     key_id = settings.AGENT_PLUGIN_ACTIVE_KEY
+    key = keyring()[key_id]
+    if not 0 < len(key_id) <= 40 or len(key) != 32:
+        raise ValueError('Invalid plugin encryption key configuration')
     nonce = secrets.token_bytes(12)
-    return key_id, nonce + AESGCM(keyring()[key_id]).encrypt(
-        nonce, json.dumps(payload).encode(), binding(uid, version))
+    return key_id, nonce + AESGCM(key).encrypt(
+        nonce, json.dumps(payload).encode(), binding(uid, version, plugin_id))
 
 
-def unseal(uid, row):
+def unseal(uid, row, *, plugin_id=PLUGIN_ID):
     data = row['credentials']
     return json.loads(AESGCM(keyring()[row['key_id']]).decrypt(
-        data[:12], data[12:], binding(uid, row['connection_version'])))
+        data[:12], data[12:], binding(uid, row['connection_version'], plugin_id)))
 
 
 def configured():
@@ -302,6 +305,9 @@ async def exchange_token(grant):
 
 
 class PluginService:
+    plugin_id = PLUGIN_ID
+    provider_name = 'GitHub'
+
     def __init__(self, database=db, invoke=mcp_call):
         self.db = database
         self.invoke = invoke
@@ -312,7 +318,7 @@ class PluginService:
         return await self.db.fetch_one(
             '''SELECT *, refresh_until > UTC_TIMESTAMP(6) AS refresh_reserved
                FROM agent_plugin_connection WHERE user_id=:uid AND plugin_id=:plugin''' + suffix,
-            {'uid': uid, 'plugin': PLUGIN_ID})
+            {'uid': uid, 'plugin': self.plugin_id})
 
     async def catalog(self, uid):
         ready = configured()
@@ -320,7 +326,7 @@ class PluginService:
         return [{'id': PLUGIN_ID, 'version': PLUGIN_VERSION, 'name': 'GitHub 仓库资料',
                  'description': '读取已授权仓库的 Issue 和 PR。', 'available': ready,
                  'enabled': bool(row and row['enabled']), 'connected': bool(row and row['credentials']),
-                 'skill': WEEKLY_REPORT}]
+                 'skill': WEEKLY_REPORT, 'skillEnabled': bool(not row or row['skill_enabled'])}]
 
     async def enabled(self, uid, enabled):
         self.require_configuration()
@@ -328,8 +334,9 @@ class PluginService:
             """INSERT INTO agent_plugin_connection(user_id,plugin_id,enabled) VALUES(:uid,:plugin,:enabled)
                 ON DUPLICATE KEY UPDATE enabled=:enabled,
                 oauth_state_hash=IF(:enabled,oauth_state_hash,NULL),
-                oauth_verifier=IF(:enabled,oauth_verifier,NULL),oauth_expires_at=IF(:enabled,oauth_expires_at,NULL)""",
-            {'uid': uid, 'plugin': PLUGIN_ID, 'enabled': enabled})
+                oauth_verifier=IF(:enabled,oauth_verifier,NULL),oauth_expires_at=IF(:enabled,oauth_expires_at,NULL),
+                oauth_payload=IF(:enabled,oauth_payload,NULL)""",
+            {'uid': uid, 'plugin': self.plugin_id, 'enabled': enabled})
 
     @staticmethod
     def require_configuration():
@@ -339,19 +346,30 @@ class PluginService:
     async def begin(self, uid):
         self.require_configuration()
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(36)
+        target = await self.authorization_url(state, base64url(hashlib.sha256(verifier.encode()).digest()))
         async with self.db.transaction():
             row = await self.connection(uid, lock=True)
             if not row or not row['enabled']:
-                raise HTTPException(409, '请先启用 GitHub 插件')
+                raise HTTPException(409, f'请先启用 {self.provider_name} 连接器')
             await self.db.execute(
                 """UPDATE agent_plugin_connection SET oauth_state_hash=:state,oauth_verifier=:verifier,
                     oauth_expires_at=:expires WHERE user_id=:uid AND plugin_id=:plugin""",
-                {'uid': uid, 'plugin': PLUGIN_ID, 'state': state_hash(state), 'verifier': verifier,
+                {'uid': uid, 'plugin': self.plugin_id, 'state': state_hash(state), 'verifier': verifier,
                  'expires': utcnow() + timedelta(minutes=10)})
+        return target
+
+    async def authorization_url(self, state, challenge):
         query = urlencode({'client_id': settings.AGENT_GITHUB_CLIENT_ID, 'state': state,
                            'redirect_uri': settings.AGENT_GITHUB_CALLBACK_URL, 'code_challenge_method': 'S256',
-                           'code_challenge': base64url(hashlib.sha256(verifier.encode()).digest())})
+                           'code_challenge': challenge})
         return 'https://github.com/login/oauth/authorize?' + query
+
+    @property
+    def callback_url(self):
+        return settings.AGENT_GITHUB_CALLBACK_URL
+
+    async def oauth_exchange(self, grant):
+        return await exchange_token(grant)
 
     async def finish(self, uid, state, code):
         self.require_configuration()
@@ -361,43 +379,45 @@ class PluginService:
             if (not row or not row['enabled'] or not row['oauth_state_hash'] or not row['oauth_verifier']
                     or row['oauth_expires_at'] <= utcnow()
                     or not secrets.compare_digest(row['oauth_state_hash'], state_hash(state))):
-                raise HTTPException(409, 'GitHub 授权已失效，请重新连接')
+                raise HTTPException(409, f'{self.provider_name} 授权已失效，请重新连接')
             verifier = row['oauth_verifier']
             # Keep a one-time completion marker separate from the live connection version.
             await self.db.execute(
                 """UPDATE agent_plugin_connection SET oauth_state_hash=:attempt,
                     oauth_verifier=NULL,oauth_expires_at=NULL WHERE user_id=:uid AND plugin_id=:plugin""",
-                {'attempt': attempt, 'uid': uid, 'plugin': PLUGIN_ID})
-        credentials, expires = await exchange_token({
-            'code': code, 'code_verifier': verifier, 'redirect_uri': settings.AGENT_GITHUB_CALLBACK_URL})
-        key_id, encrypted = seal(uid, attempt, credentials)
+                {'attempt': attempt, 'uid': uid, 'plugin': self.plugin_id})
+        credentials, expires = await self.oauth_exchange({
+            'code': code, 'code_verifier': verifier, 'redirect_uri': self.callback_url})
+        key_id, encrypted = seal(uid, attempt, credentials, plugin_id=self.plugin_id)
         async with self.db.transaction():
             row = await self.connection(uid, lock=True)
             if not row or not row['enabled'] or row['oauth_state_hash'] != attempt:
-                raise HTTPException(409, 'GitHub 授权已结束，请重新连接')
+                raise HTTPException(409, f'{self.provider_name} 授权已结束，请重新连接')
             await self.db.execute(
                 """UPDATE agent_plugin_connection SET connection_version=:version,key_id=:key_id,
                     credentials=UNHEX(:credentials),expires_at=:expires,oauth_state_hash=NULL,
                     refresh_attempt=NULL,refresh_until=NULL
                     WHERE user_id=:uid AND plugin_id=:plugin""",
-                {'uid': uid, 'plugin': PLUGIN_ID, 'version': attempt, 'key_id': key_id,
+                {'uid': uid, 'plugin': self.plugin_id, 'version': attempt, 'key_id': key_id,
                  'credentials': encrypted.hex(), 'expires': expires})
 
     async def disconnect(self, uid):
         await self.db.execute(
             """UPDATE agent_plugin_connection SET connection_version=NULL,key_id=NULL,credentials=NULL,
-                expires_at=NULL,oauth_state_hash=NULL,oauth_verifier=NULL,oauth_expires_at=NULL,
+                expires_at=NULL,oauth_state_hash=NULL,oauth_verifier=NULL,oauth_expires_at=NULL,oauth_payload=NULL,
                 refresh_attempt=NULL,refresh_until=NULL
                 WHERE user_id=:uid AND plugin_id=:plugin""",
-            {'uid': uid, 'plugin': PLUGIN_ID})
+            {'uid': uid, 'plugin': self.plugin_id})
 
     async def model_catalog(self, uid, grants):
         row = await self.connection(uid) if uid and configured() else None
         if not row or not row['enabled'] or not row['credentials']:
             return {}
-        if discovery_grant(row['connection_version']) in grants:
-            return {'available_plugin_tools': [model_tool_details()]}
-        return {'available_plugins': [PLUGIN_DIRECTORY]}
+        expanded = discovery_grant(row['connection_version']) in grants
+        details = model_tool_details() if expanded else dict(PLUGIN_DIRECTORY)
+        if 'skill_enabled' in row.keys() and not row['skill_enabled']:
+            details.pop('skill', None)
+        return {'available_plugin_tools' if expanded else 'available_plugins': [details]}
 
     async def discover(self, context):
         result = {'citations': [], 'article_cards': []}
@@ -413,10 +433,14 @@ class PluginService:
                 'plugin_discovery': discovery_grant(row['connection_version'])}
 
     @staticmethod
-    def require_connection(row, grants=None):
+    def connection_grant(version):
+        return discovery_grant(version)
+
+    def require_connection(self, row, grants=None):
         if not row or not row['enabled'] or not row['credentials']:
-            raise HTTPException(409, 'GitHub 插件已停用或未连接')
-        if grants is not None and discovery_grant(row['connection_version']) not in grants:
+            raise HTTPException(409, f'{self.provider_name} 插件已停用或未连接')
+        if grants is not None and not any(all(grant.get(key) == value for key, value in
+                self.connection_grant(row['connection_version']).items()) for grant in grants):
             raise HTTPException(409, '请先载入当前连接的插件工具说明')
 
     @staticmethod
@@ -431,15 +455,15 @@ class PluginService:
             row = await self.connection(uid)
             self.require_connection(row, grants)
             if self.token_is_fresh(row):
-                return unseal(uid, row)['access_token'], row['connection_version']
+                return unseal(uid, row, plugin_id=self.plugin_id)['access_token'], row['connection_version']
             if not row['refresh_reserved']:
                 token = await self.refresh(uid, grants)
                 if token is not None:
                     return token
             elif row['refresh_attempt'] is None:
-                raise HTTPException(503, 'GitHub 续签暂不可用，请稍后重试')
+                raise HTTPException(503, f'{self.provider_name} 续签暂不可用，请稍后重试')
             if (remaining := deadline - loop.time()) <= 0:
-                raise HTTPException(503, 'GitHub 正在续签，请稍后重试')
+                raise HTTPException(503, f'{self.provider_name} 正在续签，请稍后重试')
             await asyncio.sleep(min(delay, remaining))
             delay = min(0.8, delay * 2)
 
@@ -450,13 +474,13 @@ class PluginService:
             self.require_connection(row, grants)
             if row['refresh_reserved']:
                 return None
-            credentials = unseal(uid, row)
+            credentials = unseal(uid, row, plugin_id=self.plugin_id)
             version = row['connection_version']
             if self.token_is_fresh(row):
                 return credentials['access_token'], version
             if not credentials.get('refresh_token'):
-                raise HTTPException(409, 'GitHub 授权已过期，请重新连接')
-            lease = {'uid': uid, 'plugin': PLUGIN_ID, 'version': version, 'attempt': attempt}
+                raise HTTPException(409, f'{self.provider_name} 授权已过期，请重新连接')
+            lease = {'uid': uid, 'plugin': self.plugin_id, 'version': version, 'attempt': attempt}
             await self.db.execute(
                 '''UPDATE agent_plugin_connection SET refresh_attempt=:attempt,
                     refresh_until=TIMESTAMPADD(SECOND,:lease_seconds,UTC_TIMESTAMP(6))
@@ -465,7 +489,7 @@ class PluginService:
 
         # Other requests use the same credential after this run ends. Let
         # the exchange and persistence finish even if this caller cancels.
-        task = asyncio.create_task(self.complete_refresh(lease, grants, credentials['refresh_token']))
+        task = asyncio.create_task(self.complete_refresh(lease, grants, credentials))
         self.refresh_tasks.add(task)
         task.add_done_callback(self.refresh_finished)
         return await asyncio.shield(task)
@@ -475,19 +499,21 @@ class PluginService:
         if not task.cancelled():
             task.exception()
 
-    async def complete_refresh(self, lease, grants, refresh_token):
+    async def refresh_credentials(self, current):
+        return await self.oauth_exchange({'grant_type': 'refresh_token', 'refresh_token': current['refresh_token']})
+
+    async def complete_refresh(self, lease, grants, credentials):
         uid, version, attempt = lease['uid'], lease['version'], lease['attempt']
         committed = False
         try:
-            updated, expires = await exchange_token(
-                {'grant_type': 'refresh_token', 'refresh_token': refresh_token})
-            updated['refresh_token'] = updated['refresh_token'] or refresh_token
-            key_id, encrypted = seal(uid, version, updated)
+            updated, expires = await self.refresh_credentials(credentials)
+            updated['refresh_token'] = updated['refresh_token'] or credentials['refresh_token']
+            key_id, encrypted = seal(uid, version, updated, plugin_id=self.plugin_id)
             async with self.db.transaction():
                 current = await self.connection(uid, lock=True)
                 if (not current or current['connection_version'] != version
                         or current['refresh_attempt'] != attempt or not current['refresh_reserved']):
-                    raise HTTPException(409, 'GitHub 连接已更改，请重新查询')
+                    raise HTTPException(409, f'{self.provider_name} 连接已更改，请重新查询')
                 await self.db.execute(
                     '''UPDATE agent_plugin_connection SET key_id=:key_id,credentials=UNHEX(:credentials),expires_at=:expires,
                         refresh_attempt=NULL,refresh_until=NULL
