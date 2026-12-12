@@ -13,6 +13,7 @@ from app.graph.nodes import writing_worker
 from app.graph.state_factory import create_initial_state
 from app.models.draft import DraftOutput
 from app.services import browser_control, main_tools
+from app.services.result_access import result_version
 from app.services.run_service import interrupt_payload
 from fakes import RUN_ID, repository
 from test_native_tool_loop import StreamingModel, tool
@@ -28,6 +29,50 @@ def response(name, call_id, args):
 
 
 class NativeWorkflowTests(IsolatedAsyncioTestCase):
+    async def test_draft_reaches_approval_after_an_empty_historical_read(self):
+        from test_editor_tools import snapshot
+
+        source_id = 'history_example'
+        source = {'status': 'succeeded', 'kind': 'search', 'actor': 'main', 'tool_name': 'search_knowledge',
+                  'result': '第一周完成接口联调。', 'citations': []}
+        directory = source | {'directory_key': 'public-directory-entry', 'source_version': result_version(source),
+                              'content_scope': 'index_only', 'result': ''}
+        state = workflow_state('参考上次资料写一份周报草稿', run_id=RUN_ID, execution_token='first',
+            conversation_id=11, native_workflows=['drafts'], editor_context=snapshot(),
+            public_source_index={source_id: directory})
+        discovery = next(schema for schema in native.tool_schemas(state) if schema['name'] == 'discover_workflow')
+        self.assertEqual(['delegation'], discovery['parameters']['properties']['workflow']['enum'])
+        model = StreamingModel(responses=[
+            response('discover_workflow', 'duplicate', {'workflow': 'drafts'}),
+            response('read_task_result', 'empty', {'source_task_id': source_id, 'queries': ['上线验收']}),
+            response('read_task_result', 'alias', {'source_task_id': 'native_2_0', 'queries': ['上线验收']}),
+            response('read_task_result', 'source', {'source_task_id': source_id, 'max_chars': 1000}),
+            response('create_article_draft', 'draft', {'instruction': '整理项目周报', 'depends_on': ['native_4_0']}),
+        ])
+        config = {'configurable': {'thread_id': 'draft-after-empty-read', 'execution_token': 'first'}}
+        draft = DraftOutput(title='项目周报', summary='阶段进展', content='第一周完成接口联调。')
+        with patch.object(native, 'get_llm', return_value=model), \
+                patch.object(native.public_sources, 'load', AsyncMock(return_value={source_id: source})) as load, \
+                patch.object(staged_runtime, 'run_repository', repository()), \
+                patch.object(writing_worker, 'generate_draft', AsyncMock(return_value=draft)) as generate, \
+                patch.object(writing_worker, 'save_approved_draft', AsyncMock()) as save:
+            graph = builder._build_graph().compile(checkpointer=InMemorySaver())
+            await graph.ainvoke(state, config)
+            approval = interrupt_payload(await graph.aget_state(config))
+        self.assertEqual('confirm_save_draft', approval['action'])
+        self.assertEqual(2, load.await_count)
+        generate.assert_awaited_once()
+        self.assertIn(source['result'], generate.await_args.args[0])
+        save.assert_not_awaited()
+        discovery_receipt = json.loads(model.requests[1][-1].content)
+        first_read = json.loads(model.requests[2][-1].content)
+        alias_read = json.loads(model.requests[3][-1].content)
+        self.assertEqual(native.WORKFLOW_ALREADY_LOADED, discovery_receipt['code'])
+        self.assertEqual('insufficient_evidence', first_read['status'])
+        self.assertEqual('blocked', alias_read['status'])
+        self.assertEqual(native.RESULT_READ_NO_CONTENT, alias_read['code'])
+        self.assertIn('原始来源 ID', alias_read['message'])
+
     async def test_draft_actions_wait_for_approval_and_keep_existing_version(self):
         doc = {'article_id': '42', 'revision_id': '5', 'lock_version': 3, 'title': '原文', 'summary': '',
                'content': '原文', 'content_type': 2, 'editable': True}

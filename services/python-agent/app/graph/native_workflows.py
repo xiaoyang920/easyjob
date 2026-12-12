@@ -37,14 +37,18 @@ def workflow_schemas(state):
         return []
     enabled = set(state.get('native_workflows') or ())
     tools = []
-    if enabled != set(WORKFLOW_NAMES):
-        tools.append((DISCOVER_WORKFLOW, '按需载入本人草稿或复杂任务委派的工具', DiscoverWorkflowArgs))
+    missing = [name for name in WORKFLOW_NAMES if name not in enabled]
+    if missing:
+        discovery = DiscoverWorkflowArgs.model_json_schema()
+        discovery['properties']['workflow']['enum'] = missing
+        tools.append({'name': DISCOVER_WORKFLOW, 'description': '按需载入尚未启用的流程工具', 'parameters': discovery})
     if 'drafts' in enabled and not state.get('business_complete'):
-        tools.append((WRITE_DRAFT, '生成或更新一篇草稿，核验后等待用户审批保存', CreateDraftArgs))
+        tools.append({'name': WRITE_DRAFT, 'description': '生成或更新一篇草稿，核验后等待用户审批保存',
+                      'parameters': CreateDraftArgs.model_json_schema()})
     if 'delegation' in enabled:
-        tools.append((DELEGATE, '委派有依赖的检索和分析任务，使用任务 ID 连接结果', DependencyPlan))
-    return [{'name': name, 'description': label, 'parameters': args.model_json_schema()}
-            for name, label, args in tools]
+        tools.append({'name': DELEGATE, 'description': '委派有依赖的检索和分析任务，使用任务 ID 连接结果',
+                      'parameters': DependencyPlan.model_json_schema()})
+    return tools
 
 
 def workflow_plan(state, call, round_number, view):

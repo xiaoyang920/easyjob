@@ -95,6 +95,8 @@ async def read_task_result(context):
                             inherited[cid] = {'reads': [*(existing.get('reads') or []), *(origin.get('reads') or [])]}
         payload = {'results': payloads} if batch else payloads[0]
         output = {**result(json.dumps(payload, ensure_ascii=False), list(citations.values())), 'result_reads': reads}
+        if not reads:
+            output['status'] = 'insufficient_evidence'
         if inherited:
             output['evidence_scope'] = inherited
         size = count_tokens(json.dumps(output, ensure_ascii=False))

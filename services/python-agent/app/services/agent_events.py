@@ -91,8 +91,11 @@ async def node_activity(state, node, status):
         "browser_reobserve": "重新读取任务页", "final_gate": "核对引用与来源"}
     if node not in labels:
         return
-    if node == 'final_gate' and state.get('browser_session_id'):
-        labels[node] = '完成本轮回复'
+    if node == 'final_gate':
+        if state.get('backend_boundary'):
+            labels[node] = '返回本轮处理状态'
+        elif state.get('browser_session_id'):
+            labels[node] = '完成本轮回复'
     if node == "main_agent":
         labels[node] = "整理草稿处理结果" if state.get("business_complete") else "根据结果决定下一步" if state.get("main_round") else "理解请求"
         state = {**state, "main_round": state.get("main_round", 0) + 1}
@@ -127,6 +130,8 @@ async def publish_task_result(task_id, result):
     if result.get('browser_outcome'):
         text = ('已暂停，等待你处理网页。' if result['browser_outcome'] == 'user_takeover'
                 else result['result'])
+    elif status == 'insufficient_evidence' and result.get('result_reads') == []:
+        text = '在指定范围内没有读到匹配片段。'
     elif status != 'succeeded':
         text = failure_notes.get(status, '这一步未完成。')
     elif 'result_reads' in result:

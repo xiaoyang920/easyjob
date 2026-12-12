@@ -56,7 +56,7 @@ class AgentState(TypedDict):
     native_messages: NotRequired[list[dict]]
     native_pending_calls: NotRequired[list[dict]]
     native_invalid_call: NotRequired[bool]
-    native_answer_correction: NotRequired[bool]
+    native_answer_correction: NotRequired[str | bool]
     restricted_capabilities: NotRequired[list[str]]
     execution_mode: str
     task_id: str

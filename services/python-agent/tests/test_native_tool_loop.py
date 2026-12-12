@@ -429,6 +429,55 @@ class NativeToolLoopTests(IsolatedAsyncioTestCase):
         self.assertIn('上一稿未通过', messages[1].content)
         self.assertNotIn('[999]', messages[1].content)
 
+    async def test_editor_answer_retries_rejected_text_without_streaming_it(self):
+        from test_editor_tools import snapshot
+
+        state = experiment('概括当前文稿', 'stream') | {'editor_context': snapshot()}
+        read = tool('read_editor', 'read', {'part': 'document'})
+        answer = '文稿围绕原来的正文展开。'
+        model = StreamingModel(responses=[
+            [AIMessageChunk(content='', tool_calls=[read])],
+            [AIMessageChunk(content='文稿引用见 [999]。')],
+            [AIMessageChunk(content='已保存草稿。')],
+            [AIMessageChunk(content=answer)],
+        ])
+        with patch.object(native, 'get_llm', return_value=model):
+            frames, result = await streamed_graph(state, DirectAnswerStream(min_interval=0))
+        self.assertEqual(answer, result['final_reply'])
+        self.assertFalse(result.get('backend_boundary'))
+        self.assertEqual(4, len(model.requests))
+        cite_retry = json.loads(model.requests[2][1].content)
+        execution_retry = json.loads(model.requests[3][1].content)
+        self.assertIn('引用校验', cite_retry['answer_correction'])
+        self.assertIn('执行事实校验', execution_retry['answer_correction'])
+        self.assertIn('原来的正文。', execution_retry['successful_tasks']['native_1_0']['result'])
+        self.assertNotIn('[999]', json.dumps(frames, ensure_ascii=False))
+        self.assertNotIn('已保存草稿', json.dumps(frames, ensure_ascii=False))
+
+    async def test_failed_editor_answers_report_generation_error_and_skip_citation_activity(self):
+        from app.services import agent_events
+        from test_editor_tools import snapshot
+
+        state = experiment('概括当前文稿', 'stream') | {'editor_context': snapshot()}
+        bad_citation = [AIMessageChunk(content='详见 [999]。')]
+        clipped = [AIMessageChunk(content='尚未写完', response_metadata={'finish_reason': 'length'})]
+        for drafts, reason in (
+                ([bad_citation, bad_citation], 'native_answer_invalid_reference'),
+                ([clipped], 'native_answer_incomplete')):
+            with self.subTest(reason=reason):
+                model = StreamingModel(responses=[bad_citation, *drafts])
+                with patch.object(native, 'get_llm', return_value=model), \
+                        patch.object(agent_events, 'publish_event', new_callable=AsyncMock) as publish:
+                    _, result = await streamed_graph(state, DirectAnswerStream(min_interval=0))
+                self.assertEqual(1 + len(drafts), len(model.requests))
+                self.assertEqual(reason, result['backend_boundary']['reason_code'])
+                events = [call.args[0] for call in publish.await_args_list if call.args[0]['kind'] == 'activity']
+                self.assertTrue(any(event['step'] == 'native_answer_node' and event['status'] == 'error'
+                                    for event in events))
+                self.assertNotIn('核对引用与来源', {event['label'] for event in events})
+                self.assertTrue(any(event['step'] == 'final_gate' and event['status'] == 'done'
+                                    and event['label'] == '返回本轮处理状态' for event in events))
+
     async def test_plugin_discovery_is_required_and_write_is_blocked_with_flag_enabled(self):
         from app.services.plugins import model_tool_details
         from app.config import settings

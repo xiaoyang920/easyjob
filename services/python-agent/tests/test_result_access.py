@@ -38,6 +38,7 @@ class ResultAccessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_keyword_is_literal_and_missing_match_cannot_be_evidence(self):
         output = await self.read({'s': evidence('plain text')}, {'source_task_id': 's', 'query': '.*'})
+        self.assertEqual('insufficient_evidence', output['status'])
         self.assertFalse(json.loads(output['result'])['matched'])
         self.assertEqual(output['result_reads'], [])
         self.assertEqual(output['citations'], [])

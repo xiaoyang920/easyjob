@@ -252,7 +252,8 @@ def guard_node(name, function):
                         **(state.get('task_results') or {}), **((output or {}).get('task_results') or {})}}
                     await run_repository.record_progress(run_id, executor_token(state), progress_snapshot(merged, name, 'succeeded'))
                 await run_repository.event(run_id, label, "succeeded", int((time.perf_counter()-started)*1000))
-            await node_activity(state, name, "done")
+            status = "error" if name == "native_answer_node" and output.get("backend_boundary") else "done"
+            await node_activity(state, name, status)
             return output
         except GraphInterrupt:
             if run_id:

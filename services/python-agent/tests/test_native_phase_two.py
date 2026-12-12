@@ -56,7 +56,9 @@ class NativePhaseTwoTests(IsolatedAsyncioTestCase):
         self.assertTrue(update['memory_changes_queued'])
         self.assertEqual('pending', update['memory_write_status'])
         self.assertEqual('blocked', json.loads(update['native_messages'][-1]['data']['content'])['status'])
-        self.assertIn('正在后台保存', native.delivery(state | update, '我已经记住了。', {})['final_reply'])
+        answer, reason = native.delivery(state | update, '我已经记住了。', {})
+        self.assertIsNone(reason)
+        self.assertIn('正在后台保存', answer['final_reply'])
 
     async def test_memory_contract_distinguishes_text_topics_and_correction_replies(self):
         quote = '请记住我喜欢简短回答并长期关注 Java 和 Redis'
