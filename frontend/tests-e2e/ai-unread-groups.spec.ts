@@ -81,3 +81,43 @@ test('the global task panel identifies which conversation category each update b
   await expect(page.locator('.ai-run-menu a').filter({ hasText: '草稿写作讨论' }).locator('.ai-run-category')).toHaveText('草稿写作')
   await expect(page.locator('.ai-run-menu a').filter({ hasText: '后台普通聊天' }).locator('.ai-run-category')).toHaveText('普通聊天')
 })
+
+test('a fresh desktop session can open completed runs and refresh the conversation list after a phone run', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('token', `qa.${btoa(JSON.stringify({ sub: '7', exp: Math.floor(Date.now() / 1000) + 3600 }))}.test`)
+    localStorage.setItem('userId', '7')
+  })
+  const phoneConversation = { conversationId: '403', title: '在手机上问的问题' }
+  const updatedAt = '2026-11-21T04:00:00.000Z'
+  const earlier = { runId: 'r402', conversationId: '402', title: null, scope: 'general', status: 'cancelled', updatedAt }
+  const phoneRun = { runId: 'r403', ...phoneConversation, scope: 'general', status: 'succeeded', updatedAt }
+  let phoneVisibleInLibrary = false
+  await page.routeWebSocket('**/ws/**', () => {})
+  await page.route('**/api/**', async route => {
+    const url = new URL(route.request().url())
+    const path = url.pathname
+    let data: unknown = []
+    if (path.endsWith('/agent/run-overview')) data = { items: [phoneRun, earlier], serverTime: new Date().toISOString() }
+    else if (path.endsWith('/agent/library')) {
+      const rows = phoneVisibleInLibrary && url.searchParams.get('scope') === 'general' ? [phoneConversation] : []
+      data = { rows, total: rows.length }
+    } else if (path.endsWith('/conversations/403')) data = phoneConversation
+    else if (path.endsWith('/messages')) data = [{ messageId: '900', role: 'assistant', content: '这是手机上生成的回答。' }]
+    else if (path.endsWith('/questions')) data = { items: [], hasMore: false }
+    else if (path.endsWith('/run')) data = null
+    await route.fulfill({ json: { code: 200, data } })
+  })
+  await page.goto('/ai-chat')
+  await expect(page.getByText('开启新对话，聊聊你的想法')).toBeVisible()
+  await expect(page.locator('.conversation-group-updates')).toHaveCount(0)
+  await page.getByText('最近运行', { exact: true }).click()
+  const history = page.locator('.recent-ai-runs')
+  await expect(history.getByRole('link', { name: /在手机上问的问题.*已完成/ })).toBeVisible()
+  await expect(history.getByRole('link', { name: /未命名对话.*已停止/ })).toBeVisible()
+
+  phoneVisibleInLibrary = true
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.locator('.conversation-item')).toContainText(phoneConversation.title)
+  await history.getByRole('link', { name: /在手机上问的问题/ }).click()
+  await expect(page.locator('.message-list')).toContainText('这是手机上生成的回答。')
+})

@@ -8,7 +8,7 @@
       <div class="ai-run-heading">对话动态<button aria-label="收起对话动态" @click="open = false">×</button></div>
       <p v-if="aiRunConnection === 'reconnecting'" role="status">暂时无法同步，正在重新连接…</p>
       <RouterLink v-for="item in aiRunItems" :key="item.runId" :to="{ path: '/ai-chat', query: { conversationId: item.conversationId } }" @click="open = false">
-        <span>{{ item.title }}</span><small><span class="ai-run-category">{{ runCategory(item) }}</span>{{ runLabel(item) }} ↗</small>
+        <span>{{ item.title || '未命名对话' }}</span><small><span class="ai-run-category">{{ runCategory(item) }}</span>{{ runLabel(item) }} ↗</small>
       </RouterLink>
     </div>
   </aside>

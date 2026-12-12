@@ -797,7 +797,14 @@ function conversationBusy(id: string) {
 const libraryPages: Record<ConversationScope,number> = { general: 1, article: 1, writing: 1 }
 let libraryGeneration = 0
 let librarySearchTimer: ReturnType<typeof setTimeout> | undefined
-watch(libraryKeyword, () => { libraryGeneration++;clearTimeout(librarySearchTimer);librarySearchTimer=setTimeout(()=>void loadConversations(),300) })
+watch(libraryKeyword, () => {
+  libraryGeneration++
+  clearTimeout(librarySearchTimer)
+  librarySearchTimer = setTimeout(() => {
+    librarySearchTimer = undefined
+    void loadConversations()
+  }, 300)
+})
 async function loadConversations() {
   if (props.embedded) return
   const generation=++libraryGeneration
@@ -823,6 +830,12 @@ async function loadMoreConversations(scope:ConversationScope) {
     libraryPages[scope]=page;hasMoreByScope.value[scope]=r.data.total>page*20
   }catch{if(generation===libraryGeneration)ElMessage.error('加载更多对话失败')}
   finally{loadingMoreConversations.value=false}
+}
+function refreshConversationLibrary() {
+  if (!mounted || props.embedded || !localStorage.getItem('token') || document.visibilityState !== 'visible'
+    || loadingConversations.value || loadingMoreConversations.value || librarySearchTimer
+    || Object.values(libraryPages).some(page => page > 1)) return
+  void loadConversations()
 }
 async function editConversation(conv:any,edit:Record<string,unknown>){
   const id=String(conv.conversationId)
@@ -1875,7 +1888,9 @@ onMounted(async () => {
   mounted = true
   eventBus.on(EVENT_AUTH_EXPIRED, handleAuthExpired)
   window.addEventListener('resize', handleResize)
+  window.addEventListener('focus', refreshConversationLibrary)
   document.addEventListener('visibilitychange', syncViewedConversation)
+  document.addEventListener('visibilitychange', refreshConversationLibrary)
   if (!localStorage.getItem('token')) {
     requestLogin()
     return
@@ -1941,8 +1956,10 @@ onUnmounted(() => {
   releaseChatSessions(sessions.values())
   setViewedAiConversation(null)
   document.removeEventListener('visibilitychange', syncViewedConversation)
+  document.removeEventListener('visibilitychange', refreshConversationLibrary)
   eventBus.off(EVENT_AUTH_EXPIRED, handleAuthExpired)
   window.removeEventListener('resize', handleResize)
+  window.removeEventListener('focus', refreshConversationLibrary)
 })
 </script>
 

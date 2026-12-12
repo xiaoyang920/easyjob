@@ -16,6 +16,20 @@
       <button v-if="keyword" class="conversation-search-clear" aria-label="清空对话搜索" @click="keyword = ''">×</button>
     </div>
     <div class="conversation-list" @scroll="handleConversationScroll">
+      <details class="recent-ai-runs" @toggle="refreshOpenedRuns">
+        <summary>最近运行</summary>
+        <p v-if="aiRunConnection === 'reconnecting'" role="status">暂时无法同步运行记录，正在重试…</p>
+        <p v-else-if="!aiRunSynced" role="status">正在同步运行记录…</p>
+        <p v-else-if="!recentAiRuns.length">暂无运行记录</p>
+        <ul v-if="recentAiRuns.length">
+          <li v-for="run in recentAiRuns" :key="run.runId">
+            <RouterLink :to="{ path: '/ai-chat', query: { conversationId: run.conversationId } }">
+              <span>{{ run.title || '未命名对话' }}</span>
+              <small>{{ runCategory(run) }} · {{ runStatusLabel(run) }}</small>
+            </RouterLink>
+          </li>
+        </ul>
+      </details>
       <section v-for="group in groups" :key="group.scope" class="conversation-group">
         <button class="conversation-group-toggle" @click="emit('toggle-group', group.scope)" :aria-expanded="group.open">
           <span class="conversation-group-title">{{ group.title }}<span v-if="group.updates" class="conversation-group-updates" :aria-label="`${group.updates} 条未读更新`">{{ group.updates }} 条更新</span></span><svg :class="{ expanded: group.open }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
@@ -54,7 +68,9 @@
 
 <script setup lang="ts">
 import AiConversationItem from '@/components/AiConversationItem.vue'
+import { aiRunConnection, aiRunSynced, recentAiRuns, refreshAiRuns } from '@/utils/aiRuns'
 import type { ConversationScope, ConversationSource } from '@/utils/conversationScope'
+import { runCategory, runStatusLabel } from '@/utils/runOverview'
 
 interface ConversationEntry extends ConversationSource {
   conversationId: string
@@ -95,6 +111,10 @@ const emit = defineEmits<{
   rename: [conversation: ConversationEntry]
   delete: [conversation: ConversationEntry]
 }>()
+
+function refreshOpenedRuns(event: Event) {
+  if ((event.currentTarget as HTMLDetailsElement).open) void refreshAiRuns()
+}
 
 function handleConversationScroll(event: Event) {
   const list = event.currentTarget as HTMLElement
@@ -170,6 +190,15 @@ function formatTime(timeStr?: string): string {
   overflow-y: auto;
   padding: 12px;
 }
+
+.recent-ai-runs { margin-bottom: 8px; }
+.recent-ai-runs summary { padding: 8px 12px; cursor: pointer; font-weight: 600; }
+.recent-ai-runs p { margin: 6px 12px; font-size: 12px; color: var(--ej-muted); }
+.recent-ai-runs ul { max-height: 230px; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 0; list-style: none; }
+.recent-ai-runs a { display: grid; gap: 3px; padding: 7px 12px; color: var(--ej-ink); text-decoration: none; border-radius: 8px; }
+.recent-ai-runs a:hover { background: var(--ej-canvas); }
+.recent-ai-runs a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-ai-runs small { color: var(--ej-muted); }
 
 .conversation-item {
   display: flex;

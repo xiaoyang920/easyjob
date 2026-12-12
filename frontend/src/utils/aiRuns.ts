@@ -4,7 +4,9 @@ import { eventBus, EVENT_AUTH_CHANGED, EVENT_AUTH_EXPIRED } from './eventBus'
 import { mergeRunOverview, readReceiptMatches, runLabel, validRun, type RunReadReceipt, type RunSnapshot, type RunStatus, type RunSummary } from './runOverview'
 
 const snapshot = shallowRef<RunSnapshot>({ items: [], syncedAt: '' })
-export const aiRunItems = computed(() => snapshot.value.items.filter(item => runLabel(item)))
+export const recentAiRuns = computed(() => snapshot.value.items)
+export const aiRunSynced = computed(() => !!snapshot.value.syncedAt)
+export const aiRunItems = computed(() => recentAiRuns.value.filter(item => runLabel(item)))
 export const aiRunCount = computed(() => aiRunItems.value.length)
 export const aiRunConnection = shallowRef<'online' | 'reconnecting'>('online')
 let owner = '', epoch = 0, started = false, timer: ReturnType<typeof setTimeout> | undefined
