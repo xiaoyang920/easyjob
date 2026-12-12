@@ -97,7 +97,7 @@ class PublicSources:
                 await self.db.execute_many(UPSERT, [identity | entry for entry in entries])
 
     async def directory(self, cid, uid, current_run):
-        rows = await self.db.fetch_all('''SELECT s.source_key,s.run_id,s.observed_at,s.directory_json
+        rows = await self.db.fetch_all('''SELECT s.source_key,s.run_id,s.task_id,s.observed_at,s.directory_json
             FROM agent_public_source s JOIN ai_conversation c ON c.conversation_id=s.conversation_id
             WHERE s.conversation_id=:cid AND s.user_id=:uid AND c.user_id=:uid AND c.status=1
                 AND s.run_id<>:rid AND (s.expires_at IS NULL OR s.expires_at>UTC_TIMESTAMP(6))
@@ -111,7 +111,8 @@ class PublicSources:
             if result_summary.mode(cid) != 'off' and stored.get(result_summary.HINTS):
                 directory[result_summary.HINTS] = stored[result_summary.HINTS]
             result[directory['task_id']] = {**directory, 'directory_key': item['source_key'],
-                'previous_run_id': item['run_id'], 'source_run_updated_at': instant(item['observed_at']).isoformat() + 'Z'}
+                'original_task_id': item.get('task_id'), 'previous_run_id': item['run_id'],
+                'source_run_updated_at': instant(item['observed_at']).isoformat() + 'Z'}
         return result
 
     async def load(self, cid, uid, directories):

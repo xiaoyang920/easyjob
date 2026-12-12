@@ -19,7 +19,7 @@ from app.graph import main_agent as main
 from app.graph.action_runtime import execute_tool_node, failed_result, observe
 from app.graph.native_browser import BROWSER_TASK, BrowserTaskArgs, start_browser_task
 from app.graph.native_workflows import (DISCOVER_WORKFLOW, READ_DRAFT, LONG_WORKFLOW_TOOLS,
-    WRITE_DRAFT, DiscoverWorkflowArgs, workflow_plan, workflow_schemas)
+    WRITE_DRAFT, DraftDependencyUnavailable, DiscoverWorkflowArgs, workflow_plan, workflow_schemas)
 from app.graph.staged_plan import ExecutionPlan, ExecutionTask
 from app.graph.staged_runtime import assert_run, executor_token, invalid_references, task_context, used_evidence
 from app.models.main_tool import tool_call_adapter, task_fields
@@ -62,6 +62,7 @@ READ_EDITOR = 'read_editor'
 LOAD_SKILL = 'load_skill'
 PROPOSE_EDITOR_EDITS = 'propose_editor_edits'
 EDITOR_RESULT_ALREADY_LOADED = 'editor_result_already_loaded'
+DRAFT_READ_REQUIRED = 'draft_read_required'
 WORKFLOW_ALREADY_LOADED = 'workflow_already_loaded'
 RESULT_READ_NO_CONTENT = 'result_read_no_content'
 EMPTY_READ_HINT = '未读取到正文。需要这份资料时，用原始来源 ID 按字符范围或章节读取。'
@@ -326,7 +327,7 @@ def render_request(state, answering, visual=None):
         if not answering and state.get('public_source_index'):
             payload['public_source_index'] = {
                 tid: {key: value for key, value in result_summary.baseline(source).items()
-                      if key not in ('directory_key', 'previous_run_id')}
+                      if key not in ('directory_key', 'previous_run_id', 'original_task_id')}
                 for tid, source in state['public_source_index'].items()
             }
         if state.get('native_browser_summary'):
@@ -336,7 +337,7 @@ def render_request(state, answering, visual=None):
             if 'drafts' in (state.get('native_workflows') or ()) and not state.get('business_complete'):
                 payload['draft_workflow'] = {
                     'status': 'ready', 'next_tool': WRITE_DRAFT,
-                    'notice': '草稿工具已载入。已有写作内容时，直接调用 create_article_draft 进入保存确认。',
+                    'notice': '草稿工具已载入。沿用历史资料先从 public_source_index 回读正文，再用本轮回读任务号调用 create_article_draft。',
                 }
             if state.get('native_draft_retry'):
                 payload['draft_retry_notice'] = '上一轮只返回了聊天正文，草稿尚未生成。能交付时请调用草稿工具。'
@@ -356,6 +357,8 @@ def render_request(state, answering, visual=None):
         if answering and state.get('correction_count', 0) >= MAX_FAILED_TOOL_BATCHES:
             payload['tool_retry_limit'] = '连续两批工具未取得新结果。使用已取得的资料，并明确说明未完成的查询和原因。'
         previous = (state.get('previous_run') or {}).get('reusable_results', {})
+        if not previous and set(payload['previous_run']) <= {'run_id', 'reusable_results'}:
+            payload['previous_run'] = {}
         if previous:
             payload['previous_run']['reusable_results'] = {
                 tid: result_directory(tid, result, 0) for tid, result in previous.items()}
@@ -546,6 +549,9 @@ async def native_main_node(state):
                 return updates | plan | {'main_action': action, 'native_workflow_call': call,
                     'native_messages': [*state.get('native_messages', []),
                                         message_to_dict(message_chunk_to_message(response))]}
+        except DraftDependencyUnavailable as error:
+            # Keep the provider transcript intact. Only the internal pending call carries the redirect.
+            calls = [dict(call, draft_read_required=error.missing)]
         except (ValueError, ContextBudgetExceeded):
             pass  # Tell the model how to correct this call through the normal blocked-tool path.
     if (len(calls) == 1 and calls[0]['name'] == BROWSER_HANDOFF and calls[0]['args'] == {}
@@ -745,6 +751,33 @@ def standalone_skill_ids(state):
     return allowed, loaded
 
 
+def draft_read_redirect(state, missing):
+    index = state.get('public_source_index') or {}
+    previous = (state.get('previous_run') or {}).get('run_id')
+    reads = []
+    for dep in missing:
+        tid = dep
+        if dep not in index and dep not in (state.get('task_results') or {}):
+            matches = [key for key, ref in index.items() if previous and ref.get('previous_run_id') == previous
+                       and ref.get('original_task_id') == dep]
+            if len(matches) != 1:
+                continue
+            tid = matches[0]
+        args = {'source_task_id': tid}
+        try:
+            prepare_task(state, 'read_task_result', args, 'draft_read_check')
+        except WebReadOptInRequired:
+            args['allow_web'] = True
+        except (PermissionError, ValueError, TypeError):
+            continue
+        if args not in reads:
+            reads.append(args)
+    return {'status': 'blocked', 'code': DRAFT_READ_REQUIRED, 'suggested_reads': reads,
+            'message': '草稿流程已载入，但依赖正文尚未载入。按 suggested_reads 分别调用 read_task_result，'
+                       '缺少可用项时按来源限制重新检索。再单独调用 create_article_draft，'
+                       'depends_on 只填本轮成功读取返回的 task_id，不能填旧任务号或目录号。'}
+
+
 async def native_execute_tools(state):
     calls = state.get('native_pending_calls', [])
     results, replies, imported, memory_update, editor_update = {}, {}, {}, {}, {}
@@ -819,6 +852,9 @@ async def native_execute_tools(state):
                 replies[call['id']] = {'status': 'succeeded', 'message': '下一轮可使用已载入的工具。'}
             except ValueError:
                 replies[call['id']] = {'status': 'blocked', 'message': '请选择一个尚未载入的流程。'}
+            continue
+        if call['name'] == WRITE_DRAFT and call.get('draft_read_required'):
+            replies[call['id']] = draft_read_redirect(state, call['draft_read_required'])
             continue
         if call['name'] in LONG_WORKFLOW_TOOLS:
             message = '请先载入对应流程，再单独调用。检查依赖任务正文、草稿版本和任务范围。'
@@ -928,6 +964,8 @@ async def native_execute_tools(state):
                 replies[call_id]['message'] += (
                     '草稿工具已载入。关键词按原文连续匹配，改用原始来源 ID 去掉关键词读取，'
                     '或按目录中的 citation_id 回读。只有成功载入正文的任务才能作为草稿依赖。')
+        if task.tool_name in RESULT_READS and state.get('native_draft_request') and result.get('result_reads') and result['status'] == 'succeeded':
+            replies[call_id]['message'] = f'已回读正文。用于草稿时，将 {task.task_id} 填入 create_article_draft 的 depends_on。'
         if task.tool_name == READ_EDITOR and current_editor_result(state, result):
             replies[call_id].update(editor_part=result['editor_part'], message=editor_result_hint(state, task.task_id))
         if result['status'] == 'succeeded':
@@ -962,7 +1000,7 @@ async def native_execute_tools(state):
     elif blocked and not results:
         # Let Main act on each specific redirect once before applying the failure cap.
         code = blocked[0].get('code')
-        first_redirect = (code in (EDITOR_RESULT_ALREADY_LOADED, RESULT_READ_NO_CONTENT, WORKFLOW_ALREADY_LOADED)
+        first_redirect = (code in (EDITOR_RESULT_ALREADY_LOADED, RESULT_READ_NO_CONTENT, WORKFLOW_ALREADY_LOADED, DRAFT_READ_REQUIRED)
                           and all(item.get('code') == code for item in blocked)
                           and not any(item.get('code') == code for entry in state.get('observations', ())
                                       for item in entry.get('blocked_tools', ())))

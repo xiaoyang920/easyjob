@@ -146,6 +146,56 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
             self.assertEqual('', requested_draft(message, history, {}))
         self.assertEqual('', requested_draft('你去试试啊', history, {'saved_draft_id': '42'}))
 
+    async def test_previous_web_task_then_directory_redirect_to_real_read_before_draft(self):
+        from app.services.run_history import RunHistory
+
+        row = SimpleNamespace(_mapping={'status': 'succeeded', 'run_id': 'prev', 'result_json': {}})
+        previous, reusable = await RunHistory(SimpleNamespace(fetch_one=AsyncMock(return_value=row))).previous(
+            11, 7, RUN_ID, summary_only=True)
+        self.assertEqual({}, reusable)
+        key = 'history_' + 'a' * 32
+        source = {'status': 'succeeded', 'kind': 'search', 'actor': 'main', 'tool_name': 'web_search',
+                  'result': '齐鲁工业大学学校简介', 'citations': [
+                      {'id': 'native_1_1:web1', 'url': 'https://example.org/', 'title': '学校简介'}]}
+        directory = source | {'directory_key': 'school', 'source_version': result_version(source),
+                              'original_task_id': 'native_1_1', 'previous_run_id': 'prev',
+                              'content_scope': 'index_only', 'result': ''}
+        state = workflow_state('写成草稿', run_id=RUN_ID, execution_token='first', conversation_id=11,
+            native_workflows=['drafts'], native_draft_request='写成草稿', previous_run=previous,
+            public_source_index={key: directory})
+        def draft_call(dep, cid):
+            return response('create_article_draft', cid, {'instruction': '介绍齐鲁工业大学',
+                            'depends_on': [dep], 'requires_evidence': True})
+        read = {'source_task_id': key, 'allow_web': True}
+        model = StreamingModel(responses=[draft_call('native_1_1', 'old'), draft_call(key, 'index'),
+            response('read_task_result', 'read', read), draft_call('native_3_0', 'draft')])
+        config = {'configurable': {'thread_id': 'school-web', 'execution_token': 'first'}}
+        draft = DraftOutput(title='学校介绍', summary='简介', content=source['result'] + '[native_1_1:web1]')
+        with (patch.object(native.settings, 'AGENT_WEB_SEARCH_ENABLED', True),
+              patch('app.services.grounding.review_text', AsyncMock(return_value=[])) as review,
+              patch.object(native, 'get_llm', return_value=model),
+              patch.object(native.public_sources, 'load', AsyncMock(return_value={key: source})) as load,
+              patch.object(staged_runtime, 'run_repository', repository()),
+              patch.object(writing_worker, 'generate_draft', AsyncMock(return_value=draft)) as generate,
+              patch.object(writing_worker, 'save_approved_draft', AsyncMock()) as save):
+            denied = state | {'restricted_capabilities': ['web_search']}
+            self.assertEqual([], native.draft_read_redirect(denied, [key])['suggested_reads'])
+            unrelated = state | {'previous_run': {'run_id': 'other'}}
+            self.assertEqual([], native.draft_read_redirect(unrelated, ['native_1_1'])['suggested_reads'])
+            graph = builder._build_graph().compile(checkpointer=InMemorySaver())
+            await graph.ainvoke(state, config)
+            approval = interrupt_payload(await graph.aget_state(config))
+        for request in model.requests[1:3]:
+            receipt = json.loads(tool_receipts(request)[-1].content)
+            self.assertEqual([read], receipt['suggested_reads'])
+        self.assertIn('native_3_0', json.loads(tool_receipts(model.requests[3])[-1].content)['message'])
+        self.assertEqual('confirm_save_draft', approval['action'])
+        review.assert_awaited_once()
+        self.assertIn('native_1_1:web1', generate.await_args.args[0])
+        load.assert_awaited_once()
+        generate.assert_awaited_once()
+        save.assert_not_awaited()
+
     async def test_empty_batch_then_duplicate_can_recover_without_using_empty_evidence(self):
         source_id = 'history_school'
         source = {'status': 'succeeded', 'kind': 'search', 'actor': 'main', 'tool_name': 'search_knowledge',

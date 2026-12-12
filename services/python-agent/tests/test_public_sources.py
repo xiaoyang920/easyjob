@@ -28,7 +28,7 @@ def public_result(**extra):
 
 def stored_directory(source):
     entry = source_entry('read', source, STAMP)
-    return entry, row(source_key=entry['key'], run_id=OLD_RUN, observed_at=STAMP, directory_json=entry['directory'])
+    return entry, row(source_key=entry['key'], run_id=OLD_RUN, task_id='read', observed_at=STAMP, directory_json=entry['directory'])
 
 
 class PublicSourceTests(IsolatedAsyncioTestCase):
@@ -65,6 +65,7 @@ class PublicSourceTests(IsolatedAsyncioTestCase):
         self.assertIn('ORDER BY s.observed_at DESC,s.source_key ASC LIMIT :limit', sql)
         self.assertEqual({'cid': 11, 'uid': 7, 'rid': RUN_ID, 'limit': 8}, params)
         ref = next(iter(directory.values()))
+        self.assertEqual('read', ref['original_task_id'])
         self.assertEqual('', ref['result'])
         self.assertEqual('第三节', ref['sections'][0]['title'])
         self.assertEqual(entry['version'], ref['source_version'])

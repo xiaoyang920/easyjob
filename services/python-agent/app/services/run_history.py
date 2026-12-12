@@ -264,6 +264,9 @@ class RunHistory:
         run = dict(row._mapping)
         meta = decode(run.get('result_json'))
         if run['status'] not in TERMINAL and not run.get('draft_article_id') and not incomplete_delivery(meta):
+            # Keep only the immediate turn identity for disambiguating old task IDs.
+            if summary_only and run['status'] == 'succeeded':
+                return {'run_id': run['run_id']}, {}
             return {}, {}
         progress = meta.get('progress') or {}
         summary = {'run_id': run['run_id'], 'status': run['status'], 'node': progress.get('node') or meta.get('recovery_node'),

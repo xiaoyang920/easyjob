@@ -69,7 +69,7 @@ class CreateDraftArgs(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     instruction: str = Field(min_length=1, max_length=4000, description='写作目标、拟定标题、风格与用户要求。')
     depends_on: list[str] = Field(default_factory=list, max_length=8,
-        description='基于指定资料、站内或网页内容写作时，先读取实际正文，再填本轮已完成的资料任务 ID。')
+        description='基于指定资料、站内或网页内容写作时，先读取实际正文，填本轮成功回读返回的 task_id。禁止填上轮任务号、history_ 目录号或引用编号。')
     required_skills: list[str] = Field(default_factory=list, max_length=4)
     requires_evidence: bool = Field(default=False, description='基于指定资料或检索结果写作时设为 true。')
     draft_source_task_id: str | None = Field(default=None, pattern=r'^[a-z][a-z0-9_]{0,39}$',
@@ -98,6 +98,12 @@ def workflow_schemas(state):
     return tools
 
 
+class DraftDependencyUnavailable(ValueError):
+    def __init__(self, missing):
+        super().__init__('请先读取依赖资料的正文。')
+        self.missing = missing
+
+
 def workflow_plan(state, call, round_number, view):
     enabled = state.get('native_workflows') or ()
     if call['name'] == WRITE_DRAFT:
@@ -116,8 +122,11 @@ def workflow_plan(state, call, round_number, view):
     # Whole dependencies are passed to workers. Keep index-only observations out
     # until explicitly re-read into a narrower result.
     task_ids = {task.task_id for task in tasks}
-    if any(dep not in task_ids and (dep not in view or view[dep].get('content_scope') in ('index_only', 'shared_result'))
-           for task in tasks for dep in task.depends_on):
+    missing = [dep for task in tasks for dep in task.depends_on if dep not in task_ids and
+               (dep not in view or view[dep].get('content_scope') in ('index_only', 'shared_result'))]
+    if missing:
+        if action == 'write_draft':
+            raise DraftDependencyUnavailable(missing)
         raise ValueError('请先读取依赖资料的正文。')
     if action == 'write_draft':
         # Use the same full-draft version and evidence checks as the worker.
