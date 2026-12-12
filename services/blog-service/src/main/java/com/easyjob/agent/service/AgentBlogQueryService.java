@@ -23,6 +23,7 @@ public class AgentBlogQueryService {
         return switch(q.getKind()) {
             case "writing_metadata" -> q.getIdsCount()==0?List.of():store.writingMetadata(q.getIdentity().getUserId(),q.getIdsList());
             case "user_sources" -> q.getIdsCount()==0?List.of():store.userSources(q.getIdsList());
+            case "published_versions" -> q.getIdsCount()==0?List.of():store.publishedVersions(q.getIdsList());
             case "published" -> q.getIdsCount()==0?List.of():store.published(q.getIdsList());
             case "tags" -> q.getNamesCount()==0?List.of():store.tags(q.getNamesList());
             case "categories" -> q.getNamesCount()==0?List.of():store.categories(q.getNamesList());

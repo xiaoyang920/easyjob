@@ -6,6 +6,7 @@ import java.util.*;
 
 @Mapper
 public interface AgentBlogQueryMapper {
+    List<Map<String,Object>> publishedVersions(@Param("ids") List<Long> ids);
     List<Map<String,Object>> published(@Param("ids") List<Long> ids);
     List<Map<String,Object>> writingMetadata(@Param("uid") long uid, @Param("ids") List<Long> ids);
     List<Map<String,Object>> userSources(@Param("ids") List<Long> ids);

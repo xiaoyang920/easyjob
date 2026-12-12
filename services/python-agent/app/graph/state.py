@@ -50,6 +50,7 @@ class AgentState(TypedDict):
     native_draft_request: NotRequired[str]
     native_draft_retry: NotRequired[bool]
     loaded_standalone_skill_ids: NotRequired[list[str]]
+    directory_verified_by: NotRequired[str]
     public_source_index: NotRequired[dict[str, dict]]
     native_workflow_call: NotRequired[dict | None]
     native_browser_task: NotRequired[dict | None]

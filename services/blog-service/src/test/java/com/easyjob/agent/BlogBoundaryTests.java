@@ -34,6 +34,17 @@ class BlogBoundaryTests {
         assertEquals(false,service.maintenance(repair(Map.of())));
         verify(store,never()).repair(anyLong(),anyString());
     }
+    @Test void publishedVersionsUsesOnlyTheBoundedMetadataQuery() {
+        AgentBlogQueryMapper store = mock(AgentBlogQueryMapper.class);
+        AgentBlogQueryService service = new AgentBlogQueryService(store);
+        Builder query = BlogQuery.newBuilder().setKind("published_versions");
+        assertEquals(List.of(), service.read(query.build()));
+        List<Map<String,Object>> versions = List.of(Map.of("article_id", 42L, "source_hash", "abc"));
+        when(store.publishedVersions(List.of(42L))).thenReturn(versions);
+        assertEquals(versions, service.read(query.addIds(42L).build()));
+        verify(store).publishedVersions(List.of(42L));
+        verifyNoMoreInteractions(store);
+    }
     @Test void queryNamesAndBatchSizesAreBounded() {
         AgentBlogQueryMapper store=mock(AgentBlogQueryMapper.class);AgentBlogQueryService service=new AgentBlogQueryService(store);
         assertThrows(ResponseStatusException.class,()->service.read(BlogQuery.newBuilder().setKind("raw_sql").build()));

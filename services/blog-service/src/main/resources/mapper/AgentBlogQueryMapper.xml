@@ -9,6 +9,12 @@
       AND r.article_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
   </select>
   <select id="userSources" resultType="map">SELECT user_id,data_source FROM user_info WHERE user_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach></select>
+  <select id="publishedVersions" resultType="map" useCache="false" flushCache="true">
+    SELECT article_id, SHA2(CONVERT(COALESCE(content,'') USING utf8mb4), 256) AS source_hash
+    FROM article_info
+    WHERE status=1 AND deleted=0 AND required_level=0 AND article_id IN
+    <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+  </select>
   <select id="published" resultType="map">
     SELECT a.article_id,a.title,a.content,a.content_type,a.update_time,a.cover_image,a.view_count,a.like_count,
       a.user_id,a.category_id,a.publish_time,u.nick_name AS author_name,

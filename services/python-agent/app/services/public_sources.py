@@ -4,7 +4,9 @@ import hashlib
 import json
 
 from app.clients.mysql_client import db
+from app.config import settings
 from app.services.context_projection import result_directory
+from app.services import result_summary
 from app.services.result_access import RESULT_READ_TOOLS, result_version
 from app.services.run_history import _database_time_as_utc, decode, instant, public_result
 
@@ -50,6 +52,10 @@ def source_entry(task_id, result, observed_at, *, backfill=False):
         {field: c[field] for field in ('id', 'title', 'articleId', 'sourceHash', 'url') if field in c}
         for c in citations
     ]
+    if settings.CONTEXT_RESULT_SUMMARY_ENABLED:
+        hints = result_summary.chunk_hints(result, settings.CONTEXT_RESULT_SUMMARY_MODE != 'path')
+        if hints:
+            directory[result_summary.HINTS] = hints
     time_sensitive = (result['kind'] == 'tool' or result.get('tool_name') in ('web_search', 'read_webpage')
                       or any(c.get('url') and not c.get('articleId') for c in citations))
     return {'tid': task_id, 'key': key, 'observed_at': observed_at,
@@ -100,7 +106,10 @@ class PublicSources:
         result = {}
         for row in rows:
             item = row._mapping
-            directory = decode(item['directory_json'])
+            stored = decode(item['directory_json'])
+            directory = result_summary.baseline(stored)
+            if result_summary.mode(cid) != 'off' and stored.get(result_summary.HINTS):
+                directory[result_summary.HINTS] = stored[result_summary.HINTS]
             result[directory['task_id']] = {**directory, 'directory_key': item['source_key'],
                 'previous_run_id': item['run_id'], 'source_run_updated_at': instant(item['observed_at']).isoformat() + 'Z'}
         return result

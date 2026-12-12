@@ -3,6 +3,7 @@ import asyncio
 from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
 import json
 import re
 from typing import Literal
@@ -20,7 +21,7 @@ from app.graph.native_browser import BROWSER_TASK, BrowserTaskArgs, start_browse
 from app.graph.native_workflows import (DISCOVER_WORKFLOW, READ_DRAFT, LONG_WORKFLOW_TOOLS,
     WRITE_DRAFT, DiscoverWorkflowArgs, workflow_plan, workflow_schemas)
 from app.graph.staged_plan import ExecutionPlan, ExecutionTask
-from app.graph.staged_runtime import assert_run, invalid_references, task_context, used_evidence
+from app.graph.staged_runtime import assert_run, executor_token, invalid_references, task_context, used_evidence
 from app.models.main_tool import tool_call_adapter, task_fields
 from app.models.memory_change import MemoryChange, MemoryChangeError
 from app.models.task_context import TaskContextPatch, update_task_context
@@ -42,6 +43,7 @@ from app.services.plugins import CREATE_ISSUE, DISCOVER_PLUGIN_TOOLS, PLUGIN_ID,
 from app.services.result_access import answer_source_scope
 from app.services.run_metrics import RunTokenBudgetExceeded
 from app.services.public_sources import public_sources
+from app.services import result_summary
 from app.services.standalone_skills import MAX_LOADED_SKILLS, SKILL_ID_PATTERN, standalone_skills
 from app.services.tool_registry import tool_registry
 from app.services.traced_chat_model import model_message_text
@@ -323,7 +325,8 @@ def render_request(state, answering, visual=None):
         payload['restricted_capabilities'] = state.get('restricted_capabilities', [])
         if not answering and state.get('public_source_index'):
             payload['public_source_index'] = {
-                tid: {key: value for key, value in source.items() if key not in ('directory_key', 'previous_run_id')}
+                tid: {key: value for key, value in result_summary.baseline(source).items()
+                      if key not in ('directory_key', 'previous_run_id')}
                 for tid, source in state['public_source_index'].items()
             }
         if state.get('native_browser_summary'):
@@ -382,6 +385,18 @@ def render_request(state, answering, visual=None):
 async def model_request(state, schemas, *, answering=False):
     has_images = state.get('user_image_paths') or recent_image_paths(state.get('history_messages', []))
     visual = await asyncio.to_thread(prepare_visual_inputs, state) if has_images else None
+    group = (result_summary.mode(state.get('conversation_id')) if not answering and state.get('native_full')
+             and state.get('native_answer_strategy') == 'stream' else 'off')
+    verified = {}
+    index = state.get('public_source_index') or {}
+    if group != 'off' and any(entry.get(result_summary.HINTS) for entry in index.values()):
+        # A new executor (checkpoint recovery) must repeat the visibility check.
+        token = executor_token(state)
+        fingerprint = sha256(token.encode()).hexdigest() if token else ''
+        if not fingerprint or fingerprint != state.get('directory_verified_by'):
+            checked = await result_summary.verify_history(index)
+            verified = {'public_source_index': checked, 'directory_verified_by': fingerprint}
+            state = state | verified
     render = render_request(state, answering, visual)
     prepared, updates = await prepare_context(state, lambda history: render(history).messages, schemas, fence=assert_run)
     history = prepared.get('history_messages', [])
@@ -394,8 +409,11 @@ async def model_request(state, schemas, *, answering=False):
     if not fits(history):
         history = select_history(history, input_budget(), fits=fits).messages
     rendered = render(history)
+    updates.update(verified)
+    base_tokens = ensure_request_budget(rendered.messages, schemas)
+    if group != 'off':
+        rendered = result_summary.enrich(rendered, state, schemas, base_tokens, group)
     messages = rendered.messages
-    ensure_request_budget(messages, schemas)
     usage = context_breakdown(messages, schemas)
     window = measured_context_usage(usage)
     await publish_event({'kind': 'context_usage', 'usage': window})

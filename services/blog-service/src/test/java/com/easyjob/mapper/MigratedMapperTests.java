@@ -33,6 +33,16 @@ class MigratedMapperTests {
         return statement(configuration, mapper, method).getBoundSql(params).getSql().replaceAll("\\s+", " ").trim();
     }
 
+    @Test void publicVersionsOnlyProjectsTheIdAndUtf8Digest() throws Exception {
+        Class<?> mapper = AgentBlogQueryMapper.class;
+        Configuration config = configuration(mapper);
+        String query = sql(config, mapper, "publishedVersions", Map.of("ids", List.of(11L, 12L)));
+        assertTrue(query.startsWith("SELECT article_id, SHA2(CONVERT(COALESCE(content,'') USING utf8mb4), 256) AS source_hash FROM article_info"));
+        assertTrue(query.contains("status=1 AND deleted=0 AND required_level=0 AND article_id IN"));
+        assertEquals(2, query.chars().filter(c -> c == '?').count());
+        assertFalse(statement(config, mapper, "publishedVersions").isUseCache());
+    }
+
     @Test void allNewMapperMethodsHaveXmlStatementsAndReadsBypassCaches() throws Exception {
         for (Class<?> mapper : List.of(SocialMapper.class, GrowthMapper.class, ProviderBalanceMapper.class, AgentRunMapper.class)) {
             Configuration configuration = configuration(mapper);

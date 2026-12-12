@@ -70,6 +70,8 @@ class Settings:
     CONTEXT_TOOL_INLINE_TOKENS: int = max(1024, int(os.getenv('AGENT_CONTEXT_TOOL_INLINE_TOKENS', '32768')))
     CONTEXT_TOOL_ADAPTIVE_INLINE: bool = os.getenv('AGENT_CONTEXT_TOOL_ADAPTIVE_INLINE', 'true').lower() in ('true', '1', 'yes')
     CONTEXT_RESULT_ACCESS_ENABLED: bool = os.getenv('AGENT_CONTEXT_RESULT_ACCESS_ENABLED', 'true').lower() in ('true', '1', 'yes')
+    CONTEXT_RESULT_SUMMARY_ENABLED: bool = os.getenv('AGENT_CONTEXT_RESULT_SUMMARY_ENABLED', 'false').lower() in ('true', '1', 'yes')
+    CONTEXT_RESULT_SUMMARY_MODE: str = os.getenv('AGENT_CONTEXT_RESULT_SUMMARY_MODE', 'summary').lower()
     CONTEXT_RESULT_SMALL_TOKENS: int = max(512, int(os.getenv('AGENT_CONTEXT_RESULT_SMALL_TOKENS', '8192')))
     CONTEXT_BUILD_CACHE_ENABLED: bool = os.getenv('AGENT_CONTEXT_BUILD_CACHE_ENABLED', 'true').lower() in ('true', '1', 'yes')
     CONTEXT_RESULT_PREFETCH_ENABLED: bool = os.getenv('AGENT_CONTEXT_RESULT_PREFETCH_ENABLED', 'false').lower() in ('true', '1', 'yes')

@@ -927,6 +927,12 @@ class DraftVerificationError(ValueError):
     def __init__(self, audit):
         self.audit = dict(audit)
         code = audit.get('reason_code')
+        if code == 'invalid_draft_references':
+            from app.graph.staged_runtime import REFERENCE
+            refs = ' '.join(f'[{ref}]' for ref in audit.get('invalid_ids', [])[:5]
+                            if REFERENCE.fullmatch(f'[{ref}]'))[:100]
+            super().__init__(f'草稿引用 {refs} 无法匹配本次读取的资料，未进入审批或保存。请重新读取原文后再生成草稿。')
+            return
         if code == 'model_balance_exhausted':
             super().__init__('模型服务余额不足，草稿未完成核验，未进入审批或保存。请恢复模型账号额度后重试。')
             return

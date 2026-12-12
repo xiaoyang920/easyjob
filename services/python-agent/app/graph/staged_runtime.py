@@ -64,6 +64,10 @@ def task_context(state, task):
     for result in dependencies.values():
         # Internal source storage must not duplicate full chunks in model inputs.
         result.pop('citation_contents', None)
+        if task.kind == 'writing' and result.get('citations'):
+            # Readback task IDs can differ from the original evidence namespace.
+            # Annotate only the worker projection, after source selection.
+            result['citation_markers'] = [f"[{c['id']}]" for c in result['citations']]
     target_draft = {}
     if task.draft_source_task_id:
         source = dependencies.get(task.draft_source_task_id, {})
