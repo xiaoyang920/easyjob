@@ -77,7 +77,7 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
     async def test_platform_draft_requests_recover_from_text_tool_markup(self):
         from app.services.run_service import RunService
 
-        for message in ('你写成草稿', '我说的是能发布到我们平台的草稿'):
+        for message in ('你写成草稿', '我说的是能发布到我们平台的草稿', '我说写文章就是写草稿'):
             with self.subTest(message=message):
                 history = [{'role': 'user', 'content': '写一篇小说介绍'},
                            {'role': 'assistant', 'content': '小说简介。'}]
@@ -133,6 +133,52 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
             self.assertEqual('', requested_draft(request, history, {}))
         history.append({'role': 'user', 'content': '解释一下'})
         self.assertEqual('', requested_draft('重新试试', history, {}))
+
+    def test_article_clarification_survives_consecutive_draft_retries_only(self):
+        clarification = '我说写文章就是写草稿'
+        history = [{'role': 'user', 'content': '你写个介绍齐鲁工业大学的文章'},
+                   {'role': 'assistant', 'content': '文章正文'}]
+        self.assertEqual('', requested_draft('你去试试啊', history, {}))
+        for message in (clarification, '为什么不行，现在试试，写草稿的工具肯定有啊', '你去试试啊'):
+            self.assertEqual(clarification, requested_draft(message, history, {}))
+            history.extend([{'role': 'user', 'content': message}, {'role': 'assistant', 'content': '未生成'}])
+        for message in ('我说写文章就是写草稿吗？', '写文章', '你去试试搜索网页', '现在试试，别写草稿', '只在聊天里写文章'):
+            self.assertEqual('', requested_draft(message, history, {}))
+        self.assertEqual('', requested_draft('你去试试啊', history, {'saved_draft_id': '42'}))
+
+    async def test_empty_batch_then_duplicate_can_recover_without_using_empty_evidence(self):
+        source_id = 'history_school'
+        source = {'status': 'succeeded', 'kind': 'search', 'actor': 'main', 'tool_name': 'search_knowledge',
+                  'result': '齐鲁工业大学位于济南。', 'citations': []}
+        directory = source | {'directory_key': 'school', 'source_version': result_version(source),
+                              'content_scope': 'index_only', 'result': ''}
+        message = '我说写文章就是写草稿'
+        state = workflow_state(message, run_id=RUN_ID, execution_token='first', conversation_id=11,
+            native_workflows=['drafts'], native_draft_request=message, public_source_index={source_id: directory})
+        empty = {'requests': [{'source_task_id': source_id, 'query': '大学排名及专业介绍'}]}
+        model = StreamingModel(responses=[
+            response('read_task_results', 'empty', empty),
+            response('read_task_results', 'duplicate', empty),
+            response('read_task_result', 'source', {'source_task_id': source_id, 'max_chars': 1000}),
+            response('create_article_draft', 'draft', {'instruction': '介绍齐鲁工业大学', 'depends_on': ['native_3_0']}),
+        ])
+        config = {'configurable': {'thread_id': 'school-draft', 'execution_token': 'first'}}
+        draft = DraftOutput(title='学校介绍', summary='简介', content=source['result'])
+        with (patch.object(native, 'get_llm', return_value=model),
+              patch.object(native.public_sources, 'load', AsyncMock(return_value={source_id: source})) as load,
+              patch.object(staged_runtime, 'run_repository', repository()),
+              patch.object(writing_worker, 'generate_draft', AsyncMock(return_value=draft)) as generate,
+              patch.object(writing_worker, 'save_approved_draft', AsyncMock()) as save):
+            graph = builder._build_graph().compile(checkpointer=InMemorySaver())
+            await graph.ainvoke(state, config)
+            approval = interrupt_payload(await graph.aget_state(config))
+        self.assertEqual('confirm_save_draft', approval['action'])
+        receipt = json.loads(tool_receipts(model.requests[1])[-1].content)
+        self.assertEqual([source_id], receipt['source_task_ids'])
+        self.assertEqual('insufficient_evidence', receipt['status'])
+        self.assertEqual(2, load.await_count)
+        self.assertIn(source['result'], generate.await_args.args[0])
+        save.assert_not_awaited()
 
     async def test_draft_reaches_approval_after_an_empty_historical_read(self):
         from test_editor_tools import snapshot

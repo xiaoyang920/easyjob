@@ -67,6 +67,7 @@ export type ChatRequest = {
   thinkingLevel?: ThinkingLevel
   editorContext?: EditorSnapshot
   browserOnDemand?: boolean
+  browserPresenceId?: string
   writingContext?: { article_id: string | null }
   originArticleId?: string
   imagePaths?: string[]

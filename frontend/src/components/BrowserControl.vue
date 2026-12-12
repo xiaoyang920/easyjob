@@ -7,10 +7,12 @@
     <button type="button" :disabled="busy" @click="disconnect">断开</button>
     <span v-if="error" role="alert">{{ error }}</span>
   </div>
+  <div v-else-if="ready" class="browser-control" role="status">浏览器助手已就绪，操作前会请求授权</div>
 </template>
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { createBrowserPresence } from '@/utils/browserPresence'
 import request from '@/utils/request'
 import { eventBus, EVENT_AUTH_CHANGED, EVENT_AUTH_EXPIRED } from '@/utils/eventBus'
 import { sendBrowserExtension } from '@/utils/browserExtension'
@@ -25,6 +27,14 @@ const busy = ref(false)
 const error = ref('')
 let timer: ReturnType<typeof setTimeout> | undefined
 let revision = 0
+const ready = ref(false)
+const presence = createBrowserPresence(
+  async () => (await request.get('/agent/browser', { params: { probe: true } })).data,
+  value => { ready.value = value },
+)
+defineExpose({ getPresence: presence.current })
+function expired() { presence.stop(); reset() }
+function authenticated() { presence.stop(); presence.start(); changed() }
 
 function update(value: Link | null) {
   link.value = value
@@ -71,15 +81,19 @@ function changed() { reset(); void poll() }
 watch(() => props.conversationId, changed)
 watch(() => props.refreshKey, poll)
 onMounted(() => {
-  eventBus.on(EVENT_AUTH_EXPIRED, reset)
-  eventBus.on(EVENT_AUTH_CHANGED, changed)
+  presence.start()
+  window.addEventListener('focus', presence.start)
+  eventBus.on(EVENT_AUTH_EXPIRED, expired)
+  eventBus.on(EVENT_AUTH_CHANGED, authenticated)
   window.addEventListener('focus', poll)
   void poll()
 })
 onUnmounted(() => {
+  presence.stop()
+  window.removeEventListener('focus', presence.start)
   reset()
-  eventBus.off(EVENT_AUTH_EXPIRED, reset)
-  eventBus.off(EVENT_AUTH_CHANGED, changed)
+  eventBus.off(EVENT_AUTH_EXPIRED, expired)
+  eventBus.off(EVENT_AUTH_CHANGED, authenticated)
   window.removeEventListener('focus', poll)
 })
 </script>

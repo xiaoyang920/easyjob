@@ -921,7 +921,13 @@ async def native_execute_tools(state):
         if (result.get('tool_failure') or {}).get('code') == 'RESULT_READBACK_UNAVAILABLE':
             replies[call_id]['message'] = result['result']
         if task.tool_name in RESULT_READS and result.get('result_reads') == []:
-            replies[call_id].update(code=RESULT_READ_NO_CONTENT, message=EMPTY_READ_HINT)
+            selections = task.tool_args.get('requests') or [task.tool_args]
+            replies[call_id].update(code=RESULT_READ_NO_CONTENT, message=EMPTY_READ_HINT,
+                                    source_task_ids=list(dict.fromkeys(item['source_task_id'] for item in selections)))
+            if state.get('native_draft_request'):
+                replies[call_id]['message'] += (
+                    '草稿工具已载入。关键词按原文连续匹配，改用原始来源 ID 去掉关键词读取，'
+                    '或按目录中的 citation_id 回读。只有成功载入正文的任务才能作为草稿依赖。')
         if task.tool_name == READ_EDITOR and current_editor_result(state, result):
             replies[call_id].update(editor_part=result['editor_part'], message=editor_result_hint(state, task.task_id))
         if result['status'] == 'succeeded':
@@ -947,6 +953,12 @@ async def native_execute_tools(state):
     if (editor_update or workflows_discovered or skill_loaded or memory_update.get('memory_changes_queued')
             or any(result['status'] == 'succeeded' for result in results.values())):
         observed['correction_count'] = 0
+    elif (state.get('native_draft_request') and results and not blocked
+          and all(result.get('result_reads') == [] for result in results.values())
+          and not any(result.get('result_reads') == [] for result in state.get('task_results', {}).values())):
+        # Give the first empty read one recovery turn, without resetting earlier
+        # failures or relaxing round, duplicate, source or approval checks.
+        observed['correction_count'] = state.get('correction_count', 0)
     elif blocked and not results:
         # Let Main act on each specific redirect once before applying the failure cap.
         code = blocked[0].get('code')

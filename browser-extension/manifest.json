@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "EasyJob 浏览器助手",
-  "version": "1.2.0",
+  "version": "1.3.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8DLIIp9K0Cd9nq/lOsSWDynctCoV/NQ+1/p6LDXrmJ46LgaF0TW0VBDEKQxY1K8OJJk6drdGTuJwyA6nkwnmdWJZTuixoOYV87a7q599h94SytA4hFCi23/5svNN0ft/NHAIosVh+KcmqCyHS4HmvHHbNnY17K68rDCV/OBEd9orr/iuqzV8/iWYYtZnuuMWL13IVtq5rVTtfy/HXrZ39eZt7xISc5OxehEqD7pb3xGpIawJgig44dXQnYupEbsxP/W5KJeKqMQz7YSwanPZNbANCEHo57uApkcEa68EZerB+Ime9c5TD3/DQEGajOe72vlI5jX2Lv7SC7dfigdmsQIDAQAB",
   "minimum_chrome_version": "120",
   "permissions": ["activeTab", "scripting", "storage", "tabGroups", "webNavigation", "debugger"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],

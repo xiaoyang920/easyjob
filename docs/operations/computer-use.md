@@ -2,7 +2,9 @@
 
 ## 当前流程
 
-在 AI 聊天页点击「连接浏览器」，允许会话授权。首次使用时 Chrome 请求网站访问权限。扩展通过 WebSocket 接收 Agent 动作，支持打开、列出、切换普通 HTTP/HTTPS 标签页；按用户任务执行填写和提交，缺少必要信息时才询问。点击扩展图标或「断开浏览器」结束连接。
+加载 EasyJob 浏览器助手 1.3.0 后，登录并打开独立 AI 聊天页。页面向当前站点申请 30 秒有效的一次性票据，通过 Chrome 外部端口交给扩展。扩展连接同站 WebSocket，后端核对扩展来源和当前登录会话。只有持有活动连接凭证的聊天请求才会启用按需浏览器入口。编辑器和禁用网页能力的请求仍受原有限制。
+
+“浏览器助手已就绪”仅代表扩展在线。探测通道不申请网站权限、不读取标签页，也不接收浏览器指令。操作前仍需在聊天卡片确认目标网站，首次使用时 Chrome 还会请求网站权限。关闭聊天页会结束在线探测。操作连接仍按原有授权时限和断开逻辑处理。
 
 Agent 在后台打开网页和切换任务目标。任务页上的绿色 AI 光标保留最近一次点击、键入或填写的位置。用户可点「查看任务页」，在该页点击或键入时接手。聊天页显示授权倒计时及「交还 AI 继续」「结束本轮」。在授权有效期内交还后，Agent 在同一运行里重新观察网页，再继续任务。普通同源新标签链接在后台打开。站点自行弹出新标签页时，Chrome 可能短暂激活新页，扩展尝试恢复同一窗口中被弹窗顶掉的标签页。
 
@@ -30,17 +32,30 @@ DOM 没有目标、视觉已启用时，使用 `browser_visual_click(target)`：
 ## 更新后启用
 
 1. 应用 Agent 数据库迁移 `047_browser_run_resume.sql` 并启动新版 Agent 与前端。项目原有迁移入口会自动读取 047。
-2. 在 `chrome://extensions` 找到 EasyJob 浏览器助手，点击重新加载 `browser-extension` 目录中的 1.2.0 版本。Chrome 如提示权限变更，确认后启用扩展。
+2. 在 `chrome://extensions` 加载 1.3.0 扩展目录。旧版未固定公钥，升级后 ID 可能改变，请停用旧版避免混淆。源码目录仅允许本地开发站点。生产包按下方命令生成。
 3. 需要视觉操作时，在扩展选项启用该功能。已连接的会话需断开后重新连接。Agent 读取以下本机环境变量。
 
 ```dotenv
-BROWSER_EXTENSION_ID=本机已加载扩展的32位ID
+# 默认留空使用随包 ID。disabled 关闭。自定义扩展填对应的 32 位 ID。
+BROWSER_EXTENSION_ID=
 BROWSER_VISION_URL=完整的Chat-Completions接口地址
 BROWSER_VISION_MODEL=支持图像输入的模型名称
 BROWSER_VISION_API_KEY=对应服务的密钥
 ```
 
 本地环境读取 `services/python-agent/.env.runtime.local`。按项目现有启动方式启动或重启 Agent 后，再从聊天页授权。更新扩展不会热更新已经运行的 service worker，重新连接也不能代替重新加载扩展。
+
+### 生成单站点扩展包
+
+在项目根目录执行以下命令，替换为部署站点的 HTTPS 来源。配置脚本的第二个参数 `-` 表示沿用随包公钥。清单中的公钥用于固定解压扩展 ID，不能证明安装包的真实性。只加载可信渠道提供的文件。
+
+```sh
+mkdir -p output/easyjob-browser
+cp browser-extension/{manifest.json,worker.js,page-actions.js,options.js,options.html} output/easyjob-browser/
+node browser-extension/configure.mjs https://example.org - output/easyjob-browser
+```
+
+在线凭证与授权连接均保存在 Agent 进程内，部署多个实例时需确保探测、WebSocket 和聊天请求抵达同一进程。默认只启用按任务确认的连接。显式配置有效的自定义扩展 ID 还会保留旧版整会话连接接口。
 
 ## 自动验收
 

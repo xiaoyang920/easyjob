@@ -868,7 +868,9 @@ async def review_text(text, sources, facts):
 
     try:
         # All batches and format repairs share one deadline and run token budget.
-        review = await asyncio.wait_for(evaluate(), settings.GROUNDING_TIMEOUT_SECONDS)
+        timeout = (settings.DRAFT_GROUNDING_TIMEOUT_SECONDS if draft_payload(text) is not None
+                   else settings.GROUNDING_TIMEOUT_SECONDS)
+        review = await asyncio.wait_for(evaluate(), timeout)
     except Exception as exc:
         from fastapi import HTTPException
         from app.services.run_metrics import RunTokenBudgetExceeded

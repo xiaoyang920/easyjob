@@ -55,6 +55,7 @@ class ChatInput(Input):
     writing_context: WritingContext | None = None
     browser_session_id: str | None = Field(default=None, pattern=BROWSER_ID)
     browser_on_demand: bool = False
+    browser_presence_id: str | None = Field(default=None, pattern=BROWSER_ID)
     model_provider: ModelProvider | None = None
     thinking_level: ThinkingLevel | None = None
     native_answer_strategy: Literal['direct', 'stream'] | None = None
@@ -461,8 +462,9 @@ def router(application):
 
     @api.post('/browser')
     async def connect_browser(body: BrowserConnect, request: Request, user: User):
-        if not extension_id():
-            raise HTTPException(404, '当前站点尚未启用浏览器扩展')
+        # Bundled discovery only enables the scoped, per-run authorization flow.
+        if not settings.BROWSER_EXTENSION_ID or not extension_id():
+            raise HTTPException(404, '请通过聊天中的网站授权卡片连接浏览器')
         if body.conversation_id is not None:
             conversation = (await application.get_conversation(body.conversation_id, user.user_id, user))['data']
             if not conversation:
@@ -470,8 +472,12 @@ def router(application):
         return success(browser.prepare(request.state.gateway_identity, body.conversation_id))
 
     @api.get('/browser')
-    async def browser_status(request: Request, user: User):
-        response = success(browser.status(request.state.gateway_identity))
+    async def browser_status(request: Request, user: User, probe: bool = False):
+        identity = request.state.gateway_identity
+        status = browser.status(identity)
+        if probe:
+            status['presenceTicket'] = browser.probe(identity)
+        response = success(status)
         response.headers['Cache-Control'] = 'no-store'
         return response
 
@@ -505,16 +511,22 @@ def router(application):
         response = await application.browser_authorization_stream(body, request.state.gateway_identity)
         return stream(response, request)
 
+    def chat_fields(body: ChatInput, request: Request):
+        fields = body.model_dump(exclude={'mode', 'browser_presence_id'})
+        fields['browser_on_demand'] = body.browser_on_demand and browser.present(
+            request.state.gateway_identity, body.browser_presence_id)
+        return fields
+
     @api.post('/chat')
     async def chat(body: ChatInput, request: Request, user: User):
         data = application.ChatRequest(user_id=user.user_id,
-            approximate_location=getattr(request.state, 'approximate_location', None), **body.model_dump(exclude={'mode'}))
+            approximate_location=getattr(request.state, 'approximate_location', None), **chat_fields(body, request))
         return success(await application.chat(data, user))
 
     @api.post('/chat/stream')
     async def chat_stream(body: ChatInput, request: Request, user: User):
         data = application.ChatRequest(user_id=user.user_id,
-            approximate_location=getattr(request.state, 'approximate_location', None), **body.model_dump(exclude={'mode'}))
+            approximate_location=getattr(request.state, 'approximate_location', None), **chat_fields(body, request))
         return stream(await application.chat_stream(data, user), request)
 
     @api.post('/chat/resume')

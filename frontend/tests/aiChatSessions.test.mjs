@@ -34,6 +34,8 @@ test('real chat component switches, receives parallel replies, resumes and cance
   const sidebarPath = fileURLToPath(new URL(`.conversation-sidebar-qa-${process.pid}.mjs`, import.meta.url))
   const sidebarSource = parse(await readFile(new URL('../src/components/AiConversationSidebar.vue', import.meta.url), 'utf8')).descriptor
   const sidebarScript = compileScript(sidebarSource, { id: 'conversation-sidebar-qa', inlineTemplate: true }).content
+    .replace(/^import .* from ['"]@\/utils\/aiRuns['"]/m, 'const aiRunConnection="connected", aiRunSynced=true, recentAiRuns=[], refreshAiRuns=async()=>{}')
+    .replace('@/utils/runOverview', '../src/utils/runOverview.ts')
     .replace(/^import AiConversationItem .*\.vue['"]\s*$/m, `
       const {h}=await import('vue')
       const AiConversationItem={
@@ -130,6 +132,7 @@ test('real chat component switches, receives parallel replies, resumes and cance
   }
   script = script.replace(/^import .* from ['"]([^'"]+\.vue)['"]\s*$/gm, line => {
     const name=line.match(/^import (\w+)/)[1]
+    if(name==='BrowserControl') return 'const BrowserControl={methods:{getPresence:async()=>undefined},render:()=>null}'
     if(name==='AiConversationSidebar') return `const AiConversationSidebar=(await import('${pathToFileURL(sidebarPath).href}')).default`
     if(name==='CodeContent') return `const {h:codeRoot}=await import('vue');const CodeContent={props:['html'],setup:props=>()=>codeRoot('div',{innerHTML:props.html})}`
     return name==='AiDraftEditor'?`const AiDraftEditor=(await import('${pathToFileURL(editorPath).href}')).default`:`const ${name} = {render:()=>null}`

@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 
 const [site, publicKeyFile, output] = process.argv.slice(2)
 if (!site || !publicKeyFile || !output) {
-  console.error('Usage: node browser-extension/configure.mjs https://example.org public-key.pem /path/to/copied-extension')
+  console.error('Usage: node browser-extension/configure.mjs https://example.org public-key.pem|- /path/to/copied-extension')
   process.exit(1)
 }
 const url = new URL(site)
@@ -14,7 +14,7 @@ if (url.protocol !== 'https:' || url.username || url.password || url.pathname !=
 const manifestPath = resolve(output, 'manifest.json')
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
 manifest.externally_connectable = { matches: [`https://${url.hostname}/*`] }
-manifest.key = createPublicKey(readFileSync(publicKeyFile)).export({ type: 'spki', format: 'der' }).toString('base64')
+if (publicKeyFile !== '-') manifest.key = createPublicKey(readFileSync(publicKeyFile)).export({ type: 'spki', format: 'der' }).toString('base64')
 const workerPath = resolve(output, 'worker.js')
 const worker = readFileSync(workerPath, 'utf8')
 const deploymentOrigin = /^const DEPLOYMENT_ORIGIN = .*$/m

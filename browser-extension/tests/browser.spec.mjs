@@ -794,3 +794,38 @@ test('live model locates a dropdown, chooses its option, and submits into a new 
     dropdownOpened: true, optionSelected: true, followedNewTab: true, resultReadBack: true,
   }, null, 2))
 })
+
+test('chat detects the bundled extension over a separate read-free channel', { timeout: 10000 }, async () => {
+  const { wsServer } = require('./node_modules/playwright-core/lib/utilsBundle.js')
+  const sockets = new wsServer({ server, path: '/api/agent/browser/ws' })
+  const id = await worker.evaluate(() => chrome.runtime.id)
+  const backend = await readFile(join(root, 'services/python-agent/app/services/browser_control.py'), 'utf8')
+  assert.ok(backend.includes("'" + id + "'"))
+  const frames = []
+  let sender
+  sockets.on('connection', (socket, request) => {
+    sender = request.headers.origin
+    socket.on('message', bytes => {
+      const message = JSON.parse(bytes.toString())
+      frames.push(message)
+      if (message.type === 'presence') socket.send(JSON.stringify({ type: 'heartbeat' }))
+      if (message.type === 'ack') socket.send(JSON.stringify({ type: 'presence_ready', presenceId: 'p'.repeat(43) }))
+    })
+  })
+  try {
+    const result = await page.evaluate(id => new Promise(resolve => {
+      const port = chrome.runtime.connect(id, { name: 'easyjob-browser-presence-v1' })
+      port.onMessage.addListener(message => { resolve(message); port.disconnect() })
+      port.onDisconnect.addListener(() => resolve(chrome.runtime.lastError?.message || 'disconnected'))
+      port.postMessage({ ticket: 't'.repeat(43) })
+    }), id)
+    assert.deepEqual(result, { presenceId: 'p'.repeat(43) })
+    assert.equal(sender, 'chrome-extension://' + id)
+    assert.deepEqual(frames, [{ type: 'presence', version: 1, ticket: 't'.repeat(43) }, { type: 'ack' }])
+    for (let i = 0; sockets.clients.size && i < 50; i++) await sleep(20)
+    assert.equal(sockets.clients.size, 0)
+  } finally {
+    for (const socket of sockets.clients) socket.terminate()
+    sockets.close()
+  }
+})

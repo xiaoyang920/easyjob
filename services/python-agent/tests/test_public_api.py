@@ -122,6 +122,28 @@ class PublicApiTests(unittest.TestCase):
             self.assertEqual(self.client.get(path, headers=headers).status_code, 401)
         self.assertEqual(self.client.get(path, headers=[('X-Easyjob-Identity', self.token(path))]*2).status_code, 401)
 
+    def test_browser_probe_and_chat_require_live_proof(self):
+        from app.services.browser_control import BrowserControl
+        broker = BrowserControl()
+        self.application.chat = AsyncMock(return_value={})
+        with patch.object(public_api, 'browser', broker), patch.object(public_api.settings, 'BROWSER_EXTENSION_ID', ''):
+            path = '/api/agent/browser'
+            self.assertEqual(self.call('POST', path, json={}).status_code, 404)
+            self.assertNotIn('presenceTicket', self.call('GET', path).json()['data'])
+            probe = self.call('GET', path + '?probe=true')
+            self.assertEqual(probe.headers['cache-control'], 'no-store')
+            ticket = probe.json()['data']['presenceTicket']
+            identity = broker.presence_tickets[ticket][1]
+            proof = 'p' * 43
+            broker.presences[proof] = (identity, asyncio.Event())
+            for value, expected in [(None, False), (ticket, False), (proof, True)]:
+                response = self.call('POST', '/api/agent/chat', json={
+                    'message': '打开网页', 'browserOnDemand': True, 'browserPresenceId': value})
+                self.assertEqual(response.status_code, 200)
+                data = self.application.chat.call_args.args[0]
+                self.assertEqual(data.browser_on_demand, expected)
+                self.assertFalse(hasattr(data, 'browser_presence_id'))
+
     def test_browser_routes_use_verified_owner_and_session(self):
         from app.config import settings
         from app.services.browser_control import BrowserControl

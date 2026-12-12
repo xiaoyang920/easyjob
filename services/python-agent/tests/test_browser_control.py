@@ -103,6 +103,46 @@ class BrowserControlTests(unittest.IsolatedAsyncioTestCase):
         self.identity = current_identity.set(IDENTITY)
         self.addCleanup(current_identity.reset, self.identity)
 
+    async def test_presence_is_live_session_bound_single_use_and_grants_no_control(self):
+        revoked = asyncio.Event()
+
+        @asynccontextmanager
+        async def subscribe(identity):
+            self.assertEqual(identity, IDENTITY)
+            yield revoked
+
+        with patch.object(settings, 'BROWSER_EXTENSION_ID', 'a' * 32), patch.object(sessions, 'subscribe', subscribe):
+            ticket = self.broker.probe(IDENTITY)
+            hello = {'type': 'presence', 'version': 1, 'ticket': ticket}
+            wrong = Socket('https://example.org')
+            wrong.incoming.put_nowait(hello)
+            await self.broker.socket(wrong)
+            self.assertEqual(wrong.closed, 1008)
+            socket = Socket()
+            socket.incoming.put_nowait(hello)
+            task = asyncio.create_task(self.broker.socket(socket))
+            ready = await asyncio.wait_for(socket.sent.get(), 2)
+            proof = ready['presenceId']
+            self.assertTrue(self.broker.present(IDENTITY, proof))
+            self.assertFalse(self.broker.links or self.broker.tickets)
+            for change in ({'sid': 'b' * 64}, {'version': 2}, {'user_id': 8}):
+                self.assertFalse(self.broker.present({**IDENTITY, **change}, proof))
+            replay = Socket()
+            replay.incoming.put_nowait(hello)
+            await self.broker.socket(replay)
+            self.assertTrue(replay.sent.empty())
+            revoked.set()
+            self.assertFalse(self.broker.present(IDENTITY, proof))
+            socket.incoming.put_nowait(None)
+            await task
+            self.assertFalse(self.broker.presences)
+
+            expired = Socket()
+            self.broker.presence_tickets[ticket] = (0, IDENTITY)
+            expired.incoming.put_nowait(hello)
+            await self.broker.socket(expired)
+            self.assertTrue(expired.sent.empty())
+
     async def test_scoped_auth_survives_reload_and_resumes_the_original_results_once(self):
         from langgraph.checkpoint.memory import InMemorySaver
         from langgraph.types import Command

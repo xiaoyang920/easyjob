@@ -304,7 +304,7 @@
               @select="selectChatModel"
             />
             <button v-if="chatModelsFailed" class="reload-chat-models" type="button" @click="loadChatModels">重试加载模型</button>
-            <BrowserControl v-if="!embedded" :conversation-id="currentConversationId" :refresh-key="browserRefreshKey"
+            <BrowserControl ref="browserControl" v-if="!embedded" :conversation-id="currentConversationId" :refresh-key="browserRefreshKey"
               @status="updateBrowserLink" />
           </div>
           <div v-if="referencesEnabled" class="writing-reference-picker" @focusout="leaveReferencePicker" @keydown="referenceMenuOpen && handleComposerKeydown($event)">
@@ -549,6 +549,7 @@ function sessionField<K extends keyof Session>(key: K) {
   return computed({ get: () => activeSession.value[key], set: (value: Session[K]) => { activeSession.value[key] = value } })
 }
 const currentConversationId = sessionField('conversationId')
+const browserControl = ref<InstanceType<typeof BrowserControl> | null>(null)
 const browserRefreshKey = ref(0)
 const { chatModels, selectedModelProvider, selectedThinkingLevel, rememberedThinkingLevel, chatModelsLoading, chatModelsFailed, thinkingLevelOptions, loadChatModels, selectChatModel } = useChatModels()
 const browserLink = ref<{ state: string; id: string | null }>({ state: 'disconnected', id: null })
@@ -1171,7 +1172,6 @@ async function streamChat(message: string, imagePaths: string[], msg: ChatMessag
   if (modelProvider) body.modelProvider = modelProvider
   if (thinkingLevel) body.thinkingLevel = thinkingLevel
   if (editorContext) body.editorContext = editorContext
-  if (!props.embedded) body.browserOnDemand = true
   const submittedWritingId = writingArticleId()
   if (props.writing) { body.writingContext = { article_id: submittedWritingId }; submittedWritingIds.set(session, submittedWritingId) }
   if (session.originArticleId) body.originArticleId = session.originArticleId
@@ -1179,7 +1179,14 @@ async function streamChat(message: string, imagePaths: string[], msg: ChatMessag
     body.imagePaths = imagePaths
   }
   
-  const response = await agentApi.startChatStream(body, session.abortController.signal)
+  const signal = session.abortController.signal
+  const presenceId = !props.embedded && await browserControl.value?.getPresence()
+  signal.throwIfAborted()
+  if (presenceId) {
+    body.browserOnDemand = true
+    body.browserPresenceId = presenceId
+  }
+  const response = await agentApi.startChatStream(body, signal)
   
   await consumeAgentStream(response, msg, session, timing)
 }

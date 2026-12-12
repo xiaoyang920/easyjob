@@ -129,8 +129,11 @@ class BatchedReviewTests(unittest.IsolatedAsyncioTestCase):
     async def test_batched_draft_metadata_remains_in_the_original_positions(self):
         draft = json.dumps({'title': '草稿标题', 'summary': '草稿摘要', 'content': long_text()}, ensure_ascii=False)
         model, controller = self.model()
-        with patch.object(grounding, 'get_llm', return_value=model):
+        with (patch.object(grounding, 'get_llm', return_value=model),
+              patch.object(grounding.settings, 'DRAFT_GROUNDING_TIMEOUT_SECONDS', 47),
+              patch.object(grounding.asyncio, 'wait_for', wraps=asyncio.wait_for) as deadline):
             review = await grounding.review_text(draft, [], self.facts())
+        self.assertEqual(deadline.call_args.args[1], 47)
         self.assertFalse(review)
         self.assertEqual(review.safe_blocks[0], 'title: 草稿标题')
         self.assertEqual(review.safe_blocks[1], 'summary: 草稿摘要')

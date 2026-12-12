@@ -87,11 +87,53 @@ function stop(session, reason) {
   else badge('')
 }
 
-chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
+function trustedSite(sender) {
+  if (!sender) return
   const site = httpUrl(sender.url)
   if ((sender.frameId !== undefined && sender.frameId !== 0) || !site) return
   if (DEPLOYMENT_ORIGIN ? site.origin !== DEPLOYMENT_ORIGIN :
       site.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(site.hostname)) return
+  return site
+}
+
+// A tab-scoped liveness channel. Never request permissions or attach an action session here.
+chrome.runtime.onConnectExternal.addListener(port => {
+  const site = trustedSite(port.sender)
+  if (!site || port.name !== 'easyjob-browser-presence-v1' || port.sender.tab?.incognito ||
+      !Number.isInteger(port.sender.tab?.id)) return port.disconnect()
+  let socket
+  const stop = () => {
+    clearTimeout(timeout)
+    socket?.close()
+    port.disconnect()
+  }
+  const timeout = setTimeout(stop, 10000)
+  port.onDisconnect.addListener(() => {
+    clearTimeout(timeout)
+    socket?.close()
+  })
+  port.onMessage.addListener(message => {
+    if (socket || typeof message?.ticket !== 'string' || !TICKET.test(message.ticket)) return stop()
+    const endpoint = new URL('/api/agent/browser/ws', site.origin)
+    endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:'
+    socket = new WebSocket(endpoint)
+    socket.onopen = () => socket.send(JSON.stringify({ type: 'presence', version: 1, ticket: message.ticket }))
+    socket.onclose = stop
+    socket.onmessage = event => {
+      try {
+        const frame = JSON.parse(event.data)
+        if (frame.type === 'heartbeat') return socket.send(JSON.stringify({ type: 'ack' }))
+        if (frame.type !== 'presence_ready' || !TICKET.test(frame.presenceId)) return stop()
+        clearTimeout(timeout)
+        port.postMessage({ presenceId: frame.presenceId })
+      } catch { stop() }
+    }
+  })
+})
+
+chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
+  const site = trustedSite(sender)
+  if (!site) return
   if (message?.type === 'easyjob-browser-permission') {
     if (sender.tab?.incognito) { reply({ accepted: false, reason: 'unavailable' }); return }
     // The request branch is called directly from the authorization card's click.

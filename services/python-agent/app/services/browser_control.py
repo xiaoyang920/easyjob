@@ -86,7 +86,9 @@ class Result(BaseModel):
 
 
 def extension_id():
-    return settings.BROWSER_EXTENSION_ID if re.fullmatch('[a-p]{32}', settings.BROWSER_EXTENSION_ID) else ''
+    # Derived from browser-extension/manifest.json's public key. Custom builds can override it.
+    value = settings.BROWSER_EXTENSION_ID or 'alnemilddhcdnibhklllidmllcmabcil'
+    return value if re.fullmatch('[a-p]{32}', value) else ''
 
 
 @dataclass
@@ -166,6 +168,48 @@ class BrowserControl:
     def __init__(self):
         self.links = {}
         self.tickets = {}
+        self.presence_tickets = {}
+        self.presences = {}
+
+    def probe(self, identity):
+        now = time.monotonic()
+        self.presence_tickets = {k: v for k, v in self.presence_tickets.items() if v[0] > now}
+        if not extension_id() or len(self.presence_tickets) >= 4096:
+            return None
+        ticket = secrets.token_urlsafe(32)
+        self.presence_tickets[ticket] = (now + 30, dict(identity))
+        return ticket
+
+    def present(self, identity, proof):
+        entry = self.presences.get(proof)
+        return bool(entry and entry[0] == identity and not entry[1].is_set())
+
+    async def _presence(self, ws, ticket):
+        # Discovery has no Link, command queue, page data or authorization.
+        from app.security.stream_sessions import sessions
+        pending = self.presence_tickets.pop(ticket, None)
+        if not pending or pending[0] <= time.monotonic():
+            return
+        identity = pending[1]
+        async with sessions.subscribe(identity) as revoked:
+            if revoked.is_set():
+                return
+            proof = secrets.token_urlsafe(32)
+            self.presences[proof] = (identity, revoked)
+            try:
+                await ws.send_json({'type': 'presence_ready', 'presenceId': proof})
+                while not revoked.is_set():
+                    try:
+                        await read_frame(ws, 15, 128)
+                        return  # No unsolicited messages on this channel.
+                    except TimeoutError:
+                        if revoked.is_set():
+                            return
+                        await ws.send_json({'type': 'heartbeat'})
+                        if await read_frame(ws, 5, 128) != {'type': 'ack'}:
+                            return
+            finally:
+                self.presences.pop(proof, None)
 
     def prepare(self, identity, conversation, *, authorization=None, authorization_expires_at=None):
         self.links = {key: link for key, link in self.links.items() if link.live()}
@@ -302,6 +346,9 @@ class BrowserControl:
         try:
             hello = await read_frame(ws, 5, 1024)
             ticket = hello.get('ticket')
+            if (hello.get('type') == 'presence' and hello.get('version') == 1
+                    and isinstance(ticket, str) and re.fullmatch(ID, ticket)):
+                return await self._presence(ws, ticket)
             if (hello.get('type') != 'hello' or hello.get('version') != 1
                     or not isinstance(ticket, str) or not re.fullmatch(ID, ticket)):
                 return

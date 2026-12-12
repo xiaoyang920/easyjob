@@ -125,3 +125,56 @@ for (const outcome of ['allow', 'chrome permission', 'deny', 'extension missing'
       decision: allow ? 'allow' : 'deny' }])
   })
 }
+
+test('new chats only advertise the browser while the tab has a live extension port', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('token', `qa.${btoa(JSON.stringify({ sub: '7', exp: Date.now() / 1000 + 3600 }))}.test`)
+    localStorage.setItem('userId', '7')
+    const chrome = (window as Window & { chrome?: { runtime?: unknown } }).chrome || {}
+    Object.defineProperty(window, 'chrome', { value: chrome })
+    chrome.runtime = { connect(id: string, options: { name: string }) {
+      if (id !== 'a'.repeat(32) || options.name !== 'easyjob-browser-presence-v1') throw Error('wrong port')
+      let ready: (message: object) => void
+      return {
+        onMessage: { addListener(fn: typeof ready) { ready = fn } },
+        onDisconnect: { addListener(fn: () => void) { window.addEventListener('qa-offline', fn) } },
+        disconnect() {},
+        postMessage({ ticket }: { ticket: string }) {
+          if (ticket === 't'.repeat(43)) ready({ presenceId: 'p'.repeat(43) })
+        },
+      }
+    } }
+  })
+  await page.routeWebSocket('**/*', socket => socket.close())
+  const sent: object[] = []
+  await page.route('**/api/**', async route => {
+    const url = new URL(route.request().url())
+    let data: unknown = []
+    if (url.pathname.endsWith('/browser') && url.searchParams.has('probe')) {
+      data = { extensionId: 'a'.repeat(32), presenceTicket: 't'.repeat(43) }
+    } else if (url.pathname.endsWith('/models')) {
+      data = { defaultProvider: 'deepseek', models: [{ provider: 'deepseek', label: 'DeepSeek', thinkingLevels: [] }] }
+    } else if (url.pathname.endsWith('/chat/stream')) {
+      sent.push(route.request().postDataJSON())
+      return route.fulfill({ contentType: 'text/event-stream', body:
+        'data:__CONV_ID__:101\n\ndata:__REPLY__:{"content":"收到消息"}\n\ndata:[DONE]\n\n' })
+    }
+    await route.fulfill({ json: { code: 200, data } })
+  })
+  await page.goto('/ai-chat')
+  const ready = page.getByText(/浏览器助手已就绪/)
+  await expect(ready).toBeVisible()
+  const input = page.getByRole('textbox', { name: '消息内容' })
+  await input.fill('请查看网页')
+  await input.press('Enter')
+  await expect.poll(() => sent.length).toBe(1)
+  expect(sent[0]).toMatchObject({ browserOnDemand: true, browserPresenceId: 'p'.repeat(43) })
+  await expect(page.getByText('收到消息')).toBeVisible()
+  await page.evaluate(() => window.dispatchEvent(new Event('qa-offline')))
+  await expect(ready).toHaveCount(0)
+  await input.fill('继续')
+  await input.press('Enter')
+  await expect.poll(() => sent.length).toBe(2)
+  expect(sent[1]).not.toHaveProperty('browserPresenceId')
+  expect(sent[1]).not.toHaveProperty('browserOnDemand')
+})

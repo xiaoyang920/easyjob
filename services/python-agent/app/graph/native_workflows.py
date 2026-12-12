@@ -24,23 +24,37 @@ CREATE_DRAFT_REQUEST = re.compile(
 PLATFORM_DRAFT_REQUEST = re.compile(
     r'^(?:我说的是|我想要的是|我想要|我要的是|我要)\s*(?:一[份篇个])?'
     r'(?:能|可以|可)(?:直接)?发布到(?:我们(?:的)?平台|本站|平台)的(?:一[份篇个])?草稿[。！!\s]*$')
+ARTICLE_DRAFT_CLARIFICATION = re.compile(
+    r'^(?:我说(?:的)?|我的意思是)\s*[“「"]?写文章[”」"]?\s*[,，]?\s*就是(?:要|指)?\s*'
+    r'(?:写|生成|创建|保存为)(?:成)?(?:平台|站内)?草稿[。！!\s]*$')
 DRAFT_RETRY_REQUEST = re.compile(
     r'^(?:(?:请|麻烦)\s*)?(?:你\s*)?(?:帮我\s*)?'
-    r'(?:(?:重新|再)\s*试(?:试|一下|下|一次)|重试(?:一下|下|一次)?)[。！？!?\s]*$')
+    r'(?:(?:重新|再|去|现在)\s*试(?:试|一下|下|一次)|重试(?:一下|下|一次)?)[啊吧呀。！？!?\s]*$')
+DRAFT_TOOL_COMMENT = re.compile(
+    r'(?:写)?草稿(?:的)?工具(?:肯定|明明|应该|确实)?(?:是)?有(?:的)?[啊吧呀。！!\s]*')
 CHAT_ONLY_DRAFT_REQUEST = re.compile(r'(?:不(?:用|要)|无需|先别)(?:自动)?(?:保存|存入草稿箱)|只(?:在|发在)聊天(?:里|中)')
+
+
+def draft_retry(text):
+    # Only strip commentary about the failed attempt, never a new task or cancellation.
+    clauses = [part.strip() for part in re.split(r'[，,。！？!?]+', text) if part.strip()]
+    return (any(DRAFT_RETRY_REQUEST.fullmatch(part) for part in clauses)
+            and all(DRAFT_RETRY_REQUEST.fullmatch(part) or DRAFT_TOOL_COMMENT.fullmatch(part)
+                    or part in ('为什么不行', '怎么不行', '怎么回事', '刚才失败了') for part in clauses))
 
 
 def requested_draft(message, history, previous_run):
     """Carry a direct draft request through an immediate, explicit retry."""
     request = message.strip()
-    if DRAFT_RETRY_REQUEST.fullmatch(request):
+    if draft_retry(request):
         if previous_run.get('saved_draft_id'):
             return ''
         request = next((text.strip() for item in reversed(history) if item.get('role') == 'user'
-                        and (text := item.get('content', '')) and not DRAFT_RETRY_REQUEST.fullmatch(text.strip())), '')
+                        and (text := item.get('content', '')) and not draft_retry(text.strip())), '')
     if request.endswith(('吗', '么', '?', '？')) or CHAT_ONLY_DRAFT_REQUEST.search(request):
         return ''
-    if CREATE_DRAFT_REQUEST.match(request) or PLATFORM_DRAFT_REQUEST.fullmatch(request):
+    if (CREATE_DRAFT_REQUEST.match(request) or PLATFORM_DRAFT_REQUEST.fullmatch(request)
+            or ARTICLE_DRAFT_CLARIFICATION.fullmatch(request)):
         return request[:4000]
     return ''
 
