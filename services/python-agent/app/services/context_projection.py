@@ -72,10 +72,16 @@ def context_breakdown(messages, schemas=()):
     total = request_tokens(messages, schemas)
     parts = {'system': message_tokens(messages[0]) if messages else 0}
     if len(messages) > 1:
+        context_positions = [index for index, message in enumerate(messages)
+                             if getattr(message, 'name', None) in ('easyjob_history', 'easyjob_runtime')]
+        if not context_positions:
+            context_positions = [1]
+        payload = {}
         try:
-            payload = json.loads(messages[1].content)
+            for index in context_positions:
+                payload.update(json.loads(messages[index].content))
         except (ValueError, TypeError):
-            payload = {}
+            payload.clear()
         groups = {'history': ('history', 'history_summary', 'history_window'),
                   'tool_results': ('successful_tasks', 'previous_run', 'public_source_index'),
                   'memory': ('memory', 'user_profile', 'active_constraints'),
@@ -86,7 +92,8 @@ def context_breakdown(messages, schemas=()):
             for r in payload.get('successful_tasks', {}).values())
         parts['omitted_messages'] = payload.get('history_window', {}).get('omitted_messages', 0)
         parts['unloaded_history'] = int(payload.get('history_window', {}).get('earlier_history_available', False))
-    parts['current_and_images'] = sum(message_tokens(m) for m in messages[2:])
+        parts['current_and_images'] = sum(message_tokens(m) for index, m in enumerate(messages[1:], 1)
+                                          if index not in context_positions)
     parts['total_tokens'] = total
     # JSON framing, other execution metadata and schemas are accounted for here.
     parts['other_and_schemas'] = max(0, total - sum(parts.get(k, 0) for k in

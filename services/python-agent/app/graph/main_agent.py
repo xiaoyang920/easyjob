@@ -274,6 +274,8 @@ BOUNDARY_REASONS = {
     'native_answer_invalid_reference': '重新生成后仍有引用无法核对，请重试。',
     'native_answer_unverified_execution': '重新生成后仍有操作结果无法确认，请查看相关操作状态。',
     'native_answer_incomplete': '模型未能生成完整答复，请重试。',
+    'native_answer_tool_format': '模型未按要求生成答复，请重试。',
+    'native_draft_not_generated': '这次未能生成待保存的草稿。可以重试，或补充草稿主题和要使用的资料。',
     'context_budget': '当前资料超出处理预算，请收窄任务或指定要使用的资料。',
     'action_contract': '本轮动作格式未通过校验，已停止执行。请重新描述目标后再试。',
     'browser_reply_unavailable': '浏览器操作已返回页面资料，但未能整理出可靠的答复。可以继续读取当前页面，已执行的操作无需再做一次。',

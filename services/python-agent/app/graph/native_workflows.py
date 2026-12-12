@@ -1,4 +1,5 @@
 """Native entry points for the existing writing and delegated task graphs."""
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,18 +15,45 @@ WRITE_DRAFT = 'create_article_draft'
 DELEGATE = 'delegate_tasks'
 LONG_WORKFLOW_TOOLS = frozenset({WRITE_DRAFT, DELEGATE})
 WORKFLOW_NAMES = ('drafts', 'delegation')
+CREATE_DRAFT_REQUEST = re.compile(
+    r'^(?:你\s*)?(?:(?:请|麻烦|帮我)\s*)*(?:把(?:刚才|上面|这)(?:的|篇|段|个|份)?(?:文章|内容|回答)\s*)?'
+    r'(?:(?:写|整理|改)(?:成|为)(?:平台|站内)?草稿|(?:保存|存)(?:成|为|入|到)?草稿(?:箱)?|'
+    r'(?:写|生成|创建|新建)(?:一?[份篇个]|一)?(?:新)?(?:平台|站内)?草稿|'
+    r'(?:写|生成|创建|新建)(?:一?[份篇个]|一)[^。！？?\n]{1,70}草稿)'
+    r'(?!怎么|是什么|的(?:方法|方式|技巧|流程|步骤))')
+PLATFORM_DRAFT_REQUEST = re.compile(
+    r'^(?:我说的是|我想要的是|我想要|我要的是|我要)\s*(?:一[份篇个])?'
+    r'(?:能|可以|可)(?:直接)?发布到(?:我们(?:的)?平台|本站|平台)的(?:一[份篇个])?草稿[。！!\s]*$')
+DRAFT_RETRY_REQUEST = re.compile(r'^(?:请\s*)?(?:重新试试|再试一次|重新试一次|重试(?:一下|一次)?|再试试)[。！!\s]*$')
+CHAT_ONLY_DRAFT_REQUEST = re.compile(r'(?:不(?:用|要)|无需|先别)(?:自动)?(?:保存|存入草稿箱)|只(?:在|发在)聊天(?:里|中)')
+
+
+def requested_draft(message, history, previous_run):
+    """Carry a direct draft request through an immediate, explicit retry."""
+    request = message.strip()
+    if DRAFT_RETRY_REQUEST.fullmatch(request):
+        if previous_run.get('saved_draft_id'):
+            return ''
+        request = next((text.strip() for item in reversed(history) if item.get('role') == 'user'
+                        and (text := item.get('content', '')) and not DRAFT_RETRY_REQUEST.fullmatch(text.strip())), '')
+    if request.endswith(('吗', '么', '?', '？')) or CHAT_ONLY_DRAFT_REQUEST.search(request):
+        return ''
+    if CREATE_DRAFT_REQUEST.match(request) or PLATFORM_DRAFT_REQUEST.fullmatch(request):
+        return request[:4000]
+    return ''
 
 
 class DiscoverWorkflowArgs(BaseModel):
     model_config = ConfigDict(extra='forbid')
     workflow: Literal['drafts', 'delegation'] = Field(
-        description='drafts 读取本人草稿或生成待审批草稿；delegation 执行有依赖的复杂检索和分析。')
+        description='用户要求操作本人草稿时载入 drafts。有依赖的复杂检索与分析使用 delegation。')
 
 
 class CreateDraftArgs(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     instruction: str = Field(min_length=1, max_length=4000, description='写作目标、拟定标题、风格与用户要求。')
-    depends_on: list[str] = Field(default_factory=list, max_length=8, description='本轮已完成的资料任务 ID。')
+    depends_on: list[str] = Field(default_factory=list, max_length=8,
+        description='基于指定资料、站内或网页内容写作时，先读取实际正文，再填本轮已完成的资料任务 ID。')
     required_skills: list[str] = Field(default_factory=list, max_length=4)
     requires_evidence: bool = Field(default=False, description='基于指定资料或检索结果写作时设为 true。')
     draft_source_task_id: str | None = Field(default=None, pattern=r'^[a-z][a-z0-9_]{0,39}$',
@@ -41,12 +69,15 @@ def workflow_schemas(state):
     if missing:
         discovery = DiscoverWorkflowArgs.model_json_schema()
         discovery['properties']['workflow']['enum'] = missing
+        if 'drafts' in enabled:
+            discovery['properties']['workflow']['description'] = '仅用于复杂任务委派。草稿流程已经载入。'
         tools.append({'name': DISCOVER_WORKFLOW, 'description': '按需载入尚未启用的流程工具', 'parameters': discovery})
-    if 'drafts' in enabled and not state.get('business_complete'):
-        tools.append({'name': WRITE_DRAFT, 'description': '生成或更新一篇草稿，核验后等待用户审批保存',
+    if 'drafts' in enabled:
+        tools.append({'name': WRITE_DRAFT,
+                      'description': '用户要求草稿且已有足够主题、提纲或资料时单独调用。生成或更新一篇草稿，核验后等待用户确认保存。',
                       'parameters': CreateDraftArgs.model_json_schema()})
     if 'delegation' in enabled:
-        tools.append({'name': DELEGATE, 'description': '委派有依赖的检索和分析任务，使用任务 ID 连接结果',
+        tools.append({'name': DELEGATE, 'description': '单独调用以委派有依赖的检索和分析任务，使用任务 ID 连接结果',
                       'parameters': DependencyPlan.model_json_schema()})
     return tools
 

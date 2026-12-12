@@ -88,9 +88,10 @@ class PublicSourceTests(IsolatedAsyncioTestCase):
         llm_history.previous.assert_awaited_once_with(11, 7, RUN_ID, summary_only=True)
         self.assertEqual(LATER_RUN, state['previous_run']['run_id'])
         tid = next(iter(state['public_source_index']))
-        messages = native.render_request(state, answering=False)([])
-        self.assertNotIn('参数为 42', messages[1].content)
-        self.assertIn('第三节', messages[1].content)
+        messages = native.render_request(state, answering=False)([]).messages
+        context = next(message.content for message in messages if message.name == 'easyjob_runtime')
+        self.assertNotIn('参数为 42', context)
+        self.assertIn('第三节', context)
         self.assertEqual(1, db.fetch_all.await_count)
         tool_state = pending(experiment() | {
             'conversation_id': 11, 'user_id': 7, 'public_source_index': state['public_source_index']},

@@ -47,6 +47,8 @@ class AgentState(TypedDict):
     native_phase_two: NotRequired[bool]
     native_full: NotRequired[bool]
     native_workflows: NotRequired[list[str]]
+    native_draft_request: NotRequired[str]
+    native_draft_retry: NotRequired[bool]
     loaded_standalone_skill_ids: NotRequired[list[str]]
     public_source_index: NotRequired[dict[str, dict]]
     native_workflow_call: NotRequired[dict | None]

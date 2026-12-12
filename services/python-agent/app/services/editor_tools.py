@@ -21,9 +21,12 @@ class EditorSnapshot(BaseModel):
 
 class EditorEdit(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    source_task_id: str = Field(pattern=r'^[a-z][a-z0-9_]{0,39}$')
-    target: Literal['title', 'summary', 'body', 'selection']
-    replacement: str = Field(min_length=1, max_length=16000)
+    source_task_id: str = Field(pattern=r'^[a-z][a-z0-9_]{0,39}$',
+        description='本轮成功调用 read_editor 并读取当前快照后返回的任务 ID。')
+    target: Literal['title', 'summary', 'body', 'selection'] = Field(
+        description='替换全文前必须读取完整且可替换的正文。修改选区前必须读取当前选区。')
+    replacement: str = Field(min_length=1, max_length=16000,
+        description='正文替换使用 Markdown。标题、摘要、选区替换使用纯文本。')
     explanation: str = Field(default='', max_length=500)
 
 

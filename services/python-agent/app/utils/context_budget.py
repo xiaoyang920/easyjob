@@ -35,6 +35,8 @@ def message_tokens(message):
         payload = {key: message[key] for key in ('role', 'content', 'name', 'tool_calls', 'tool_call_id') if key in message}
     else:
         payload = {'role': message.type, 'content': message.content}
+        if getattr(message, 'name', None):
+            payload['name'] = message.name
         if getattr(message, 'tool_calls', None):
             payload['tool_calls'] = message.tool_calls
         if getattr(message, 'tool_call_id', None):

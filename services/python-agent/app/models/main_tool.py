@@ -22,16 +22,17 @@ class KnowledgeArgs(ToolArgs):
 
 
 class MemoryArgs(ToolArgs):
-    query: str = Field(min_length=1, max_length=4000)
+    query: str = Field(min_length=1, max_length=4000, description='需要召回的内容，或修改和忘记前需要定位的既有记忆。')
 
 
 class DraftArgs(ToolArgs):
-    article_id: BlogId | None = None
-    keyword: str | None = Field(default=None, min_length=1, max_length=200)
+    article_id: BlogId | None = Field(default=None, description='已知本人草稿 ID 时读取当前工作版本全文。')
+    keyword: str | None = Field(default=None, min_length=1, max_length=200, description='草稿 ID 未知时用标题关键词查找。')
 
 
 class EditorArgs(ToolArgs):
-    part: Literal['document', 'selection'] = 'document'
+    part: Literal['document', 'selection'] = Field(default='document',
+        description='涉及当前文章时先读取快照。修改选中文字时读取 selection，替换全文时读取 document。')
 
 
 class WebSearchArgs(ToolArgs):
@@ -58,10 +59,12 @@ class TrendingArgs(ToolArgs):
 
 
 class ResultSelection(ToolArgs):
-    source_task_id: str = Field(min_length=1, max_length=80)
+    source_task_id: str = Field(min_length=1, max_length=80,
+        description='公共资料目录中的原始任务 ID。未命中时改用原始 ID 按章节或范围读取。')
     start_char: int = Field(default=0, ge=0, le=1048576)
     max_chars: int = Field(default=12000, ge=500, le=24000)
-    query: str | None = Field(default=None, min_length=1, max_length=200)
+    query: str | None = Field(default=None, min_length=1, max_length=200,
+        description='回读大结果时优先用 query 或 queries 定位所需片段。')
     citation_id: str | None = Field(default=None, min_length=1, max_length=160)
     queries: list[Annotated[str, Field(min_length=1, max_length=200)]] | None = Field(default=None, min_length=1, max_length=5)
     section_id: str | None = Field(default=None, min_length=1, max_length=80)
@@ -81,12 +84,12 @@ class ResultSelection(ToolArgs):
 
 
 class ResultArgs(ResultSelection):
-    allow_web: bool = False
+    allow_web: bool = Field(default=False, description='本轮允许联网且所选结果来自网页时，设置 allow_web=true。')
 
 
 class ResultsArgs(ToolArgs):
     requests: list[ResultSelection] = Field(min_length=1, max_length=4)
-    allow_web: bool = False
+    allow_web: bool = Field(default=False, description='本轮允许联网且批次包含网页结果时，设置 allow_web=true。')
 
 
 class HistorySearchArgs(ToolArgs):
@@ -292,7 +295,8 @@ class DiscoverPluginTools(ToolRequest):
 
 class PluginArgs(PluginDiscoveryArgs):
     tool_name: str = Field(pattern=r'^[A-Za-z0-9_.-]{1,128}$')
-    arguments_json: str = Field(min_length=2, max_length=4096)
+    arguments_json: str = Field(min_length=2, max_length=4096,
+        description='按连接器返回的 argument_schema 填写 JSON 对象字符串，并包含 common_required 中的字段。')
 
 
 class CallPluginTool(ToolRequest):

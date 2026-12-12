@@ -148,7 +148,6 @@ class ArticleRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('create_article_draft', names)
         self.assertIn('read_draft', names)
         self.assertNotIn('delegate', names)
-        self.assertNotIn('通过 discover_workflow 载入 drafts', native_main_agent.render_request(state, False)([])[0].content)
 
     async def test_native_stream_mode_accepts_real_web_chat_payloads(self):
         from app.public_api import ChatInput

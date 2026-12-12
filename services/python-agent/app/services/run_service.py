@@ -219,12 +219,19 @@ class RunService:
         state['previous_run'] = {**previous_run, 'reusable_results': reusable} if previous_run else {}
         state['public_source_index'] = public_index
         if strategy and (full_native or not (browser_session or request.image_paths)):
-            from app.graph.native_main_agent import native_run_options
+            from app.graph.native_main_agent import native_run_options, source_restrictions
             state.update(native_run_options(message, strategy, state.get('task_context'),
                                             phase_two=experiment in ('phase2_experiment', 'native_stream'),
                                             has_editor=bool(editor), full=full_native))
-            if full_native and writing is not None:
-                state['native_workflows'] = ['drafts']
+            if full_native:
+                from app.graph.native_workflows import requested_draft
+                draft_request = requested_draft(message, context, previous_run) if not browser_session else ''
+                state['native_draft_request'] = draft_request
+                if draft_request:
+                    state['restricted_capabilities'] = sorted(
+                        set(state['restricted_capabilities']) | source_restrictions(draft_request))
+                if writing is not None or draft_request:
+                    state['native_workflows'] = ['drafts']
             if full_native and browser_session:
                 state['native_browser_task'] = {'goal': message, 'url': None, 'step': 0}
         if origin is not None and article is None:

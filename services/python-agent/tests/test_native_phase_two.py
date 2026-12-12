@@ -13,7 +13,7 @@ from app.services import plugins, tool_approval
 from app.services.answer_stream import DirectAnswerStream, live_answer_controls
 from app.services.checkpoint_recovery import validate_snapshot
 from app.services.run_service import interrupt_payload
-from test_native_tool_loop import StreamingModel, experiment, pending, tool
+from test_native_tool_loop import StreamingModel, tool_receipts, experiment, pending, tool
 from test_tool_approval import ApprovalRepository
 
 
@@ -52,10 +52,15 @@ class NativePhaseTwoTests(IsolatedAsyncioTestCase):
             rejected = await native.native_execute_tools(pending(state, [invalid]))
             self.assertNotIn('memory_changes_queued', rejected)
             update = await native.native_execute_tools(pending(state, [first, duplicate]))
+            retry = await native.native_execute_tools(pending(state | update, [duplicate]))
         self.assertEqual(2, enqueue_write.await_count)
         self.assertTrue(update['memory_changes_queued'])
         self.assertEqual('pending', update['memory_write_status'])
-        self.assertEqual('blocked', json.loads(update['native_messages'][-1]['data']['content'])['status'])
+        self.assertEqual(native.tool_schemas(state), native.tool_schemas(state | update))
+        for result in (update, retry):
+            receipt = json.loads(result['native_messages'][-1]['data']['content'])
+            self.assertEqual('blocked', receipt['status'])
+            self.assertIn('已处理过', receipt['message'])
         answer, reason = native.delivery(state | update, '我已经记住了。', {})
         self.assertIsNone(reason)
         self.assertIn('正在后台保存', answer['final_reply'])
@@ -176,8 +181,8 @@ class NativePhaseTwoTests(IsolatedAsyncioTestCase):
             self.assertFalse(repository.receipts)
             post.assert_not_awaited()
             if needs_correction:
-                self.assertIn('先调用 discover_plugin_tools', model.requests[1][-1].content)
-                self.assertIn('owner、repo、title 和 body', model.requests[3][-1].content)
+                self.assertIn('先调用 discover_plugin_tools', tool_receipts(model.requests[1])[-1].content)
+                self.assertIn('owner、repo、title 和 body', tool_receipts(model.requests[3])[-1].content)
             # Simulate losing the compiled graph and reloading the same checkpoint.
             with patch.object(native.settings, 'AGENT_MAIN_LOOP_MODE', 'structured'):
                 graph = _build_graph().compile(checkpointer=saver)

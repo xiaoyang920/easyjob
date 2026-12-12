@@ -10,13 +10,15 @@ from langgraph.types import Command
 
 from app.graph import action_runtime, builder, native_browser, native_main_agent as native, staged_runtime
 from app.graph.nodes import writing_worker
+from app.graph.native_workflows import requested_draft
 from app.graph.state_factory import create_initial_state
 from app.models.draft import DraftOutput
 from app.services import browser_control, main_tools
+from app.services.answer_stream import DirectAnswerStream
 from app.services.result_access import result_version
 from app.services.run_service import interrupt_payload
 from fakes import RUN_ID, repository
-from test_native_tool_loop import StreamingModel, tool
+from test_native_tool_loop import StreamingModel, runtime_payload, streamed_graph, tool, tool_receipts
 
 
 def workflow_state(message, **values):
@@ -29,6 +31,103 @@ def response(name, call_id, args):
 
 
 class NativeWorkflowTests(IsolatedAsyncioTestCase):
+    async def test_retry_of_draft_request_routes_chat_candidate_to_save_confirmation(self):
+        from app.services.run_service import RunService
+
+        history = [{'role': 'user', 'content': '介绍这部小说'}, {'role': 'assistant', 'content': '小说简介。'},
+                   {'role': 'user', 'content': '写成草稿，只查站内'}]
+        conv = SimpleNamespace(resolve_origin=AsyncMock(return_value=None),
+            get_context_for_llm=AsyncMock(return_value=history), add_message=AsyncMock(return_value=123))
+        service = RunService(conv, SimpleNamespace(load_context=AsyncMock(return_value={})), repository(),
+            history=SimpleNamespace(previous=AsyncMock(return_value=({}, {})), public_directory=AsyncMock(return_value={})))
+        request = SimpleNamespace(conversation_id=11, request_id='retry-draft', user_id=7,
+            origin_article_id=None, message='重新试试', image_paths=[])
+        abandoned = '这是一段没有交付到草稿流程的正文。'
+        model = StreamingModel(responses=[[AIMessageChunk(content=abandoned)],
+            response('create_article_draft', 'draft', {'instruction': '把小说简介写成草稿'})])
+        content = DraftOutput(title='小说简介', summary='内容摘要', content='这是小说简介的草稿正文。')
+        with patch.object(native.settings, 'AGENT_MAIN_LOOP_MODE', 'native_stream'), \
+                patch.object(native, 'get_llm', return_value=model), \
+                patch.object(staged_runtime, 'run_repository', repository()), \
+                patch.object(writing_worker, 'generate_draft', AsyncMock(return_value=content)) as generate, \
+                patch.object(writing_worker, 'save_approved_draft', AsyncMock(return_value=42)) as save:
+            _, config, state = await service.prepare_chat(request, None)
+            graph = builder._build_graph().compile(checkpointer=InMemorySaver())
+            await graph.ainvoke(state, config)
+            approval = interrupt_payload(await graph.aget_state(config))
+            self.assertEqual('confirm_save_draft', approval['action'])
+            save.assert_not_awaited()
+            saved = await graph.ainvoke(Command(resume={'runId': RUN_ID, 'draftHash': approval['draftHash'],
+                                                       'action': 'approve'}), config)
+        self.assertEqual('重新试试', state['user_message'])
+        self.assertEqual('写成草稿，只查站内', state['native_draft_request'])
+        self.assertEqual(['plugin_read', 'web_search'], state['restricted_capabilities'])
+        self.assertEqual(42, saved['draft_article_id'])
+        self.assertEqual(native.tool_schemas(saved | {'business_complete': False}), native.tool_schemas(saved))
+        self.assertIn('上一轮只返回了聊天正文', runtime_payload(model.requests[1])['draft_retry_notice'])
+        self.assertIn('小说简介', model.requests[1][1].content)
+        self.assertNotIn(abandoned, model.requests[1][1].content)
+        generate.assert_awaited_once()
+        save.assert_awaited_once()
+
+    async def test_platform_draft_requests_recover_from_text_tool_markup(self):
+        from app.services.run_service import RunService
+
+        for message in ('你写成草稿', '我说的是能发布到我们平台的草稿'):
+            with self.subTest(message=message):
+                history = [{'role': 'user', 'content': '写一篇小说介绍'},
+                           {'role': 'assistant', 'content': '小说简介。'}]
+                conv = SimpleNamespace(resolve_origin=AsyncMock(return_value=None),
+                    get_context_for_llm=AsyncMock(return_value=history), add_message=AsyncMock(return_value=123))
+                repo = repository()
+                service = RunService(conv, SimpleNamespace(load_context=AsyncMock(return_value={})), repo,
+                    history=SimpleNamespace(previous=AsyncMock(return_value=({}, {})),
+                                            public_directory=AsyncMock(return_value={})))
+                request = SimpleNamespace(conversation_id=11, request_id='platform-draft', user_id=7,
+                    origin_article_id=None, message=message, image_paths=[])
+                model = StreamingModel(responses=[[
+                    AIMessageChunk(content='我先确认一下。< | | DSML | | invoke name="discover_plugin_tools">'),
+                    AIMessageChunk(content='{"query": "创建文章草稿"}</ | | DSML | | invoke>'),
+                ], response('create_article_draft', 'draft', {'instruction': '写一篇小说介绍'})])
+                content = DraftOutput(title='小说介绍', summary='摘要', content='小说介绍正文。')
+                with patch.object(native.settings, 'AGENT_MAIN_LOOP_MODE', 'native_stream'), \
+                        patch.object(native, 'get_llm', return_value=model), \
+                        patch.object(staged_runtime, 'run_repository', repo), \
+                        patch.object(native, 'native_execute_tools', AsyncMock()) as execute, \
+                        patch.object(writing_worker, 'generate_draft', AsyncMock(return_value=content)), \
+                        patch.object(writing_worker, 'save_approved_draft', AsyncMock()) as save:
+                    _, config, state = await service.prepare_chat(request, None)
+                    graph = builder._build_graph().compile(checkpointer=InMemorySaver())
+                    await graph.ainvoke(state, config)
+                    approval = interrupt_payload(await graph.aget_state(config))
+                self.assertEqual(message, state['native_draft_request'])
+                self.assertEqual('create_article_draft', runtime_payload(model.requests[0])['draft_workflow']['next_tool'])
+                self.assertEqual('confirm_save_draft', approval['action'])
+                self.assertNotIn('DSML', str(model.requests[1]))
+                execute.assert_not_awaited()
+                save.assert_not_awaited()
+
+    async def test_draft_without_tool_delivery_is_incomplete_and_does_not_stream_chat_text(self):
+        text = '聊天里的草稿正文。'
+        state = workflow_state('写成草稿', native_draft_request='写成草稿', native_workflows=['drafts'])
+        model = StreamingModel(responses=[[AIMessageChunk(content=text)], [AIMessageChunk(content=text)]])
+        with patch.object(native, 'get_llm', return_value=model):
+            frames, result = await streamed_graph(state, DirectAnswerStream(min_interval=0))
+        self.assertEqual(2, model.i)
+        self.assertFalse(frames)
+        self.assertEqual('native_draft_not_generated', result['backend_boundary']['reason_code'])
+        self.assertNotIn(text, result['final_reply'])
+
+    def test_draft_intent_does_not_resume_unrelated_or_completed_actions(self):
+        history = [{'role': 'user', 'content': '写成草稿'}, {'role': 'assistant', 'content': '尚未生成。'}]
+        self.assertEqual('写成草稿', requested_draft('重新试试', history, {}))
+        self.assertEqual('把这篇文章写成草稿', requested_draft('把这篇文章写成草稿', [], {}))
+        self.assertEqual('', requested_draft('重新试试', history, {'saved_draft_id': '42'}))
+        for request in ('解释一下', '写草稿的方法', '写个草稿给我，不用保存', '写成草稿是什么意思？'):
+            self.assertEqual('', requested_draft(request, history, {}))
+        history.append({'role': 'user', 'content': '解释一下'})
+        self.assertEqual('', requested_draft('重新试试', history, {}))
+
     async def test_draft_reaches_approval_after_an_empty_historical_read(self):
         from test_editor_tools import snapshot
 
@@ -64,9 +163,9 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
         generate.assert_awaited_once()
         self.assertIn(source['result'], generate.await_args.args[0])
         save.assert_not_awaited()
-        discovery_receipt = json.loads(model.requests[1][-1].content)
-        first_read = json.loads(model.requests[2][-1].content)
-        alias_read = json.loads(model.requests[3][-1].content)
+        discovery_receipt = json.loads(tool_receipts(model.requests[1])[-1].content)
+        first_read = json.loads(tool_receipts(model.requests[2])[-1].content)
+        alias_read = json.loads(tool_receipts(model.requests[3])[-1].content)
         self.assertEqual(native.WORKFLOW_ALREADY_LOADED, discovery_receipt['code'])
         self.assertEqual('insufficient_evidence', first_read['status'])
         self.assertEqual('blocked', alias_read['status'])
@@ -145,9 +244,9 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
         with patch.object(native, 'get_llm', return_value=model), patch.object(action_runtime, 'run_subagent', worker):
             result = await builder._build_graph().compile().ainvoke(state)
         self.assertEqual(['source', 'combined'], executed)
-        self.assertEqual('analysis', model.requests[-1][-1].tool_call_id)
+        self.assertEqual('analysis', tool_receipts(model.requests[-1])[-1].tool_call_id)
         self.assertEqual({'tasks': {'source': 'succeeded', 'combined': 'succeeded'}},
-                         json.loads(model.requests[-1][-1].content))
+                         json.loads(tool_receipts(model.requests[-1])[-1].content))
         self.assertEqual('已完成分步整理。', result['final_reply'])
 
     async def test_browser_authorization_can_resume_to_native_browser_node(self):
@@ -215,8 +314,8 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
         self.assertTrue(seen_schemas)
         self.assertTrue(set(seen_schemas) <= browser_control.BROWSER_TOOLS)
         self.assertIn('PRIVATE_DOM_MARKER', browser_invoke.await_args.args[0][1].content)
-        self.assertNotIn('PRIVATE_DOM_MARKER', main_model.requests[0][1].content)
-        self.assertIn('页面标题是测试文档', main_model.requests[0][1].content)
+        self.assertNotIn('PRIVATE_DOM_MARKER', json.dumps(runtime_payload(main_model.requests[0]), ensure_ascii=False))
+        self.assertIn('页面标题是测试文档', json.dumps(runtime_payload(main_model.requests[0]), ensure_ascii=False))
         self.assertEqual('页面标题是测试文档。', result['final_reply'])
 
     def test_browser_view_keeps_recent_unique_text_only_from_the_current_page(self):

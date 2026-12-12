@@ -10,7 +10,16 @@ from app.services.traced_chat_model import model_message_text
 
 live_answer_controls = ContextVar('live_answer_controls', default=None)
 REFERENCE_TAIL = re.compile(r'\[[a-z0-9_:]*\]?$')
+TOOL_MARKUP = re.compile(r'<\s*/?\s*[|｜][|｜\s]*DSML', re.IGNORECASE)
+TOOL_MARKUP_TAIL = re.compile(r'<\s*/?\s*(?:[|｜][|｜\s]*(?:D(?:S(?:M)?)?)?)?\Z', re.IGNORECASE)
 NATIVE_ANSWER_NODES = {'native_main_node', 'native_answer_node'}
+
+
+def has_tool_markup(text):
+    if TOOL_MARKUP.search(text):
+        return True
+    tail = TOOL_MARKUP_TAIL.search(text)
+    return bool(tail and re.search(r'[|｜]\s*D', tail[0], re.IGNORECASE))
 
 
 def model_reply_interrupted(message):
@@ -143,6 +152,11 @@ class DirectAnswerStream:
             return []
         if call['checks'] is None or self.call_id not in (None, key):
             return []
+        if (has_tool_markup(reply) if force else TOOL_MARKUP.search(reply)):
+            call['checks'] = None
+            return self.discard_native(key)
+        if not force and (tail := TOOL_MARKUP_TAIL.search(reply)):
+            reply = reply[:tail.start()]
         citations, facts = call['checks']
         frames = self.publish_text(key, reply, citations, facts, force, native=True)
         if frames is None:
