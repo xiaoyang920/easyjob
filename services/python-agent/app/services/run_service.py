@@ -228,6 +228,12 @@ class RunService:
                 draft_request = requested_draft(message, context, previous_run) if not browser_session else ''
                 state['native_draft_request'] = draft_request
                 if draft_request:
+                    from app.services.answer_stream import has_tool_markup
+                    state['history_messages'] = [
+                        item if item.get('role') != 'assistant' or not has_tool_markup(item.get('content') or '')
+                        else {**item, 'content': '该回复的工具调用格式无效，未生成可用结果。'}
+                        for item in context
+                    ]
                     state['restricted_capabilities'] = sorted(
                         set(state['restricted_capabilities']) | source_restrictions(draft_request))
                 if writing is not None or draft_request:

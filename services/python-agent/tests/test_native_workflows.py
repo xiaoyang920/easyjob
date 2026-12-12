@@ -35,13 +35,16 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
         from app.services.run_service import RunService
 
         history = [{'role': 'user', 'content': '介绍这部小说'}, {'role': 'assistant', 'content': '小说简介。'},
-                   {'role': 'user', 'content': '写成草稿，只查站内'}]
+                   {'role': 'user', 'content': '写成草稿，只查站内'},
+                   {'role': 'assistant', 'content': '草稿尚未生成。'},
+                   {'role': 'user', 'content': '你再试一下'},
+                   {'role': 'assistant', 'content': '< | | DSML | | calls>旧工具调用</ | | DSML | | calls>'}]
         conv = SimpleNamespace(resolve_origin=AsyncMock(return_value=None),
             get_context_for_llm=AsyncMock(return_value=history), add_message=AsyncMock(return_value=123))
         service = RunService(conv, SimpleNamespace(load_context=AsyncMock(return_value={})), repository(),
             history=SimpleNamespace(previous=AsyncMock(return_value=({}, {})), public_directory=AsyncMock(return_value={})))
         request = SimpleNamespace(conversation_id=11, request_id='retry-draft', user_id=7,
-            origin_article_id=None, message='重新试试', image_paths=[])
+            origin_article_id=None, message='你重新试下', image_paths=[])
         abandoned = '这是一段没有交付到草稿流程的正文。'
         model = StreamingModel(responses=[[AIMessageChunk(content=abandoned)],
             response('create_article_draft', 'draft', {'instruction': '把小说简介写成草稿'})])
@@ -59,7 +62,7 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
             save.assert_not_awaited()
             saved = await graph.ainvoke(Command(resume={'runId': RUN_ID, 'draftHash': approval['draftHash'],
                                                        'action': 'approve'}), config)
-        self.assertEqual('重新试试', state['user_message'])
+        self.assertEqual('你重新试下', state['user_message'])
         self.assertEqual('写成草稿，只查站内', state['native_draft_request'])
         self.assertEqual(['plugin_read', 'web_search'], state['restricted_capabilities'])
         self.assertEqual(42, saved['draft_article_id'])
@@ -67,6 +70,7 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
         self.assertIn('上一轮只返回了聊天正文', runtime_payload(model.requests[1])['draft_retry_notice'])
         self.assertIn('小说简介', model.requests[1][1].content)
         self.assertNotIn(abandoned, model.requests[1][1].content)
+        self.assertNotIn('DSML', model.requests[1][1].content)
         generate.assert_awaited_once()
         save.assert_awaited_once()
 
@@ -120,10 +124,12 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
 
     def test_draft_intent_does_not_resume_unrelated_or_completed_actions(self):
         history = [{'role': 'user', 'content': '写成草稿'}, {'role': 'assistant', 'content': '尚未生成。'}]
-        self.assertEqual('写成草稿', requested_draft('重新试试', history, {}))
+        for retry in ('重新试试', '你重新试下', '你再试下', '请你重试一下', '麻烦你再试一次？'):
+            with self.subTest(retry=retry):
+                self.assertEqual('写成草稿', requested_draft(retry, history, {}))
         self.assertEqual('把这篇文章写成草稿', requested_draft('把这篇文章写成草稿', [], {}))
         self.assertEqual('', requested_draft('重新试试', history, {'saved_draft_id': '42'}))
-        for request in ('解释一下', '写草稿的方法', '写个草稿给我，不用保存', '写成草稿是什么意思？'):
+        for request in ('解释一下', '你重新试下网页搜索', '写草稿的方法', '写个草稿给我，不用保存', '写成草稿是什么意思？'):
             self.assertEqual('', requested_draft(request, history, {}))
         history.append({'role': 'user', 'content': '解释一下'})
         self.assertEqual('', requested_draft('重新试试', history, {}))
