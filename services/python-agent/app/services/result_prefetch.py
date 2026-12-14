@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from app.config import settings
 from app.utils.context_budget import ensure_request_budget, input_budget, request_tokens
 from app.utils.token_utils import count_tokens
+from app.tools.public_queries import run_only_web_result
 
 
 def candidates(state, view):
@@ -30,7 +31,7 @@ def candidates(state, view):
         if (view.get(tid, {}).get('content_scope') != 'index_only'
                 or source.get('kind') != 'search' or source.get('retrieval_target') != 'knowledge'
                 or source.get('private_context') or source.get('source_context')
-                or source.get('tool_name') in ('web_search', 'read_webpage')
+                or run_only_web_result(source) or source.get('tool_name') in ('web_search', 'read_webpage')
                 or any(c.get('url') and not c.get('articleId') for c in source.get('citations') or [])):
             continue
         ids = [str(c['id']) for c in source.get('citations') or [] if '[' + str(c['id']) + ']' in message]

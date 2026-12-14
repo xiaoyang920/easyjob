@@ -4,6 +4,7 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 
 from app.clients.mysql_client import db
+from app.tools.public_queries import PUBLIC_QUERY_TOOLS, run_only_web_result
 from app.services.evidence_verifier import verify_public_evidence
 from app.services.delivery_outcome import incomplete_delivery
 
@@ -12,14 +13,21 @@ NOTICES = {'failed': '本次处理失败，已完成的活动保留在下方，�
            'expired': '本次处理超时或执行连接中断，可以继续提问。',
            'cancelled': '本次生成已停止，可以继续提问。'}
 
-PUBLIC_QUERY_TOOLS = frozenset({'get_article_comments', 'get_user_articles', 'get_trending_topics'})
-
 
 def decode(raw):
     return json.loads(raw) if isinstance(raw, str) else raw or {}
 
 
 def public_result(result):
+    """Only results eligible for reuse in another run."""
+    return not run_only_web_result(result) and readable_result(result)
+
+
+def readable_result(result):
+    """Source eligibility for readback. The reader also checks live permissions."""
+    if run_only_web_result(result) and (
+            result.get('previous_run_id') or result.get('source_context') or result.get('directory_key')):
+        return False
     public_readback = (result.get('kind') == 'tool' and result.get('actor') == 'main'
                        and result.get('tool_name') in ('read_task_result', 'read_task_results'))
     public_query = (result.get('kind') == 'tool' and result.get('actor') == 'main'

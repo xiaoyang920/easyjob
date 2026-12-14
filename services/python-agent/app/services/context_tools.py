@@ -5,6 +5,7 @@ from app.clients.mysql_client import db
 from app.services.conversation import ConversationService
 from app.services.evidence_verifier import verify_public_evidence
 from app.security.capabilities import require_capability
+from app.tools.public_queries import run_only_web_result
 
 
 def result(text, citations=None):
@@ -27,11 +28,11 @@ def validate_result_access(context, sources):
 
 
 def _validate_result(context, source):
-    from app.services.run_history import public_result
-    if not source or not public_result(source):
+    from app.services.run_history import readable_result
+    if not source or not readable_result(source):
         raise ValueError('只能读取当前运行或本会话目录里的公共只读任务结果，私有资料使用专用工具')
     citations = source.get('citations') or []
-    if (any(c.get('url') and not c.get('articleId') for c in citations)
+    if (run_only_web_result(source) or any(c.get('url') and not c.get('articleId') for c in citations)
             or source.get('tool_name') in ('web_search', 'read_webpage')):
         require_capability(context, 'web_search')
     if any(c.get('articleId') and not c.get('sourceHash') for c in citations):
@@ -43,6 +44,8 @@ async def read_task_result(context):
     from app.services.result_locator import locate
     started = perf_counter()
     selections = validate_result_requests(context, context.get('readable_task_results') or {})
+    # Even an unmatched selection includes source metadata. Scope the entire batch.
+    run_only_web = any(run_only_web_result(source) for _, _, source in selections)
     # Check every source before returning any part of a batch. A good item must
     # not mask a forbidden source or a source that changed after retrieval.
     all_citations = {}
@@ -95,6 +98,8 @@ async def read_task_result(context):
                             inherited[cid] = {'reads': [*(existing.get('reads') or []), *(origin.get('reads') or [])]}
         payload = {'results': payloads} if batch else payloads[0]
         output = {**result(json.dumps(payload, ensure_ascii=False), list(citations.values())), 'result_reads': reads}
+        if run_only_web:
+            output['run_only_web'] = True
         if not reads:
             output['status'] = 'insufficient_evidence'
         if inherited:

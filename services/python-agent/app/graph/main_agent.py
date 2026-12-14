@@ -3,19 +3,19 @@ import asyncio
 import hashlib
 import json
 from contextlib import nullcontext
-from functools import partial
+from functools import lru_cache, partial
 from fastapi import HTTPException
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal, Union
 from urllib.parse import urlsplit
 
 from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import ChatMessage, HumanMessage, SystemMessage
 from langsmith import tracing_context
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError, create_model, field_validator, model_validator
 
 from app.config import GEMINI_PROVIDERS, active_llm_provider, get_llm, settings
-from app.graph.main_agent_prompts import BROWSER_PROMPT, BROWSER_TOOL_GUIDANCE, LOCATION_INSTRUCTIONS, MAIN_PROMPT
+from app.graph.main_agent_prompts import BROWSER_PROMPT, BROWSER_TOOL_GUIDANCE, LOCATION_INSTRUCTIONS, MAIN_PROMPT, WEB_GUIDANCE
 from app.graph.staged_plan import (DependencyPlan, DraftRequest, ExecutionTask, ExecutionPlan,
     compile_delegate_task, load_execution_task, build_execution_stages)
 from app.graph.staged_runtime import assert_run, invalid_references, task_context, task_result, result_view, used_evidence, REFERENCE
@@ -25,10 +25,12 @@ from app.services.browser_control import BROWSER_TOOLS, USER_TAKEOVER, browser_o
 from app.services.gemini_decision import gemini_decision_schema
 from app.services.traced_chat_model import model_message_text
 from app.services.run_repository import digest
-from app.security.capabilities import task_capabilities
+from app.security.capabilities import blocked_query_capabilities, task_capabilities
+from app.tools.public_queries import public_query_prompt
 from app.models.memory_change import MemoryChange, validate_memory_changes
 from app.models.evidence_assessment import EvidenceAssessment
-from app.models.main_tool import BrowserToolCall, BuiltinMainToolCall, DiscoveryMainToolCall, MainToolCall, task_fields
+from app.models.main_tool import (BUILTIN_REQUESTS, BrowserToolCall, BuiltinMainToolCall, CallPluginTool,
+    DiscoverPluginTools, DiscoveryMainToolCall, MainToolCall, request_name, task_fields)
 from app.services.plugins import DISCOVER_PLUGIN_TOOLS, discovery_grants
 from app.services.mcp_plugins import agent_plugin_catalog, plugin_model_context, validate_plugin_task
 from app.models.memory_overlay import turn_memory_context
@@ -188,12 +190,28 @@ class BrowserDecision(BaseModel):
                             progress_note=self.progress_note, user_reply=self.user_reply)
 
 
+@lru_cache(maxsize=12)
+def _query_decision_schema(schema, blocked):
+    # Filter the provider contract too, without narrowing the validator for old checkpoints.
+    if not blocked:
+        return schema
+    from app.services.tool_registry import tool_registry
+    requests = [req for req in BUILTIN_REQUESTS if tool_registry.main_tool(request_name(req)).capability not in blocked]
+    requests.append(BrowserToolCall)
+    if schema in (PluginDiscoveryDecision, PluginMainDecision):
+        requests.append(DiscoverPluginTools)
+    if schema is PluginMainDecision:
+        requests.append(CallPluginTool)
+    call = Annotated[Union[tuple(requests)], Field(discriminator='name')]
+    return create_model('MainDecision', __base__=schema, tool_call=(call | None, None))
+
+
 def decision_schema(state):
     if state.get('browser_session_id') and not state.get('browser_on_demand') and active_llm_provider() not in GEMINI_PROVIDERS:
         return BrowserDecision
-    if state.get('available_plugin_tools'):
-        return PluginMainDecision
-    return PluginDiscoveryDecision if state.get('available_plugins') else MainDecision
+    schema = (PluginMainDecision if state.get('available_plugin_tools') else
+              PluginDiscoveryDecision if state.get('available_plugins') else MainDecision)
+    return _query_decision_schema(schema, blocked_query_capabilities(state) & {'platform_read', 'web_search'})
 
 
 def decision_wire_schema(state, schema):
@@ -530,7 +548,7 @@ def decision_context(state, history=None, omitted_messages=None, *, project=True
                             'has_selection': bool(state['editor_context'].get('selection'))} if state.get('editor_context') else {'available': False}),
                        "previous_run": previous,
                        **plugin_model_context(state),
-                       "retrieval_policy": {"web_search_enabled": settings.AGENT_WEB_SEARCH_ENABLED,
+                       "retrieval_policy": {"web_search_enabled": "web_search" not in blocked_query_capabilities(state),
                                             "web_search_mode": "text_query", "reverse_image_search": False},
                        "user_profile": turn_context['user_profile'],
                        "active_constraints": [c for c in turn_context['active_constraints'] if c["id"] not in state.get("constraint_overrides", [])],
@@ -571,8 +589,10 @@ def _main_message_renderer(state, visual=None):
     budget_schema = decision_budget_schema(state)
     fields = [field.alias or name for name, field in schema.model_fields.items()]
     today = datetime.now().date()
+    blocked = blocked_query_capabilities(state)
     prompt = BROWSER_PROMPT if schema is BrowserDecision else MAIN_PROMPT.format(
-        date=today.isoformat(), skills=skill_registry.get_catalog(),
+        date=today.isoformat(), skills=skill_registry.get_catalog(), public_queries=public_query_prompt(blocked),
+        web_guidance=WEB_GUIDANCE if 'web_search' not in blocked else '本轮未开放公网查询，检索和回读均不得请求联网。',
         decision_fields=' → '.join(fields), control_field_count=len(fields) - 1)
     provider = active_llm_provider()
     gemini_json = provider in GEMINI_PROVIDERS
@@ -1280,7 +1300,7 @@ async def decide_main_action(state, visual=None, *, messages=None):
                 'successful_tasks中的结果已可直接用于任务依赖，不需导入。reuse_previous_results只能选reusable_previous_task_ids；该列表为空时必须填[]。'
                 'selected_ids在所有action（包括write_draft）都必填，不能只输出adequacy或使用depends_on代替它。'
                 '没有相关证据时selected_ids=[]、adequacy=none、conflicts=[]；有相关证据时selected_ids非空。'
-                '已完成检索但仍有可检索的信息缺口时，按missing_aspects选择call_tool调用search_knowledge或web_search并更换查询或方法，保持权限和范围限制；不要把格式修复默认变成answer拒答。'
+                '已完成检索但仍有可检索的信息缺口时，按missing_aspects选择可用检索工具并更换查询或方法，保持权限和范围限制；不要把格式修复默认变成answer拒答。'
                 '只有补检索无益、被禁止或达到恢复上限时，才交付有依据的部分并说明限制；不要为凑引用选择无关资料，也不要重试相同查询。'
                 '存在未解决conflicts时必须为partial，冲突来源必须已选中；sufficient时missing_aspects=[]且conflicts=[]。'
                 '通用知识原创写作可requires_evidence=false；需要资料依据但尚未检索时先call_tool检索。新任务ID不可重复，依赖必须已成功或属于本次委派的无环计划；required_skills只能使用技能目录中的名称。'))

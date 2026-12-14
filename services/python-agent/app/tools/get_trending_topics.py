@@ -1,10 +1,13 @@
+from typing import Annotated
+
 from langchain_core.tools import tool
+from pydantic import Field
 
 from app.rpc.blog_client import public_read
 
 
 @tool
-async def get_trending_topics(limit: int=10)->str:
+async def get_trending_topics(limit: Annotated[int, Field(ge=1, le=50)] = 10) -> str:
     """
     获取平台当前热门标签和话题。
 

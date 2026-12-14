@@ -92,7 +92,7 @@ def success_text(result, limit=3000):
             raise ToolTaskError('TOOL_REPORTED_ERROR', '工具返回失败状态，未将其当作成功结果')
         result = result.content
     text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str)
-    return text if len(text) <= limit else text[:limit] + '\n...[结果已截断]'
+    return text if limit is None or len(text) <= limit else text[:limit] + '\n...[结果已截断]'
 
 
 async def invoke_read_only(tool, call, config, timeout):

@@ -22,6 +22,7 @@ from app.utils.token_utils import count_tokens
 from app.models.memory_overlay import turn_memory_context
 from app.services.browser_control import BROWSER_TOOLS
 from app.services.tracing import traced
+from app.tools.public_queries import PUBLIC_QUERY_TOOLS, WEB_QUERY_TOOLS, run_only_web_result
 
 
 def result_view(state, task_id, result):
@@ -115,6 +116,8 @@ def task_context(state, task):
         "restricted_capabilities": state.get('restricted_capabilities', []),
         "cancelled": False, "reflection_feedback": "", "worker_results": [],
     }
+    if task.tool_name in WEB_QUERY_TOOLS or any(run_only_web_result(dep) for dep in dependencies.values()):
+        context['run_only_web'] = True
     if task.kind == 'writing':
         # Only scheduling metadata crosses into writing recovery. Do not copy
         # full retrieval results, conversation history or private documents.
@@ -167,10 +170,14 @@ def task_result(state, update, *, raw_retrieval=False):
     if private_lookup and (citations or cards):
         raise ValueError("私有检索结果不能携带公共文章引用或卡片")
     result = workers[0]
-    # Search returns source data rather than generated prose; it uses the input
-    # allowance. Generated analysis/writing use the worker output allowance.
-    result_tokens = input_budget(settings.WORKER_OUTPUT_MAX_TOKENS) if task.kind == "search" else settings.WORKER_OUTPUT_MAX_TOKENS
+    # Raw data can be projected to an index. Generated prose stays within the worker allowance.
+    public_query = task.kind == 'tool' and task.tool_name in PUBLIC_QUERY_TOOLS
+    result_tokens = (input_budget(settings.WORKER_OUTPUT_MAX_TOKENS)
+                     if task.kind == "search" or public_query else settings.WORKER_OUTPUT_MAX_TOKENS)
     if len(result["result"]) > settings.TASK_RESULT_MAX_CHARS or count_tokens(result["result"]) > result_tokens:
+        if public_query:
+            from app.services.tool_recovery import ToolTaskError
+            raise ToolTaskError('QUERY_RESULT_TOO_LARGE', '查询结果超过存储预算，请缩小查询范围或分页读取。', tool=task.tool_name)
         raise ValueError("执行任务输出超出预算")
     status = result.get("status", "succeeded")
     if status in ("success", "degraded"):
@@ -188,6 +195,7 @@ def task_result(state, update, *, raw_retrieval=False):
     if status == "succeeded" and task.requires_evidence and not citations:
         status = "insufficient_evidence"
     return {"task_id": task.task_id, "kind": task.kind, "actor": task.actor, "status": status,
+            **({'run_only_web': True} if state.get('run_only_web') else {}),
             'private_context': bool(state.get('private_context')),
             "retrieval_target": task.retrieval_target, "result": result["result"], "citations": citations,
             "article_cards": cards,

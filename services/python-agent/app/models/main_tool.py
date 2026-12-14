@@ -1,16 +1,11 @@
 """Typed tool requests. Identity, capability grants and execution are server-owned."""
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Union, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, create_model, model_validator
 from app.services.query_rewrite import QueryFilters
 
-# MySQL BIGINT and the Java/protobuf RPC contract use signed 64-bit IDs.
-# Reject overflow while Main can still repair its decision, before any RPC.
-BlogId = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
-
-
-class ToolArgs(BaseModel):
-    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True, strict=True)
+from app.models.tool_args import BlogId, ToolArgs
+from app.tools.public_queries import PUBLIC_QUERIES, check_reserved_names
 
 
 class KnowledgeArgs(ToolArgs):
@@ -41,21 +36,6 @@ class WebSearchArgs(ToolArgs):
 
 class WebpageArgs(ToolArgs):
     urls: list[str] = Field(min_length=1, max_length=3)
-
-
-class CommentsArgs(ToolArgs):
-    article_id: BlogId
-    limit: int = Field(default=20, ge=1, le=50)
-
-
-class UserArticlesArgs(ToolArgs):
-    user_id: BlogId
-    page: int = Field(default=1, ge=1, le=1000)
-    page_size: int = Field(default=10, ge=1, le=50)
-
-
-class TrendingArgs(ToolArgs):
-    limit: int = Field(default=10, ge=1, le=50)
 
 
 class ResultSelection(ToolArgs):
@@ -138,21 +118,6 @@ class WebSearch(ToolRequest):
 class ReadWebpage(ToolRequest):
     name: Literal['read_webpage']
     args: WebpageArgs
-
-
-class GetComments(ToolRequest):
-    name: Literal['get_article_comments']
-    args: CommentsArgs
-
-
-class GetUserArticles(ToolRequest):
-    name: Literal['get_user_articles']
-    args: UserArticlesArgs
-
-
-class GetTrendingTopics(ToolRequest):
-    name: Literal['get_trending_topics']
-    args: TrendingArgs
 
 
 class ReadTaskResult(ToolRequest):
@@ -280,10 +245,13 @@ class BrowserHandover(ToolRequest):
     args: HandoverArgs
 
 
-BrowserToolCall = Annotated[
-    BrowserObserve | BrowserWait | BrowserScroll | BrowserClick | BrowserPress | BrowserKeypress | BrowserFill | BrowserVisualClick |
-    BrowserTabs | BrowserOpen | BrowserSwitch | BrowserHandover,
-    Field(discriminator='name')]
+BROWSER_REQUESTS = (
+    BrowserObserve, BrowserWait, BrowserScroll, BrowserClick, BrowserPress, BrowserKeypress,
+    BrowserFill, BrowserVisualClick, BrowserTabs, BrowserOpen, BrowserSwitch, BrowserHandover,
+)
+BrowserToolCall = Annotated[Union[BROWSER_REQUESTS], Field(discriminator='name')]
+
+
 class PluginDiscoveryArgs(ToolArgs):
     plugin_id: str = Field(pattern=r'^[a-z][a-z0-9_]{0,39}$')
 
@@ -304,9 +272,34 @@ class CallPluginTool(ToolRequest):
     args: PluginArgs
 
 
-BuiltinMainToolCall = Annotated[SearchKnowledge | ReadMemory | ReadDraft | ReadEditor | WebSearch |
-    ReadWebpage | GetComments | GetUserArticles | GetTrendingTopics | ReadTaskResult | ReadTaskResults | SearchHistory | ReadHistory |
-    BrowserToolCall, Field(discriminator='name')]
+# Both structured decisions and persisted execution plans use the same tagged requests.
+CORE_REQUESTS = (
+    SearchKnowledge, ReadMemory, ReadDraft, ReadEditor, WebSearch, ReadWebpage,
+    ReadTaskResult, ReadTaskResults, SearchHistory, ReadHistory,
+)
+
+
+def request_name(request):
+    return get_args(request.model_fields['name'].annotation)[0]
+
+
+check_reserved_names(request_name(request) for request in (
+    *CORE_REQUESTS, *BROWSER_REQUESTS, DiscoverPluginTools, CallPluginTool))
+PUBLIC_REQUESTS = tuple(
+    create_model(
+        ''.join(part.title() for part in name.split('_')),
+        __base__=ToolRequest,
+        name=(Literal[name], ...),
+        args=(query.args, ...),
+    )
+    for name, query in PUBLIC_QUERIES.items()
+)
+BUILTIN_REQUESTS = (*CORE_REQUESTS, *PUBLIC_REQUESTS)
+TOOL_ARGUMENTS = {
+    request_name(request): request.model_fields['args'].annotation
+    for request in (*BUILTIN_REQUESTS, *BROWSER_REQUESTS, DiscoverPluginTools, CallPluginTool)
+}
+BuiltinMainToolCall = Annotated[Union[(*BUILTIN_REQUESTS, BrowserToolCall)], Field(discriminator='name')]
 DiscoveryMainToolCall = Annotated[BuiltinMainToolCall | DiscoverPluginTools, Field(discriminator='name')]
 MainToolCall = Annotated[DiscoveryMainToolCall | CallPluginTool, Field(discriminator='name')]
 tool_call_adapter = TypeAdapter(MainToolCall)
@@ -332,8 +325,9 @@ def task_fields(call):
     if call.name == 'web_search':
         return common | dict(kind='search', retrieval_target='knowledge', requires_evidence=True,
             instruction=args.query, search_query=args.query, filters=QueryFilters(), allow_web=True)
-    label = {'get_article_comments': '读取文章评论', 'get_user_articles': '读取用户公开文章',
-             'get_trending_topics': '读取热门话题', 'read_task_result': '回读已完成的公共任务结果',
+    if call.name in PUBLIC_QUERIES:
+        return common | dict(kind='tool', instruction=PUBLIC_QUERIES[call.name].label)
+    label = {'read_task_result': '回读已完成的公共任务结果',
              'read_task_results': '批量回读已完成的公共任务结果',
              'search_conversation_history': '搜索当前会话历史', 'read_conversation_messages': '读取当前会话原文',
              'browser_observe': '读取已授权页面', 'browser_wait': '等待网页更新', 'browser_scroll': '滚动已授权页面',

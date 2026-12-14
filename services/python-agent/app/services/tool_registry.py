@@ -4,9 +4,7 @@ from langchain_core.tools import BaseTool
 
 from app.clients.mcp_client import mcp_manager
 from app.tools.article_tool import search_articles_by_knn, search_articles
-from app.tools.get_article_comments import get_article_comments
-from app.tools.get_trending_topics import get_trending_topics
-from app.tools.get_user_articles import get_user_articles
+from app.tools.public_queries import PUBLIC_QUERIES, check_reserved_names
 from app.tools.web_search import web_search, read_webpage
 from app.services.tool_recovery import ToolPolicy
 
@@ -18,7 +16,7 @@ class ToolRegistry:
 
        用法:
            registry = ToolRegistry()
-           await registry.refresh()  # 刷新 MCP 工具
+           registry.refresh()  # 刷新 MCP 工具
            tools = registry.get_tools(["search_articles", "web_search", "mcp_xxx"])
        """
     def __init__(self):
@@ -27,10 +25,9 @@ class ToolRegistry:
             "search_articles_by_knn": search_articles_by_knn,
             "web_search": web_search,
             "read_webpage": read_webpage,
-            "get_user_articles": get_user_articles,
-            "get_trending_topics": get_trending_topics,
-            "get_article_comments": get_article_comments,
         }
+        check_reserved_names(self._local_tools)
+        self._local_tools.update({name: query.tool for name, query in PUBLIC_QUERIES.items()})
         self._mcp_tools: dict[str, BaseTool] = {}
     def refresh(self):
         """从 MCP Manager 刷新工具列表"""
@@ -68,9 +65,11 @@ class ToolRegistry:
     def policy_for(self, tool: BaseTool) -> ToolPolicy | None:
         # Identity matters: an MCP tool shadowing a local name cannot inherit
         # the local tool's read-only policy. MCP annotations alone grant nothing.
-        readonly_names = {'search_articles', 'search_articles_by_knn', 'web_search', 'read_webpage',
-                          'get_user_articles', 'get_trending_topics', 'get_article_comments'}
-        if tool.name not in readonly_names or self._local_tools.get(tool.name) is not tool:
+        if self._local_tools.get(tool.name) is not tool:
+            return None
+        if query := PUBLIC_QUERIES.get(tool.name):
+            return ToolPolicy(read_only=True, capability=query.capability) if query.tool is tool else None
+        if tool.name not in ('search_articles', 'search_articles_by_knn', 'web_search', 'read_webpage'):
             return None
         return ToolPolicy(read_only=True, capability='web_search' if tool.name in ('web_search', 'read_webpage') else 'platform_read')
     def get_tools(self,name: list[str])-> list[BaseTool]:

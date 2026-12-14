@@ -47,6 +47,10 @@ def parse_decision(response, schema, *, json_mode=False, gemini_json=False):
         if response['parsed'] is None:
             raise DecisionFormatError('missing_parsed_decision', '模型没有返回可解析的动作')
         response = response['parsed']
+    # A provider adapter can return the base decision model. Revalidate its
+    # fields against the narrower per-turn schema, including excluded tools.
+    if isinstance(response, BaseModel) and type(response) in schema.__bases__:
+        response = response.model_dump(by_alias=True)
     return schema.model_validate(response)
 
 

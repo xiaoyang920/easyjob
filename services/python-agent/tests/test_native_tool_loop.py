@@ -270,13 +270,18 @@ class NativeToolLoopTests(IsolatedAsyncioTestCase):
         calls = [tool('get_trending_topics', 't1', {'limit': 3})]
         invoke = AsyncMock(side_effect=[AIMessage(content='这句话不应交付', tool_calls=calls),
                                        AIMessage(content='已整理热门话题。')])
-        model = SimpleNamespace(bind_tools=lambda _: SimpleNamespace(ainvoke=invoke))
-        async def run_tool(state):
-            task = state['plan']['tasks'][0]
-            tid = task['task_id']
-            return {'task_results': {tid: {**task, 'status': 'succeeded', 'result': '热门话题'}}}
-        with patch.object(native, 'get_llm', return_value=model), patch.object(native, 'execute_tool_node', run_tool):
+
+        def bind_tools(schemas):
+            self.assertIn('get_trending_topics', {schema['name'] for schema in schemas})
+            return SimpleNamespace(ainvoke=invoke)
+
+        model = SimpleNamespace(bind_tools=bind_tools)
+        rows = [{'tag_name': 'Agent', 'use_count': 3}]
+        with patch.object(native, 'get_llm', return_value=model), \
+             patch('app.tools.get_trending_topics.public_read', AsyncMock(return_value=rows)) as rpc:
             result = await _build_graph().compile().ainvoke(experiment())
+        rpc.assert_awaited_once_with('trending', limit=3)
+        self.assertIn('Agent', result['task_results']['native_1_0']['result'])
         self.assertEqual('已整理热门话题。', result['final_reply'])
         self.assertEqual(2, invoke.await_count)
         self.assertEqual(['t1'], [message.tool_call_id for message in tool_receipts(invoke.await_args.args[0])])

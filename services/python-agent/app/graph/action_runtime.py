@@ -84,7 +84,7 @@ async def execute_tool_node(state):
     await activity(context, "task", label, **({'target': target} if target else {}))
     target_origin = None
     try:
-        evidence = await asyncio.wait_for(spec.handler(context), 120)
+        evidence = await asyncio.wait_for(spec.handler(context), spec.timeout_seconds)
         update = {"worker_results": [{"worker_name": "search", "status": evidence["status"],
                     "result": evidence.get("rag_context") or evidence.get("result") or "未找到可用资料。"}],
                   "citations": evidence["citations"], "article_cards": evidence["article_cards"]}
@@ -105,6 +105,8 @@ async def execute_tool_node(state):
         if memory_lookup:
             update.update({k: evidence[k] for k in ("memory_sources", "memory_found", "memory_match_count")})
         result = runtime.task_result(context, update, raw_retrieval=spec.raw_evidence)
+        if evidence.get('run_only_web'):
+            result['run_only_web'] = True
         if 'browser_outcome' in evidence:
             result['browser_outcome'] = evidence['browser_outcome']
         if task.tool_name == PLUGIN_TOOL:

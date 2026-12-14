@@ -1,10 +1,14 @@
-from langchain_core.tools import tool
+from typing import Annotated
 
+from langchain_core.tools import tool
+from pydantic import Field
+
+from app.models.tool_args import BlogId
 from app.rpc.blog_client import public_read
 
 
 @tool
-async def get_article_comments(article_id: int,limit: int=20)->str:
+async def get_article_comments(article_id: BlogId, limit: Annotated[int, Field(ge=1, le=50)] = 20) -> str:
     """
     获取指定文章的评论列表。
 

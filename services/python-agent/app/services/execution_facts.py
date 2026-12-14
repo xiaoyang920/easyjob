@@ -2,6 +2,8 @@
 import re
 import json
 
+from app.tools.public_queries import PUBLIC_QUERY_TOOLS
+
 
 def execution_facts(state):
     retrievals, drafts = [], []
@@ -27,7 +29,7 @@ def execution_facts(state):
     public_tools = [{'task_id': tid, 'tool': result['tool_name'], 'result': result['result']}
                     for tid, result in (state.get('task_results') or {}).items()
                     if result.get('kind') == 'tool' and result.get('status') == 'succeeded'
-                    and result.get('tool_name') in ('get_article_comments', 'get_user_articles', 'get_trending_topics')]
+                    and result.get('tool_name') in PUBLIC_QUERY_TOOLS]
     editor_documents = []
     snapshot = state.get('editor_context') or {}
     reads = [result for result in (state.get('task_results') or {}).values()

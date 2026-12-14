@@ -17,6 +17,7 @@ from app.models.main_tool import tool_call_adapter
 from app.services import main_tools, agent_events
 from app.services.execution_facts import execution_facts
 from app.services.tool_registry import tool_registry
+from app.tools.public_queries import PUBLIC_QUERIES, PublicQuery, public_catalog
 from app.rpc.blog_client import ServiceError
 
 
@@ -31,6 +32,129 @@ def planned(choice):
 
 
 class ToolContractTests(unittest.TestCase):
+    @patch.object(settings, 'AGENT_WEB_SEARCH_ENABLED', True)
+    def test_public_queries_share_one_schema_policy_and_handler(self):
+        from app.graph import native_main_agent as native
+        state = create_initial_state(7, '查看公开资料', [])
+        with patch.object(native, 'active_llm_provider', return_value='deepseek'):
+            schemas = {schema['name']: schema for schema in native.tool_schemas(state)}
+        for name, query in PUBLIC_QUERIES.items():
+            with self.subTest(name=name):
+                spec = tool_registry.main_tool(name)
+                self.assertIs(query.tool, tool_registry.get_local_tool(name))
+                self.assertEqual(query.capability, tool_registry.policy_for(query.tool).capability)
+                self.assertEqual((query.capability, query.timeout_seconds), (spec.capability, spec.timeout_seconds))
+                self.assertEqual(query.args.model_json_schema(), schemas[name]['parameters'])
+                self.assertEqual(query.tool.description or query.label, schemas[name]['description'])
+                self.assertEqual(query.label, spec.label)
+                blocked = {**state, 'restricted_capabilities': [query.capability]}
+                self.assertNotIn(name, {schema['name'] for schema in native.tool_schemas(blocked)})
+
+    def test_public_query_contract_keeps_validation_and_rejects_unsafe_registration(self):
+        from typing import Annotated
+        from langchain_core.tools import tool
+        from pydantic import Field
+
+        @tool
+        async def lookup_topics(limit: Annotated[int, Field(ge=1, le=3)] = 2) -> str:
+            """Test query."""
+            return str(limit)
+
+        query = PublicQuery(lookup_topics, '查询话题', timeout_seconds=10)
+        registered = public_catalog(query)['lookup_topics']
+        self.assertEqual(registered.args.model_validate({}).limit, 2)
+        for args in ({'limit': 4}, {'limit': '1'}, {'limit': True}, {'user_id': 9}):
+            with self.assertRaises(ValueError):
+                registered.args.model_validate(args)
+        with self.assertRaises(ValueError):
+            public_catalog(query, query)
+        with self.assertRaises(ValueError):
+            public_catalog(PublicQuery(lookup_topics, '查询话题', capability='browser_control'))
+        with self.assertRaises(ValueError):
+            public_catalog(PublicQuery(lookup_topics, '查询话题', timeout_seconds=0))
+
+    def test_reserved_names_rejected_before_building_discriminator_or_handlers(self):
+        from app.tools import public_queries
+        for name in ('read_memory', 'search_knowledge', 'browser_open', 'call_plugin_tool'):
+            with self.subTest(name=name), patch.object(public_queries, 'PUBLIC_QUERY_TOOLS', {name}):
+                with self.assertRaisesRegex(ValueError, name):
+                    public_queries.check_reserved_names(main_tools.MAIN_TOOLS)
+
+    def test_rejects_lossy_schema_conversion_but_preserves_tool_args_validators(self):
+        from langchain_core.tools import tool
+        from pydantic import BaseModel, field_validator, model_validator
+        from app.models.tool_args import ToolArgs
+
+        class FieldCheck(BaseModel):
+            number: int
+
+            @field_validator('number')
+            @classmethod
+            def positive(cls, value):
+                if value < 1:
+                    raise ValueError('positive only')
+                return value
+
+        class ModelCheck(BaseModel):
+            number: int
+
+            @model_validator(mode='after')
+            def positive(self):
+                if self.number < 1:
+                    raise ValueError('positive only')
+                return self
+
+        class StrictCheck(ToolArgs, ModelCheck):
+            pass
+
+        def checked(number: int) -> str:
+            """Test query."""
+            return str(number)
+
+        for schema in (FieldCheck, ModelCheck):
+            with self.subTest(schema=schema), self.assertRaisesRegex(ValueError, 'checked.*ToolArgs'):
+                public_catalog(PublicQuery(tool(args_schema=schema)(checked), '验证'))
+        query = PublicQuery(tool(args_schema=StrictCheck)(checked), '验证')
+        self.assertIs(public_catalog(query)['checked'].args, StrictCheck)
+        with self.assertRaisesRegex(ValueError, 'positive only'):
+            query.args.model_validate({'number': -1})
+
+    def test_no_arg_prompt_and_web_visibility_match_both_main_interfaces(self):
+        from langchain_core.tools import tool
+        from app.graph import native_main_agent as native
+        from app.tools import public_queries
+
+        @tool
+        def online_lookup() -> str:
+            """Return the current report."""
+            return 'ok'
+
+        catalog = public_catalog(*PUBLIC_QUERIES.values(), PublicQuery(online_lookup, '在线查询', 'web_search'))
+        state = create_initial_state(7, '查询', [])
+        for enabled, restricted in ((True, []), (False, []), (True, ['web_search'])):
+            with (self.subTest(enabled=enabled, restricted=restricted),
+                  patch.object(settings, 'AGENT_WEB_SEARCH_ENABLED', enabled),
+                  patch.object(public_queries, 'PUBLIC_QUERIES', catalog)):
+                current = state | {'restricted_capabilities': restricted}
+                prompt = main.build_main_messages(current, visual={})[0].content
+                native_names = {item['name'] for item in native.tool_schemas(current)}
+                schema = main.decision_schema(current).model_json_schema()
+                names = {item['properties']['name']['const'] for item in schema['$defs'].values()
+                         if 'name' in item.get('properties', {})}
+                allowed = enabled and not restricted
+                self.assertEqual('online_lookup(args={})' in prompt, allowed)
+                self.assertEqual('read_webpage' in prompt, allowed)
+                self.assertIn('get_trending_topics', prompt)
+                for name in ('web_search', 'read_webpage'):
+                    self.assertEqual(name in native_names, allowed)
+                    self.assertEqual(name in names, allowed)
+
+    def test_restricted_schema_revalidates_preparsed_base_decisions(self):
+        schema = main.decision_schema({'restricted_capabilities': ['web_search']})
+        self.assertEqual(main.parse_decision(decision(), schema).tool_call.name, 'get_article_comments')
+        with self.assertRaisesRegex(ValueError, 'union_tag_invalid'):
+            main.parse_decision(decision('web_search', {'query': 'weather'}), schema)
+
     def test_rendered_prompt_output_fields_match_wire_schema(self):
         state = create_initial_state(7, '查看最新公开资料', [])
         prompt = main.build_main_messages(state, visual={})[0].content
@@ -101,6 +225,73 @@ class ToolContractTests(unittest.TestCase):
 
 
 class ExecuteToolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_long_public_result_keeps_tail_for_index_readback_and_enforces_storage_limit(self):
+        text = 'long result ' * 2400 + 'tail-marker-321'
+        tool = tool_registry.get_local_tool('get_article_comments')
+        with (patch.object(type(tool), 'ainvoke', AsyncMock(return_value=text)),
+              patch.object(settings, 'CONTEXT_TOOL_INLINE_TOKENS', 1024),
+              patch.object(settings, 'WORKER_OUTPUT_MAX_TOKENS', 2048)):
+            state = planned(decision())
+            state.update(await actions.execute_tool_node(state))
+            self.assertEqual(text, state['task_results']['read']['result'])
+            view = json.loads(main.decision_context(state))['successful_tasks']['read']
+            self.assertEqual(view['content_scope'], 'index_only')
+            read = planned(decision('read_task_result', {'source_task_id': 'read', 'query': 'tail-marker',
+                                                         'max_chars': 500}, tid='tail'))
+            reread = await actions.execute_tool_node(read | {'task_results': state['task_results']})
+            self.assertIn('tail-marker-321', reread['task_results']['tail']['result'])
+            with patch.object(settings, 'TASK_RESULT_MAX_CHARS', len(text) - 1):
+                rejected = (await actions.execute_tool_node(planned(decision())))['task_results']['read']
+            self.assertEqual('tool_error', rejected['status'])
+            self.assertEqual('QUERY_RESULT_TOO_LARGE', rejected['tool_failure']['code'])
+
+    @patch.object(settings, 'AGENT_WEB_SEARCH_ENABLED', True)
+    async def test_web_query_readback_requires_permission_and_does_not_escape_run(self):
+        from app.services import run_history, context_tools
+        from app.tools import public_queries
+        from test_context_management import tool_context
+        name = 'online_lookup'
+        source = {'kind': 'tool', 'actor': 'main', 'tool_name': name, 'status': 'succeeded',
+                  'result': 'web content', 'citations': [], 'article_cards': []}
+        sources = {'remote': source, 'local': source | {'tool_name': 'get_article_comments', 'result': 'local'}}
+        args = {'source_task_id': 'remote'}
+        with (patch.object(public_queries, 'WEB_QUERY_TOOLS', {name}),
+              patch.object(run_history, 'PUBLIC_QUERY_TOOLS', {*PUBLIC_QUERIES, name})):
+            self.assertFalse(run_history.public_result(source))
+            for method, params in [('read_task_result', args), ('read_task_results', {
+                    'requests': [args, {'source_task_id': 'local'}]})]:
+                with self.subTest(method=method):
+                    with self.assertRaises(PermissionError):
+                        context_tools.validate_result_requests(tool_context(method, params), sources)
+                    params = {**params, 'allow_web': True}
+                    ctx = tool_context(method, params)
+                    for blocked in ({'restricted_capabilities': ['web_search']},
+                                    {'active_constraints': [{'id': '1', 'key': 'web_search', 'content': 'deny'}]}):
+                        with self.assertRaises(PermissionError):
+                            context_tools.validate_result_requests(ctx | blocked, sources)
+                    with patch.object(settings, 'AGENT_WEB_SEARCH_ENABLED', False), self.assertRaises(PermissionError):
+                        context_tools.validate_result_requests(ctx, sources)
+                    for flags in ({'previous_run_id': 'old'}, {'private_context': True}, {'directory_key': 'old'}):
+                        with self.assertRaises(ValueError):
+                            context_tools.validate_result_requests(ctx, sources | {'remote': source | flags})
+                    read = planned(decision(method, params))
+                    result = (await actions.execute_tool_node(read | {'task_results': sources}))['task_results']['read']
+                    self.assertIn('web content', result['result'])
+                    self.assertTrue(result['run_only_web'])
+                    self.assertFalse(run_history.public_result(result))
+                    task = ExecutionTask(task_id='analysis', kind='analysis', actor='main',
+                                         instruction='整理资料', depends_on=['read'])
+                    derived = runtime.task_result(runtime.task_context(read | {'task_results': {'read': result}}, task),
+                                                  {'worker_results': [{'result': 'analysis'}]})
+                    self.assertFalse(run_history.public_result(derived))
+                    self.assertTrue(run_history.readable_result(derived))
+            mixed = {'allow_web': True, 'requests': [args | {'query': 'absent'}, {'source_task_id': 'local'}]}
+            read = planned(decision('read_task_results', mixed))
+            result = (await actions.execute_tool_node(read | {'task_results': sources}))['task_results']['read']
+            self.assertEqual('succeeded', result['status'])
+            self.assertEqual(['local'], [span['source_task_id'] for span in result['result_reads']])
+            self.assertFalse(run_history.public_result(result))
+
     async def test_public_adapters_reuse_real_tools_with_bounded_rpc_parameters(self):
         from app.tools import get_article_comments, get_user_articles, get_trending_topics
         cases = [

@@ -1,10 +1,29 @@
 """Server policy grants capabilities; model requests and skills cannot grant them."""
 from app.config import settings
+from app.models.memory_overlay import turn_memory_context
+from app.tools.public_queries import WEB_QUERY_TOOLS
 from app.services.browser_control import BROWSER_TOOLS
+
+
+def _web_denied(constraints, overrides):
+    return any(c.get("key") == "web_search" and c.get("content") == "deny"
+               for c in constraints if c.get("id") not in overrides)
+
+
+def blocked_query_capabilities(state) -> frozenset[str]:
+    """Both model interfaces advertise the same subset. Execution still checks the task."""
+    blocked = set(state.get('restricted_capabilities') or ())
+    constraints = (turn_memory_context(state)['active_constraints'] if state.get('pending_memory_changes')
+                   else state.get('active_constraints', ()))
+    if not settings.AGENT_WEB_SEARCH_ENABLED or _web_denied(constraints, state.get('constraint_overrides', ())):
+        blocked.add('web_search')
+    return frozenset(blocked)
 
 
 def task_capabilities(task) -> frozenset[str]:
     if task.actor == 'main' and task.kind == 'tool':
+        if task.tool_name in WEB_QUERY_TOOLS:
+            return frozenset({'web_search'}) if settings.AGENT_WEB_SEARCH_ENABLED else frozenset()
         if task.tool_name in ('discover_plugin_tools', 'call_plugin_tool'):
             return frozenset({'plugin_read'})
         if task.tool_name in BROWSER_TOOLS:
@@ -44,8 +63,7 @@ def effective_capabilities(state) -> frozenset[str]:
         if not browser.for_run(state):
             return frozenset()
     # A structured user rule can narrow access, never grant a server-disabled tool.
-    if any(c.get("key") == "web_search" and c.get("content") == "deny" for c in state.get("active_constraints", [])
-           if c.get("id") not in state.get("constraint_overrides", [])):
+    if _web_denied(state.get('active_constraints', ()), state.get('constraint_overrides', ())):
         allowed = allowed - {"web_search"}
     # Old checkpoints may predate grants. Current policy still applies;
     # persisted grants can narrow, never expand it after a policy change.

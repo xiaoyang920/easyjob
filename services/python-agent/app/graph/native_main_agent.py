@@ -22,10 +22,10 @@ from app.graph.native_workflows import (DISCOVER_WORKFLOW, READ_DRAFT, LONG_WORK
     WRITE_DRAFT, DraftDependencyUnavailable, DiscoverWorkflowArgs, workflow_plan, workflow_schemas)
 from app.graph.staged_plan import ExecutionPlan, ExecutionTask
 from app.graph.staged_runtime import assert_run, executor_token, invalid_references, task_context, used_evidence
-from app.models.main_tool import tool_call_adapter, task_fields
+from app.models.main_tool import TOOL_ARGUMENTS, tool_call_adapter, task_fields
 from app.models.memory_change import MemoryChange, MemoryChangeError
 from app.models.task_context import TaskContextPatch, update_task_context
-from app.security.capabilities import effective_capabilities, require_capability
+from app.security.capabilities import blocked_query_capabilities, effective_capabilities, require_capability
 from app.services.agent_events import activity, publish_event
 from app.services.answer_stream import has_tool_markup, live_answer_controls, model_reply_interrupted
 from app.services.browser_control import BROWSER_TOOLS
@@ -48,10 +48,11 @@ from app.services.standalone_skills import MAX_LOADED_SKILLS, SKILL_ID_PATTERN, 
 from app.services.tool_registry import tool_registry
 from app.services.traced_chat_model import model_message_text
 from app.utils.context_budget import ContextBudgetExceeded, ensure_request_budget, input_budget, select_history
+from app.tools.public_queries import PUBLIC_QUERIES, check_reserved_names
 
 READ_TOOLS = (
-    'search_knowledge', 'web_search', 'read_webpage', 'get_article_comments',
-    'get_user_articles', 'get_trending_topics', 'read_task_result', 'read_task_results',
+    'search_knowledge', 'web_search', 'read_webpage', *PUBLIC_QUERIES,
+    'read_task_result', 'read_task_results',
     'search_conversation_history', 'read_conversation_messages', DISCOVER_PLUGIN_TOOLS, PLUGIN_TOOL,
 )
 RESULT_READS = {'read_task_result', 'read_task_results'}
@@ -69,6 +70,11 @@ EMPTY_READ_HINT = '未读取到正文。需要这份资料时，用原始来源 
 PLUGIN_DISCOVERY_NOTICE = ('连接器配置可用，工具说明已载入 available_plugin_tools。'
                            '需要获取资料时直接调用 call_plugin_tool。工具目录不能通过 read_task_result 或 read_task_results 回读。')
 BROWSER_HANDOFF = 'start_browser_session'
+# A read tool must never shadow an action handled directly by the workflow.
+CONTROL_TOOLS = {TASK_CONTEXT, SAVE_MEMORY, LOAD_SKILL, PROPOSE_EDITOR_EDITS, DISCOVER_WORKFLOW,
+                 BROWSER_TASK, BROWSER_HANDOFF, *LONG_WORKFLOW_TOOLS}
+check_reserved_names(CONTROL_TOOLS)
+
 MAX_FAILED_TOOL_BATCHES = 2
 ANSWER_CORRECTIONS = {
     'native_answer_invalid_reference': ('上一稿未通过引用校验。只使用本轮已加载且带有原始编号的引用。'
@@ -235,44 +241,45 @@ async def with_catalog(state):
 
 
 def registered_tool_schema(name):
-    variants = tool_call_adapter.core_schema['choices']
-    wrapper = variants[name]
-    while wrapper['type'] != 'model':
-        wrapper = wrapper['choices'][name]
-    args = wrapper['cls'].model_fields['args'].annotation
+    args = TOOL_ARGUMENTS[name]
+    query = PUBLIC_QUERIES.get(name)
     description = {
         READ_EDITOR: '读取当前文章或选区。提供的用户资料可直接在 successful_tasks 中按本轮任务 ID 使用。',
         'read_task_result': '按原始任务 ID 回读公共资料，取得足够片段后结束回读。',
         'read_task_results': '批量回读独立的公共来源，取得足够片段后结束回读。',
         DISCOVER_PLUGIN_TOOLS: '载入指定连接器的可用工具定义，调用连接器工具前先执行。',
         PLUGIN_TOOL: '按已载入的定义调用连接器。外部写入须有用户明确请求，单独调用并等待审批。',
-    }.get(name, tool_registry.main_tool(name).label)
+    }.get(name, query.description if query else tool_registry.main_tool(name).label)
     return {'name': name, 'description': description, 'parameters': args.model_json_schema()}
+
+
+def available_read_tools(state):
+    names = (*READ_TOOLS, READ_MEMORY) if state.get('native_phase_two') else READ_TOOLS
+    if state.get('editor_context'):
+        names = (*names, READ_EDITOR)
+    if 'drafts' in (state.get('native_workflows') or ()):
+        names = (*names, READ_DRAFT)
+    return names
 
 
 def tool_schemas(state):
     # Keep schemas independent of execution progress. Preflight and tool receipts enforce per-run limits.
     schemas = []
-    phase_two = state.get('native_phase_two')
-    names = (*READ_TOOLS, READ_MEMORY) if phase_two else READ_TOOLS
-    if state.get('editor_context'):
-        names = (*names, READ_EDITOR)
-    if 'drafts' in (state.get('native_workflows') or ()):
-        names = (*names, READ_DRAFT)
-    for name in names:
+    blocked = blocked_query_capabilities(state)
+    for name in available_read_tools(state):
         spec = tool_registry.main_tool(name)
-        if spec.capability in state.get('restricted_capabilities', ()):
+        if spec.capability in blocked:
             continue
         if name in (DISCOVER_PLUGIN_TOOLS, PLUGIN_TOOL) and not (
                 state.get('available_plugins') or state.get('available_plugin_tools')):
             continue
         schema = registered_tool_schema(name)
-        if 'web_search' in state.get('restricted_capabilities', ()):
+        if 'web_search' in blocked and name in ('search_knowledge', *RESULT_READS):
             schema['parameters'].get('properties', {}).pop('allow_web', None)
         schemas.append(schema)
     schemas.append({'name': TASK_CONTEXT, 'description': '根据用户原话更新本轮任务要求',
                     'parameters': TaskContextPatch.model_json_schema()})
-    if phase_two:
+    if state.get('native_phase_two'):
         schemas.append({'name': SAVE_MEMORY, 'description': ('用户明确要求长期记住、修改或忘记时，一次提交本轮全部变更，引用用户原话。'
                         '临时要求、资料与假设不写入记忆，提交后由后台处理。'),
                         'parameters': SaveMemoryArgs.model_json_schema()})
@@ -601,9 +608,7 @@ def readable_sources(state):
 
 
 def prepare_task(state, name, args, task_id, *, sources=None):
-    if (name not in READ_TOOLS and not (name == READ_MEMORY and state.get('native_phase_two'))
-            and not (name == READ_EDITOR and state.get('editor_context'))
-            and not (name == READ_DRAFT and 'drafts' in (state.get('native_workflows') or ()))):
+    if name not in available_read_tools(state):
         raise ValueError('该工具未开放')
     call = tool_call_adapter.validate_python({'name': name, 'args': args})
     task = ExecutionTask(task_id=task_id, actor='main', **task_fields(call))
@@ -954,7 +959,7 @@ async def native_execute_tools(state):
         if discovery := result.get('plugin_discovery'):
             replies[call_id] = {'status': result['status'], 'plugin_id': discovery['plugin_id'],
                                 'message': PLUGIN_DISCOVERY_NOTICE}
-        if (result.get('tool_failure') or {}).get('code') == 'RESULT_READBACK_UNAVAILABLE':
+        if (result.get('tool_failure') or {}).get('code') in ('RESULT_READBACK_UNAVAILABLE', 'QUERY_RESULT_TOO_LARGE'):
             replies[call_id]['message'] = result['result']
         if task.tool_name in RESULT_READS and result.get('result_reads') == []:
             selections = task.tool_args.get('requests') or [task.tool_args]
