@@ -17,7 +17,7 @@ from app.models.main_tool import tool_call_adapter
 from app.services import main_tools, agent_events
 from app.services.execution_facts import execution_facts
 from app.services.tool_registry import tool_registry
-from app.tools.public_queries import PUBLIC_QUERIES, PublicQuery, public_catalog
+from app.tools.public_queries import PUBLIC_QUERIES, PublicQuery, business_catalog, public_catalog
 from app.rpc.blog_client import ServiceError
 
 
@@ -41,11 +41,12 @@ class ToolContractTests(unittest.TestCase):
         for name, query in PUBLIC_QUERIES.items():
             with self.subTest(name=name):
                 spec = tool_registry.main_tool(name)
-                self.assertIs(query.tool, tool_registry.get_local_tool(name))
-                self.assertEqual(query.capability, tool_registry.policy_for(query.tool).capability)
+                if isinstance(query, PublicQuery):
+                    self.assertIs(query.tool, tool_registry.get_local_tool(name))
+                    self.assertEqual(query.capability, tool_registry.policy_for(query.tool).capability)
                 self.assertEqual((query.capability, query.timeout_seconds), (spec.capability, spec.timeout_seconds))
                 self.assertEqual(query.args.model_json_schema(), schemas[name]['parameters'])
-                self.assertEqual(query.tool.description or query.label, schemas[name]['description'])
+                self.assertEqual(query.description, schemas[name]['description'])
                 self.assertEqual(query.label, spec.label)
                 blocked = {**state, 'restricted_capabilities': [query.capability]}
                 self.assertNotIn(name, {schema['name'] for schema in native.tool_schemas(blocked)})
@@ -129,12 +130,12 @@ class ToolContractTests(unittest.TestCase):
             """Return the current report."""
             return 'ok'
 
-        catalog = public_catalog(*PUBLIC_QUERIES.values(), PublicQuery(online_lookup, '在线查询', 'web_search'))
+        catalog = business_catalog(*PUBLIC_QUERIES.values(), PublicQuery(online_lookup, '在线查询', 'web_search'))
         state = create_initial_state(7, '查询', [])
         for enabled, restricted in ((True, []), (False, []), (True, ['web_search'])):
             with (self.subTest(enabled=enabled, restricted=restricted),
                   patch.object(settings, 'AGENT_WEB_SEARCH_ENABLED', enabled),
-                  patch.object(public_queries, 'PUBLIC_QUERIES', catalog)):
+                  patch.object(public_queries, 'BUSINESS_TOOLS', catalog)):
                 current = state | {'restricted_capabilities': restricted}
                 prompt = main.build_main_messages(current, visual={})[0].content
                 native_names = {item['name'] for item in native.tool_schemas(current)}

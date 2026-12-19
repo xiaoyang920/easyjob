@@ -6,6 +6,20 @@ import java.util.*;
 
 @Mapper
 public interface AgentBlogQueryMapper {
+    Integer coinBalance(@Param("uid") long uid);
+    List<Map<String,Object>> accountOrders(@Param("uid") long uid, @Param("category") String category,
+            @Param("state") String state, @Param("orderId") String orderId,
+            @Param("limit") int limit, @Param("offset") int offset);
+    long unreadCount(@Param("uid") long uid);
+    List<Map<String,Object>> accountNotifications(@Param("uid") long uid, @Param("unreadOnly") boolean unreadOnly,
+            @Param("type") int type, @Param("limit") int limit, @Param("offset") int offset);
+    Map<String,Object> articleDetail(@Param("id") long id);
+    Map<String,Object> publicProfile(@Param("id") long id);
+    String articleDetailVersion(@Param("id") long id);
+    String publicProfileVersion(@Param("id") long id);
+    long favoriteRevision(@Param("uid") long uid);
+    List<Long> favoriteIds(@Param("uid") long uid, @Param("limit") int limit, @Param("offset") int offset);
+    List<Map<String,Object>> favoriteArticles(@Param("uid") long uid, @Param("ids") List<Long> ids);
     List<Map<String,Object>> publishedVersions(@Param("ids") List<Long> ids);
     List<Map<String,Object>> published(@Param("ids") List<Long> ids);
     List<Map<String,Object>> writingMetadata(@Param("uid") long uid, @Param("ids") List<Long> ids);

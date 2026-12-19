@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.easyjob.mapper.UserActionMapper">
+  <!-- One durable, coalesced invalidation per account. NULL means broker-confirmed. -->
+  <insert id="markFavoritesChanged">
+    INSERT INTO favorite_cache_outbox(user_id, revision, available_at) VALUES (#{uid},1,UTC_TIMESTAMP(6))
+    ON DUPLICATE KEY UPDATE revision=revision+1, available_at=UTC_TIMESTAMP(6)
+  </insert>
+  <select id="pendingFavorites" resultType="com.easyjob.mapper.UserActionMapper$Change" useCache="false">
+    SELECT user_id,revision FROM favorite_cache_outbox
+    WHERE available_at &lt;= UTC_TIMESTAMP(6) ORDER BY available_at LIMIT 32
+  </select>
+  <update id="claimFavorites">
+    UPDATE favorite_cache_outbox SET available_at=TIMESTAMPADD(SECOND,30,UTC_TIMESTAMP(6))
+    WHERE user_id=#{userId} AND revision=#{revision} AND available_at &lt;= UTC_TIMESTAMP(6)
+  </update>
+  <update id="confirmFavorites">
+    UPDATE favorite_cache_outbox SET available_at=NULL WHERE user_id=#{userId} AND revision=#{revision}
+  </update>
+</mapper>

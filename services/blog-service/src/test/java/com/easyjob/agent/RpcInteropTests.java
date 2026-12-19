@@ -51,8 +51,31 @@ class RpcInteropTests {
                 return Map.of("articleId",Long.toString(draft.articleId()));
             });
             AgentServiceAuth auth = new AgentServiceAuth(RpcTransportTests.KEY);
+            var queries = mock(com.easyjob.agent.service.AgentBlogQueryService.class);
+            when(queries.coins(7L)).thenReturn(Map.of("balance", 0));
+            when(queries.orders(eq(7L), any())).thenAnswer(invocation -> {
+                com.easyjob.rpc.v1.OrdersRequest req = invocation.getArgument(1);
+                assertEquals("decoration", req.getCategory());
+                assertEquals("PAID", req.getState());
+                assertEquals("order-1", req.getOrderId());
+                return Map.of("items", List.of(Map.of("title","中文装扮")), "page",req.getPage());
+            });
+            when(queries.notifications(eq(7L), any())).thenAnswer(invocation -> {
+                com.easyjob.rpc.v1.NotificationsRequest req = invocation.getArgument(1);
+                assertTrue(req.getUnreadOnly());
+                assertEquals(6, req.getNotificationType());
+                return Map.of("total_unread",1,"items",List.of(Map.of("typeName","审核通过")));
+            });
+            when(queries.favorites(eq(7L), any())).thenAnswer(invocation -> {
+                com.easyjob.rpc.v1.FavoritesRequest r = invocation.getArgument(1);
+                assertEquals(0, r.getCachedRevision());
+                assertTrue(r.hasCachedRevision());
+                assertEquals(List.of(RpcTransportTests.BIG), r.getCachedIdsList());
+                assertEquals("a".repeat(64), r.getIdentity().getAuthSessionId());
+                return Map.of("accepted", true, "ids", r.getCachedIdsList(), "revision", 0L, "items", List.of());
+            });
             try (RequestTrace trace = new com.easyjob.observability.RequestTrace("interop-java-12345678",null);
-                 TripleRuntime runtime = new TripleRuntime(new BlogRpcProvider(auth,drafts,revisions),"127.0.0.1:"+agentPort,"127.0.0.1",blogPort)) {
+                 TripleRuntime runtime = new TripleRuntime(new BlogRpcProvider(auth,drafts,revisions).queries(queries),"127.0.0.1:"+agentPort,"127.0.0.1",blogPort)) {
                 runtime.start();
                 AgentRpcClient client = new AgentRpcClient(runtime.agent(),auth);
                 Map<?, ?> reply = (Map<?, ?>) client.serviceQuery(7L, "interop", "", "", 1, 20, "");

@@ -87,7 +87,7 @@ class WindowTests(unittest.TestCase):
         context = json.loads(messages[1].content)
         self.assertEqual(context['history_summary'], [summary])
         self.assertEqual(context['history'], history[1:])
-        self.assertLessEqual(request_tokens(messages, [main_agent.MainDecision]), input_budget())
+        self.assertLessEqual(request_tokens(messages, [main_agent.decision_budget_schema(state)]), input_budget())
         rewritten = json.loads(QueryRewriteService._build_history_text(history))
         self.assertEqual(rewritten['history'], history)
 
@@ -147,10 +147,12 @@ class MainBudgetTests(unittest.IsolatedAsyncioTestCase):
                             {'role': 'assistant', 'content': f'答复{i} ' * 100}])
         state = create_initial_state(1, '请按已确认的要求继续', history)
         state['active_constraints'] = [{'id': '1', 'key': 'web_search', 'value': 'deny'}]
-        overhead = request_tokens(main_agent.build_main_messages({**state, 'history_messages': []}), [main_agent.MainDecision])
+        # Authorization removes account tools from this request, so budget the actual wire schema.
+        schema = main_agent.decision_budget_schema(state)
+        overhead = request_tokens(main_agent.build_main_messages({**state, 'history_messages': []}), [schema])
         with budgets(MAIN_CONTEXT_MAX_TOKENS=overhead+1800+4096+2048, MAIN_OUTPUT_MAX_TOKENS=4096, CONTEXT_SAFETY_TOKENS=2048):
             messages = main_agent.build_main_messages(state)
-            self.assertLessEqual(request_tokens(messages, [main_agent.MainDecision]), input_budget())
+            self.assertLessEqual(request_tokens(messages, [schema]), input_budget())
         context = json.loads(messages[1].content)
         self.assertEqual(context['history_summary'], history[:1])
         self.assertLess(len(context['history']), len(history) - 1)
@@ -160,7 +162,8 @@ class MainBudgetTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_validation_retry_is_counted_against_the_same_total_budget(self):
         state = create_initial_state(1, '你好', [])
-        initial = request_tokens(main_agent.build_main_messages(state), [main_agent.MainDecision])
+        schema = main_agent.decision_budget_schema(state)
+        initial = request_tokens(main_agent.build_main_messages(state), [schema])
         control = SimpleNamespace(ainvoke=AsyncMock(return_value={'action': 'invalid'}))
         model = SimpleNamespace(with_structured_output=Mock(return_value=control))
         with budgets(MAIN_CONTEXT_MAX_TOKENS=initial + settings.MAIN_OUTPUT_MAX_TOKENS + settings.CONTEXT_SAFETY_TOKENS + 10), \

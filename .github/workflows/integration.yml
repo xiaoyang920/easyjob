@@ -106,6 +106,16 @@ jobs:
           python -c "from langchain_mcp_adapters.client import MultiServerMCPClient; from mcp.server.fastmcp import FastMCP"
           python -m evaluation.ci_bootstrap
           python -m app.migrate
+      - name: Agent tool cache concurrency and invalidation with Redis
+        working-directory: services/python-agent
+        env:
+          EASYJOB_TOOL_CACHE_REDIS_TEST: '1'
+        run: python -m unittest discover -s tests -p test_tool_cache.py -v
+      - name: Favorite page invalidation with RabbitMQ and Redis
+        working-directory: services/python-agent
+        env:
+          EASYJOB_FAVORITE_MQ_TEST: '1'
+        run: python -m unittest discover -s tests -p test_favorite_tool.py -v
       - name: Agent tracing over loopback TCP
         working-directory: services/python-agent
         run: python -m unittest discover -s ../../tests/integration -p test_agent_tracing.py -v

@@ -14,6 +14,9 @@ from app.models.task_context import TaskContextPatch, update_task_context
 from app.services.context_projection import project_results, context_breakdown
 from app.services import context_tools, main_context
 from app.services.conversation import ConversationService
+from app.clients.mysql_client import db
+from app.security.delegation import current_identity
+from app.services.tool_registry import tool_registry
 from app.services.run_history import RunHistory, progress_snapshot
 from app.security.capabilities import task_capabilities
 from app.utils.context_budget import ContextBudgetExceeded, request_tokens
@@ -30,7 +33,7 @@ def tool_context(name, args, results=None):
     call = tool_call_adapter.validate_python({'name': name, 'args': args})
     task = ExecutionTask(task_id='lookup', actor='main', **task_fields(call))
     return {'user_id': 7, 'conversation_id': 11, 'current_task': task.model_dump(),
-            'execution_mode': 'direct', 'capabilities': sorted(task_capabilities(task)),
+            'execution_mode': 'direct', 'capabilities': sorted(task_capabilities(task, {'user_id': 7, 'conversation_id': 11})),
             'readable_task_results': results or {}}
 
 
@@ -200,6 +203,13 @@ class ContextViewTests(unittest.TestCase):
 
 
 class ContextReadersTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        token = current_identity.set({'user_id': 7, 'sid': 'a' * 64, 'version': 1})
+        self.addCleanup(current_identity.reset, token)
+
+    async def history(self, context):
+        return await tool_registry.main_tool(context['current_task']['tool_name']).handler(context)
+
     async def test_current_user_and_task_requirements_reach_the_delivery_auditor(self):
         from app.services import grounding
         from app.services.execution_facts import execution_facts, delivery_notices
@@ -288,25 +298,25 @@ class ContextReadersTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_history_reader_checks_owner_before_query(self):
         context = tool_context('read_conversation_messages', {'message_ids': [42]})
-        with patch.object(context_tools.ConversationService, 'require_owner', AsyncMock(side_effect=PermissionError())), \
-             patch.object(context_tools.db, 'fetch_all', AsyncMock()) as query:
-            with self.assertRaises(PermissionError): await context_tools.conversation_history(context)
+        with patch.object(ConversationService, 'require_owner', AsyncMock(side_effect=PermissionError())), \
+             patch.object(db, 'fetch_all', AsyncMock()) as query:
+            with self.assertRaises(PermissionError): await self.history(context)
         query.assert_not_awaited()
 
     async def test_history_read_cannot_import_id_from_another_conversation(self):
         context = tool_context('read_conversation_messages', {'message_ids': [42]})
-        with patch.object(context_tools.ConversationService, 'require_owner', AsyncMock()), \
-             patch.object(context_tools.db, 'fetch_all', AsyncMock(return_value=[])) as query:
-            with self.assertRaises(ValueError): await context_tools.conversation_history(context)
+        with patch.object(ConversationService, 'require_owner', AsyncMock()), \
+             patch.object(db, 'fetch_all', AsyncMock(return_value=[])) as query:
+            with self.assertRaises(ValueError): await self.history(context)
         sql, params = query.call_args.args
         self.assertIn('conversation_id=:cid', sql); self.assertEqual(params['cid'], 11)
 
     async def test_history_search_escapes_wildcards_and_returns_original_role(self):
         context = tool_context('search_conversation_history', {'keyword': 'a%b_', 'limit': 1})
         rows = [SimpleNamespace(_mapping={'message_id': n, 'role': 'assistant', 'content': '原话', 'total_chars': 5000}) for n in (42, 41)]
-        with patch.object(context_tools.ConversationService, 'require_owner', AsyncMock()), \
-             patch.object(context_tools.db, 'fetch_all', AsyncMock(return_value=rows)) as query:
-            output = await context_tools.conversation_history(context)
+        with patch.object(ConversationService, 'require_owner', AsyncMock()), \
+             patch.object(db, 'fetch_all', AsyncMock(return_value=rows)) as query:
+            output = await self.history(context)
         data = json.loads(output['result'])
         self.assertEqual(query.call_args.args[1]['keyword'], '%a\\%b\\_%')
         self.assertTrue(data['has_more']); self.assertEqual(data['next_before_message_id'], '42')

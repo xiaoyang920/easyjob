@@ -61,6 +61,7 @@ async def lifespan(app: FastAPI):
     async with AsyncExitStack() as cleanup:
         from app.clients.es_client import BaseEsClient, es_pool
         from app.clients.redis_client import redis_pool, stream_read_pool
+        from app.services.tool_cache import tool_cache
         from app.security.stream_sessions import sessions
         from app.services.reranker import reranker_pool
         from app.tools.web_search import web_search_pool
@@ -71,6 +72,9 @@ async def lifespan(app: FastAPI):
         cleanup.push_async_callback(mysql_client.shutdown)
         for pool in (es_pool, redis_pool, stream_read_pool, reranker_pool, web_search_pool):
             cleanup.push_async_callback(pool.shutdown)
+        if settings.TOOL_CACHE_ENABLED:
+            tool_cache.redis = redis_pool.get()
+            cleanup.callback(setattr, tool_cache, 'redis', None)
         cleanup.push_async_callback(close_client)
         cleanup.push_async_callback(mcp_manager.shutdown)
         cleanup.push_async_callback(close_graph)
@@ -118,6 +122,8 @@ async def lifespan(app: FastAPI):
             raise RuntimeError('服务发现模式需要启用 Triple RPC')
         await catalog.start()
         cleanup.push_async_callback(catalog.close)
+        from app.services.favorite_events import start_consumer
+        start_consumer(cleanup)
         yield
 
 

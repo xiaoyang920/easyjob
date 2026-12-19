@@ -50,6 +50,18 @@ async def callback(port):
     try:
         rows = await blog_client.list_drafts(7, '中文')
         assert rows == [{'articleId': str(BIG), 'title': '中文草稿'}], rows
+        from app.security.delegation import current_identity
+        token = current_identity.set({'user_id': 7, 'sid': 'a'*64, 'version': 2})
+        try:
+            favorites = await blog_client.list_favorites(7, 1, 10, {'revision': 0, 'ids': [BIG]})
+            assert favorites == {'ids': [BIG], 'items': [], 'revision': 0, 'accepted': True}
+            assert await blog_client.read_coins(7) == {'balance': 0}
+            orders = await blog_client.list_orders(7, 2, 5, 'decoration', 'PAID', 'order-1')
+            assert orders == {'page': 2, 'items': [{'title': '中文装扮'}]}
+            notes = await blog_client.list_notifications(7, 1, 10, True, 6)
+            assert notes == {'total_unread': 1, 'items': [{'typeName': '审核通过'}]}
+        finally:
+            current_identity.reset(token)
         data = await blog_client.read_draft(7, BIG)
         assert data['id'] == BIG and data['editable'] is True and data['empty'] == [], data
         payload = dict(runId='run', executionToken='token', articleId=str(BIG), title='中文', summary='',

@@ -4,7 +4,7 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 
 from app.clients.mysql_client import db
-from app.tools.public_queries import PUBLIC_QUERY_TOOLS, run_only_web_result
+from app.tools.public_queries import GUARDED_QUERIES, PRIVATE_QUERY_TOOLS, PUBLIC_QUERY_TOOLS, run_only_web_result
 from app.services.evidence_verifier import verify_public_evidence
 from app.services.delivery_outcome import incomplete_delivery
 
@@ -20,12 +20,13 @@ def decode(raw):
 
 def public_result(result):
     """Only results eligible for reuse in another run."""
-    return not run_only_web_result(result) and readable_result(result)
+    return (not result.get('live_query') and result.get('tool_name') not in GUARDED_QUERIES
+            and not run_only_web_result(result) and readable_result(result))
 
 
 def readable_result(result):
     """Source eligibility for readback. The reader also checks live permissions."""
-    if run_only_web_result(result) and (
+    if (run_only_web_result(result) or result.get('live_query') or result.get('tool_name') in GUARDED_QUERIES) and (
             result.get('previous_run_id') or result.get('source_context') or result.get('directory_key')):
         return False
     public_readback = (result.get('kind') == 'tool' and result.get('actor') == 'main'
@@ -35,6 +36,7 @@ def readable_result(result):
                     and not result.get('citations') and not result.get('article_cards'))
     return (result.get('status') == 'succeeded' and (result.get('kind') in ('search', 'analysis') or public_query or public_readback)
             and not result.get('private_context')
+            and result.get('tool_name') not in PRIVATE_QUERY_TOOLS
             and result.get('retrieval_target') not in ('memory', 'drafts', 'editor')
             and not result.get('draft_article_id') and not result.get('draft_document')
             and not result.get('memory_sources'))

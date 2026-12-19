@@ -22,7 +22,7 @@ from app.services.observability import trace_node
 from app.services.query_rewrite import QueryRewriteService, QueryFilters
 from app.services.reranker import RerankerService
 from app.services.citation_builder import CitationBuilder
-from app.tools.web_search import do_search, public_url, WebSearchError
+from app.tools.web_search import cached_web_read, do_search, public_url, WebSearchError
 from app.services.agent_events import activity
 # 服务实例
 query_rewrite_service = QueryRewriteService()
@@ -242,7 +242,11 @@ async def retrieve_evidence(state: AgentState) -> dict:
             try:
                 # Use short search queries rather than a long procedural task description.
                 web_query = rewrite_result.get("web_query") or " ".join(rewrite_result.get("keywords") or []) or rewrite_result["semantic_queries"][0]
-                web_results = await _measure_stage(state, 'web_search', asyncio.wait_for(do_search(web_query, size=5), settings.RETRIEVAL_TIMEOUT_SECONDS))
+                web_results, cache = await _measure_stage(state, 'web_search', asyncio.wait_for(
+                    cached_web_read(state, 'web_search', {'query': web_query.strip(), 'size': 5},
+                                    lambda: do_search(web_query, size=5)), settings.RETRIEVAL_TIMEOUT_SECONDS))
+                if cache:
+                    report['web']['cache'] = cache
             except (WebSearchError, TimeoutError) as exc:
                 log.warning("[retrieval] 联网搜索不可用: %s", exc)
                 await activity(state, "web", "搜索公开网页", "error", str(exc))

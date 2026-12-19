@@ -12,6 +12,7 @@ from langchain_core.tools import tool
 from app.config import settings
 from app.services.dependency_policy import web_policy, fetch_policy, DependencyHTTPError, DependencyUnavailable
 from app.utils.token_utils import truncate_to_token_budget
+from app.services.tool_cache import CachePolicy, tool_cache
 
 from app.clients.pool import ClientPool
 
@@ -19,6 +20,26 @@ web_search_pool = ClientPool(lambda: httpx.AsyncClient(timeout=12), 'aclose')
 MAX_SOURCE_CHARS = 16000
 MAX_SOURCE_TOKENS = 4000
 MAX_FETCH_FALLBACKS = 2
+WEB_CACHE = CachePolicy('session', 60)
+
+
+async def cached_web_read(state, name, args, load):
+    """Cache only provider data after authorization, never task-scoped citation IDs."""
+    def valid_page(page):
+        return (isinstance(page, dict) and isinstance(page.get('title'), str)
+                and isinstance(page.get('content'), str) and bool(page['content'].strip())
+                and isinstance(page.get('contentTruncated'), bool)
+                and page.get('contentScope') in ('page_content', 'page_excerpt', 'search_excerpt'))
+
+    def valid(data):
+        if name == 'read_webpage':
+            return valid_page(data)
+        return (isinstance(data, list) and 0 < len(data) <= args['size']
+                and all(valid_page(row) and public_url(row.get('url'))
+                        and row.get('fetchStatus') != 'unavailable' for row in data))
+
+    return await tool_cache.read(state, name, {**args, 'endpoint': settings.DEEPSEEK_TOOLS_BASE_URL},
+                                 WEB_CACHE if settings.DEEPSEEK_API_KEY else None, load, valid)
 
 
 class WebSearchError(ConnectionError):

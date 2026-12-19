@@ -451,6 +451,14 @@ CREATE TABLE `recommendation_feedback` (
   KEY `ix_feedback_user_kind` (`user_id`,`kind`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+CREATE TABLE `favorite_cache_outbox` (
+  `user_id` bigint NOT NULL,
+  `revision` bigint NOT NULL,
+  `available_at` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`user_id`),
+  KEY `idx_favorite_due` (`available_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE `user_action` (
   `action_id` bigint NOT NULL AUTO_INCREMENT COMMENT '自增ID',
   `article_id` bigint NOT NULL COMMENT '视频id',

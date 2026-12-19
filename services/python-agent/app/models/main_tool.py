@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, create_model, mo
 from app.services.query_rewrite import QueryFilters
 
 from app.models.tool_args import BlogId, ToolArgs
-from app.tools.public_queries import PUBLIC_QUERIES, check_reserved_names
+from app.tools.public_queries import BUSINESS_TOOLS, check_reserved_names
 
 
 class KnowledgeArgs(ToolArgs):
@@ -72,18 +72,6 @@ class ResultsArgs(ToolArgs):
     allow_web: bool = Field(default=False, description='本轮允许联网且批次包含网页结果时，设置 allow_web=true。')
 
 
-class HistorySearchArgs(ToolArgs):
-    keyword: str = Field(min_length=1, max_length=100)
-    before_message_id: BlogId | None = None
-    limit: int = Field(default=8, ge=1, le=12)
-
-
-class HistoryReadArgs(ToolArgs):
-    message_ids: list[BlogId] = Field(min_length=1, max_length=6)
-    start_char: int = Field(default=0, ge=0, le=1048576)
-    max_chars: int = Field(default=4000, ge=200, le=4000)
-
-
 class ToolRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     task_id: str = Field(default='', pattern=r'^(?:[a-z][a-z0-9_]{0,39})?$')
@@ -128,16 +116,6 @@ class ReadTaskResult(ToolRequest):
 class ReadTaskResults(ToolRequest):
     name: Literal['read_task_results']
     args: ResultsArgs
-
-
-class SearchHistory(ToolRequest):
-    name: Literal['search_conversation_history']
-    args: HistorySearchArgs
-
-
-class ReadHistory(ToolRequest):
-    name: Literal['read_conversation_messages']
-    args: HistoryReadArgs
 
 
 class BrowserObserve(ToolRequest):
@@ -275,7 +253,7 @@ class CallPluginTool(ToolRequest):
 # Both structured decisions and persisted execution plans use the same tagged requests.
 CORE_REQUESTS = (
     SearchKnowledge, ReadMemory, ReadDraft, ReadEditor, WebSearch, ReadWebpage,
-    ReadTaskResult, ReadTaskResults, SearchHistory, ReadHistory,
+    ReadTaskResult, ReadTaskResults,
 )
 
 
@@ -285,16 +263,16 @@ def request_name(request):
 
 check_reserved_names(request_name(request) for request in (
     *CORE_REQUESTS, *BROWSER_REQUESTS, DiscoverPluginTools, CallPluginTool))
-PUBLIC_REQUESTS = tuple(
+BUSINESS_REQUESTS = tuple(
     create_model(
         ''.join(part.title() for part in name.split('_')),
         __base__=ToolRequest,
         name=(Literal[name], ...),
         args=(query.args, ...),
     )
-    for name, query in PUBLIC_QUERIES.items()
+    for name, query in BUSINESS_TOOLS.items()
 )
-BUILTIN_REQUESTS = (*CORE_REQUESTS, *PUBLIC_REQUESTS)
+BUILTIN_REQUESTS = (*CORE_REQUESTS, *BUSINESS_REQUESTS)
 TOOL_ARGUMENTS = {
     request_name(request): request.model_fields['args'].annotation
     for request in (*BUILTIN_REQUESTS, *BROWSER_REQUESTS, DiscoverPluginTools, CallPluginTool)
@@ -325,11 +303,10 @@ def task_fields(call):
     if call.name == 'web_search':
         return common | dict(kind='search', retrieval_target='knowledge', requires_evidence=True,
             instruction=args.query, search_query=args.query, filters=QueryFilters(), allow_web=True)
-    if call.name in PUBLIC_QUERIES:
-        return common | dict(kind='tool', instruction=PUBLIC_QUERIES[call.name].label)
+    if call.name in BUSINESS_TOOLS:
+        return common | dict(kind='tool', instruction=BUSINESS_TOOLS[call.name].label)
     label = {'read_task_result': '回读已完成的公共任务结果',
              'read_task_results': '批量回读已完成的公共任务结果',
-             'search_conversation_history': '搜索当前会话历史', 'read_conversation_messages': '读取当前会话原文',
              'browser_observe': '读取已授权页面', 'browser_wait': '等待网页更新', 'browser_scroll': '滚动已授权页面',
              'browser_click': '打开页面链接', 'browser_press': '点击网页控件',
              'browser_keypress': '在网页控件按键',

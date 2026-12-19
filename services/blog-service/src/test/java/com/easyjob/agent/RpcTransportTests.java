@@ -20,6 +20,19 @@ import java.util.LinkedHashMap;
 class RpcTransportTests {
     static final String KEY = "rpc-test-service-key-at-least-32-bytes";
     static final long BIG = 9007199254740993L;
+    @Test void accountReadsRejectServiceKeyAloneOrRevokedSession() {
+        var queries = mock(com.easyjob.agent.service.AgentBlogQueryService.class);
+        var auth = mock(AgentServiceAuth.class);
+        var provider = new BlogRpcProvider(auth, null, null).queries(queries);
+        var identity = Identity.newBuilder().setServiceKey(KEY).setUserId(7).build();
+        assertEquals(403, provider.readCoins(CoinsRequest.newBuilder().setIdentity(identity).build()).getError().getStatus());
+        verifyNoInteractions(auth);
+        var signed = identity.toBuilder().setAuthSessionId("a".repeat(64)).build();
+        when(auth.delegated(signed, null, null)).thenThrow(new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN));
+        assertEquals(403, provider.listOrders(OrdersRequest.newBuilder().setIdentity(signed).build()).getError().getStatus());
+        assertEquals(403, provider.listNotifications(NotificationsRequest.newBuilder().setIdentity(signed).build()).getError().getStatus());
+        verifyNoInteractions(queries);
+    }
     @Test void valuesPreserveLongIdsAndEmptyCollections() {
         LinkedHashMap<String, Object> value = new LinkedHashMap<String,java.lang.Object>();
         value.put("id",BIG); value.put("null",null); value.put("bool",true);

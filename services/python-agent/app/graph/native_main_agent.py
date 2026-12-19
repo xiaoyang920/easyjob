@@ -18,6 +18,7 @@ from app.config import GEMINI_PROVIDERS, active_llm_provider, settings, get_llm
 from app.graph import main_agent as main
 from app.graph.action_runtime import execute_tool_node, failed_result, observe
 from app.graph.native_browser import BROWSER_TASK, BrowserTaskArgs, start_browser_task
+from app.graph.tool_selection import DISCOVER_TOOLS, select_schemas
 from app.graph.native_workflows import (DISCOVER_WORKFLOW, READ_DRAFT, LONG_WORKFLOW_TOOLS,
     WRITE_DRAFT, DraftDependencyUnavailable, DiscoverWorkflowArgs, workflow_plan, workflow_schemas)
 from app.graph.staged_plan import ExecutionPlan, ExecutionTask
@@ -48,12 +49,12 @@ from app.services.standalone_skills import MAX_LOADED_SKILLS, SKILL_ID_PATTERN, 
 from app.services.tool_registry import tool_registry
 from app.services.traced_chat_model import model_message_text
 from app.utils.context_budget import ContextBudgetExceeded, ensure_request_budget, input_budget, select_history
-from app.tools.public_queries import PUBLIC_QUERIES, check_reserved_names
+from app.tools.public_queries import BUSINESS_TOOLS, check_reserved_names
 
 READ_TOOLS = (
-    'search_knowledge', 'web_search', 'read_webpage', *PUBLIC_QUERIES,
+    'search_knowledge', 'web_search', 'read_webpage', *BUSINESS_TOOLS,
     'read_task_result', 'read_task_results',
-    'search_conversation_history', 'read_conversation_messages', DISCOVER_PLUGIN_TOOLS, PLUGIN_TOOL,
+    DISCOVER_PLUGIN_TOOLS, PLUGIN_TOOL,
 )
 RESULT_READS = {'read_task_result', 'read_task_results'}
 TASK_CONTEXT = 'update_task_context'
@@ -71,7 +72,7 @@ PLUGIN_DISCOVERY_NOTICE = ('连接器配置可用，工具说明已载入 availa
                            '需要获取资料时直接调用 call_plugin_tool。工具目录不能通过 read_task_result 或 read_task_results 回读。')
 BROWSER_HANDOFF = 'start_browser_session'
 # A read tool must never shadow an action handled directly by the workflow.
-CONTROL_TOOLS = {TASK_CONTEXT, SAVE_MEMORY, LOAD_SKILL, PROPOSE_EDITOR_EDITS, DISCOVER_WORKFLOW,
+CONTROL_TOOLS = {TASK_CONTEXT, SAVE_MEMORY, LOAD_SKILL, PROPOSE_EDITOR_EDITS, DISCOVER_WORKFLOW, DISCOVER_TOOLS,
                  BROWSER_TASK, BROWSER_HANDOFF, *LONG_WORKFLOW_TOOLS}
 check_reserved_names(CONTROL_TOOLS)
 
@@ -190,6 +191,7 @@ def native_run_options(message, strategy, task_context=None, *, phase_two=False,
     return {'main_loop_mode': 'native_tools', 'native_answer_strategy': strategy,
             'native_phase_two': phase_two,
             'native_full': full,
+            'native_tools_expanded': False,
             'native_semantic_review': settings.AGENT_NATIVE_SEMANTIC_REVIEW,
             'restricted_capabilities': restricted_sources(message, task_context)}
 
@@ -242,7 +244,7 @@ async def with_catalog(state):
 
 def registered_tool_schema(name):
     args = TOOL_ARGUMENTS[name]
-    query = PUBLIC_QUERIES.get(name)
+    query = BUSINESS_TOOLS.get(name)
     description = {
         READ_EDITOR: '读取当前文章或选区。提供的用户资料可直接在 successful_tasks 中按本轮任务 ID 使用。',
         'read_task_result': '按原始任务 ID 回读公共资料，取得足够片段后结束回读。',
@@ -507,9 +509,13 @@ async def native_main_node(state):
             or state.get('correction_count', 0) >= MAX_FAILED_TOOL_BATCHES):
         return {'main_action': 'native_answer'}
     state = await with_catalog(state)
-    schemas = tool_schemas(state)
+    allowed = tool_schemas(state)
+    schemas = select_schemas(state, allowed)
+    visible = {schema['name'] for schema in schemas}
+    deferred = {schema['name'] for schema in allowed} - visible
     try:
         messages, view, updates, config = await model_request(state, schemas)
+        config['metadata']['deferred_schema_count'] = len(deferred)
         bound_model = native_model().bind_tools(schemas)
         async with asyncio.timeout(60):
             if state['native_answer_strategy'] == 'stream':
@@ -544,6 +550,18 @@ async def native_main_node(state):
         return updates | {'main_action': 'native_answer'}
     if len(calls) > 16 or any(not call.get('id') for call in calls) or len({call['id'] for call in calls}) != len(calls):
         return updates | {'main_action': 'native_answer'}
+    if any(call['name'] == DISCOVER_TOOLS for call in calls):
+        if len(calls) != 1 or calls[0]['args'] != {} or DISCOVER_TOOLS not in visible:
+            # Never execute a sibling write or retry a stale discovery call as a business task.
+            return updates | {'main_action': 'native_answer' if state.get('native_invalid_call') else 'native_retry',
+                              'native_invalid_call': True}
+        receipt = tool_reply(calls[0], {'status': 'succeeded', 'message': '已展开本轮可用工具。请按当前定义继续任务。'})
+        return updates | {'main_action': 'native_retry', 'native_tools_expanded': True,
+                          'native_messages': [*state.get('native_messages', []),
+                                              message_to_dict(message_chunk_to_message(response)), receipt]}
+    if any(call['name'] in deferred for call in calls):
+        # A guessed name is not a valid invocation. Re-plan the entire batch with current definitions.
+        return updates | {'main_action': 'native_retry', 'native_tools_expanded': True, 'native_invalid_call': True}
     if len(calls) == 1 and state.get('native_full'):
         call = calls[0]
         try:

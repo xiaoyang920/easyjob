@@ -112,6 +112,26 @@ class BlogRpcStub(object):
         Args:
             channel: A grpc.Channel.
         """
+        self.ListOrders = channel.unary_unary(
+                '/com.easyjob.rpc.v1.BlogRpc/ListOrders',
+                request_serializer=easyjob__rpc__pb2.OrdersRequest.SerializeToString,
+                response_deserializer=easyjob__rpc__pb2.Reply.FromString,
+                _registered_method=True)
+        self.ReadCoins = channel.unary_unary(
+                '/com.easyjob.rpc.v1.BlogRpc/ReadCoins',
+                request_serializer=easyjob__rpc__pb2.CoinsRequest.SerializeToString,
+                response_deserializer=easyjob__rpc__pb2.Reply.FromString,
+                _registered_method=True)
+        self.ListNotifications = channel.unary_unary(
+                '/com.easyjob.rpc.v1.BlogRpc/ListNotifications',
+                request_serializer=easyjob__rpc__pb2.NotificationsRequest.SerializeToString,
+                response_deserializer=easyjob__rpc__pb2.Reply.FromString,
+                _registered_method=True)
+        self.ListFavorites = channel.unary_unary(
+                '/com.easyjob.rpc.v1.BlogRpc/ListFavorites',
+                request_serializer=easyjob__rpc__pb2.FavoritesRequest.SerializeToString,
+                response_deserializer=easyjob__rpc__pb2.Reply.FromString,
+                _registered_method=True)
         self.ListDrafts = channel.unary_unary(
                 '/com.easyjob.rpc.v1.BlogRpc/ListDrafts',
                 request_serializer=easyjob__rpc__pb2.DraftRequest.SerializeToString,
@@ -146,6 +166,30 @@ class BlogRpcStub(object):
 
 class BlogRpcServicer(object):
     """Missing associated documentation comment in .proto file."""
+
+    def ListOrders(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ReadCoins(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListNotifications(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListFavorites(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def ListDrafts(self, request, context):
         """Missing associated documentation comment in .proto file."""
@@ -186,6 +230,26 @@ class BlogRpcServicer(object):
 
 def add_BlogRpcServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'ListOrders': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListOrders,
+                    request_deserializer=easyjob__rpc__pb2.OrdersRequest.FromString,
+                    response_serializer=easyjob__rpc__pb2.Reply.SerializeToString,
+            ),
+            'ReadCoins': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReadCoins,
+                    request_deserializer=easyjob__rpc__pb2.CoinsRequest.FromString,
+                    response_serializer=easyjob__rpc__pb2.Reply.SerializeToString,
+            ),
+            'ListNotifications': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListNotifications,
+                    request_deserializer=easyjob__rpc__pb2.NotificationsRequest.FromString,
+                    response_serializer=easyjob__rpc__pb2.Reply.SerializeToString,
+            ),
+            'ListFavorites': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListFavorites,
+                    request_deserializer=easyjob__rpc__pb2.FavoritesRequest.FromString,
+                    response_serializer=easyjob__rpc__pb2.Reply.SerializeToString,
+            ),
             'ListDrafts': grpc.unary_unary_rpc_method_handler(
                     servicer.ListDrafts,
                     request_deserializer=easyjob__rpc__pb2.DraftRequest.FromString,
@@ -226,6 +290,114 @@ def add_BlogRpcServicer_to_server(servicer, server):
  # This class is part of an EXPERIMENTAL API.
 class BlogRpc(object):
     """Missing associated documentation comment in .proto file."""
+
+    @staticmethod
+    def ListOrders(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/com.easyjob.rpc.v1.BlogRpc/ListOrders',
+            easyjob__rpc__pb2.OrdersRequest.SerializeToString,
+            easyjob__rpc__pb2.Reply.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReadCoins(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/com.easyjob.rpc.v1.BlogRpc/ReadCoins',
+            easyjob__rpc__pb2.CoinsRequest.SerializeToString,
+            easyjob__rpc__pb2.Reply.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListNotifications(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/com.easyjob.rpc.v1.BlogRpc/ListNotifications',
+            easyjob__rpc__pb2.NotificationsRequest.SerializeToString,
+            easyjob__rpc__pb2.Reply.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListFavorites(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/com.easyjob.rpc.v1.BlogRpc/ListFavorites',
+            easyjob__rpc__pb2.FavoritesRequest.SerializeToString,
+            easyjob__rpc__pb2.Reply.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def ListDrafts(request,

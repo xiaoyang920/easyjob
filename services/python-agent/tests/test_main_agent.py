@@ -294,7 +294,9 @@ class MainAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(nodes, ["main_agent", "final_gate"])
         self.assertEqual(control.ainvoke.await_count, 1)
         model.ainvoke.assert_not_awaited()
-        self.assertEqual(model.with_structured_output.call_args.args[0], MainDecision)
+        schema = model.with_structured_output.call_args.args[0]
+        self.assertIs(schema, agent.decision_schema(state))
+        self.assertNotIn('read_conversation_messages', json.dumps(schema.model_json_schema()))
         self.assertEqual(result["final_reply"], "你好，有什么可以帮你？")
         context = json.loads(control.ainvoke.call_args.args[0][1].content)
         self.assertEqual(context["memory"], "untrusted memory")

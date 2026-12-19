@@ -4,7 +4,7 @@ from langchain_core.tools import BaseTool
 
 from app.clients.mcp_client import mcp_manager
 from app.tools.article_tool import search_articles_by_knn, search_articles
-from app.tools.public_queries import PUBLIC_QUERIES, check_reserved_names
+from app.tools.public_queries import PUBLIC_QUERIES, PublicQuery, check_reserved_names
 from app.tools.web_search import web_search, read_webpage
 from app.services.tool_recovery import ToolPolicy
 
@@ -27,7 +27,8 @@ class ToolRegistry:
             "read_webpage": read_webpage,
         }
         check_reserved_names(self._local_tools)
-        self._local_tools.update({name: query.tool for name, query in PUBLIC_QUERIES.items()})
+        self._local_tools.update({name: query.tool for name, query in PUBLIC_QUERIES.items()
+                                  if isinstance(query, PublicQuery)})
         self._mcp_tools: dict[str, BaseTool] = {}
     def refresh(self):
         """从 MCP Manager 刷新工具列表"""
@@ -67,7 +68,7 @@ class ToolRegistry:
         # the local tool's read-only policy. MCP annotations alone grant nothing.
         if self._local_tools.get(tool.name) is not tool:
             return None
-        if query := PUBLIC_QUERIES.get(tool.name):
+        if isinstance(query := PUBLIC_QUERIES.get(tool.name), PublicQuery):
             return ToolPolicy(read_only=True, capability=query.capability) if query.tool is tool else None
         if tool.name not in ('search_articles', 'search_articles_by_knn', 'web_search', 'read_webpage'):
             return None

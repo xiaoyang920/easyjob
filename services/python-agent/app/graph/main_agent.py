@@ -26,7 +26,8 @@ from app.services.gemini_decision import gemini_decision_schema
 from app.services.traced_chat_model import model_message_text
 from app.services.run_repository import digest
 from app.security.capabilities import blocked_query_capabilities, task_capabilities
-from app.tools.public_queries import public_query_prompt
+from app.security.tool_policies import READ_POLICIES
+from app.tools.public_queries import business_tool_prompt
 from app.models.memory_change import MemoryChange, validate_memory_changes
 from app.models.evidence_assessment import EvidenceAssessment
 from app.models.main_tool import (BUILTIN_REQUESTS, BrowserToolCall, BuiltinMainToolCall, CallPluginTool,
@@ -211,7 +212,7 @@ def decision_schema(state):
         return BrowserDecision
     schema = (PluginMainDecision if state.get('available_plugin_tools') else
               PluginDiscoveryDecision if state.get('available_plugins') else MainDecision)
-    return _query_decision_schema(schema, blocked_query_capabilities(state) & {'platform_read', 'web_search'})
+    return _query_decision_schema(schema, blocked_query_capabilities(state).intersection(READ_POLICIES))
 
 
 def decision_wire_schema(state, schema):
@@ -498,6 +499,8 @@ def decision_context(state, history=None, omitted_messages=None, *, project=True
                 "citations", "memory_sources", "memory_found", "memory_match_count", "retrieval_report", "private_context", "result_reads", "evidence_scope")}
             from app.services.result_access import result_version
             successful[tid]['source_version'] = result_version(result)
+            if result.get('tool_cache'):
+                successful[tid]['tool_cache'] = result['tool_cache']
             if result.get('tool_name') in BROWSER_TOOLS and browser_link and tid in browser_link.results:
                 successful[tid]['result'] = observation(browser_link, tid)
                 # Browser observations exist only in this live session; the public
@@ -591,7 +594,7 @@ def _main_message_renderer(state, visual=None):
     today = datetime.now().date()
     blocked = blocked_query_capabilities(state)
     prompt = BROWSER_PROMPT if schema is BrowserDecision else MAIN_PROMPT.format(
-        date=today.isoformat(), skills=skill_registry.get_catalog(), public_queries=public_query_prompt(blocked),
+        date=today.isoformat(), skills=skill_registry.get_catalog(), public_queries=business_tool_prompt(blocked),
         web_guidance=WEB_GUIDANCE if 'web_search' not in blocked else '本轮未开放公网查询，检索和回读均不得请求联网。',
         decision_fields=' → '.join(fields), control_field_count=len(fields) - 1)
     provider = active_llm_provider()

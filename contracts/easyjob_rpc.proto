@@ -41,7 +41,36 @@ message BlogQuery {
   repeated string names = 4; string name = 5; int64 target_id = 6;
   int32 page = 7; int32 limit = 8; int64 cursor = 9; Object expected = 10;
 }
+// A cached page is only a hint. Identity, membership and publication are checked by Blog.
+message FavoritesRequest {
+  Identity identity = 1;
+  int32 page = 2;
+  int32 limit = 3;
+  optional int64 cached_revision = 4;
+  repeated int64 cached_ids = 5;
+}
+// Account reads have no target user field. Blog resolves the owner from the session.
+message OrdersRequest {
+  Identity identity = 1;
+  int32 page = 2;
+  int32 limit = 3;
+  string category = 4;
+  string state = 5;
+  string order_id = 6;
+}
+message NotificationsRequest {
+  Identity identity = 1;
+  int32 page = 2;
+  int32 limit = 3;
+  bool unread_only = 4;
+  int32 notification_type = 5;
+}
+message CoinsRequest { Identity identity = 1; }
 service BlogRpc {
+  rpc ListOrders(OrdersRequest) returns (Reply);
+  rpc ReadCoins(CoinsRequest) returns (Reply);
+  rpc ListNotifications(NotificationsRequest) returns (Reply);
+  rpc ListFavorites(FavoritesRequest) returns (Reply);
   rpc ListDrafts(DraftRequest) returns (Reply);
   rpc ReadDraft(DraftRequest) returns (Reply);
   rpc SaveDraft(DraftRequest) returns (Reply);

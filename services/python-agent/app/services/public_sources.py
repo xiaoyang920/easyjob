@@ -20,9 +20,9 @@ def source_entry(task_id, result, observed_at, *, backfill=False):
             or result.get('tool_name') in RESULT_READ_TOOLS or result.get('result_reads')
             or not result.get('result')):
         return None
-    if result.get('previous_run_id'):
-        if not backfill or not result.get('source_run_updated_at'):
-            return None
+    if result.get('previous_run_id') and (not backfill or not result.get('source_run_updated_at')):
+        return None
+    if result.get('source_run_updated_at'):
         try:
             observed_at = instant(result['source_run_updated_at'])
         except (TypeError, ValueError):

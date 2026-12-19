@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from app.config import settings
+from app.clients.mysql_client import db
 from app.graph import action_runtime, main_agent
 from app.graph.state_factory import create_initial_state
 from app.models.main_tool import tool_call_adapter
@@ -25,7 +26,7 @@ class ResultAccessTests(unittest.IsolatedAsyncioTestCase):
         source = evidence(text)
         original = deepcopy(source)
         with patch('app.services.checkpoint_store.LatestRunRedisSaver.aget_tuple', AsyncMock()) as redis, \
-                patch.object(context_tools.db, 'fetch_all', AsyncMock()) as mysql:
+                patch.object(db, 'fetch_all', AsyncMock()) as mysql:
             output = await self.read({'s': source}, {'source_task_id': 's', 'query': '验收口令', 'max_chars': 1000})
         payload = json.loads(output['result'])
         self.assertTrue(payload['matched'])

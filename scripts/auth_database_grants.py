@@ -44,6 +44,20 @@ def verify_space_customization(connection):
         cursor.execute('UPDATE space_skin SET version = version WHERE 1 = 0')
 
 
+def grant_blog_favorites(connection, database, blog_user):
+    if not re.fullmatch(r'ej_blog_[a-z0-9_]{1,16}', blog_user):
+        raise ValueError('Unexpected local Blog runtime account')
+    with connection.cursor() as cursor:
+        cursor.execute(f"GRANT SELECT, INSERT, UPDATE ON {identifier(database)}.favorite_cache_outbox "
+                       f"TO '{blog_user}'@'localhost'")
+
+
+def verify_blog_favorites(connection):
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT user_id, revision, available_at FROM favorite_cache_outbox LIMIT 0')
+        cursor.execute('UPDATE favorite_cache_outbox SET available_at=NULL WHERE 1=0')
+
+
 def grant_blog_excel_snapshots(connection, database, blog_user):
     if not re.fullmatch(r'ej_blog_[a-z0-9_]{1,16}', blog_user):
         raise ValueError('Unexpected local Blog runtime account')
@@ -116,6 +130,10 @@ def provision(connection, database, accounts, host='localhost'):
                     continue
                 if table == 'agent_plugin_shop_product' and role == 'blog':
                     cursor.execute(f'GRANT SELECT ON {database}.{identifier(table)} TO {user}')
+                    continue
+                if table == 'favorite_cache_outbox':
+                    if role == 'blog':
+                        cursor.execute(f'GRANT SELECT,INSERT,UPDATE ON {database}.favorite_cache_outbox TO {user}')
                     continue
                 if table in ('space_banner_review', 'blog_excel_report_snapshot') and role != 'blog':
                     continue

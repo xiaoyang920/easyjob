@@ -36,12 +36,30 @@ public class BlogRpcProvider extends DubboBlogRpcTriple.BlogRpcImplBase {
     }
     private Reply reply(Supplier<java.lang.Object> action) {
         try { return Reply.newBuilder().setData(RpcValues.encode(action.get())).build(); }
-        catch (ResponseStatusException e) { return error(e.getStatusCode().value(), "草稿操作未完成"); }
+        catch (ResponseStatusException e) { return error(e.getStatusCode().value(), "业务操作未完成"); }
         catch (BusinessException e) { return error(e.getCode(), e.getMessage()); }
-        catch (Exception e) { return error(500, "草稿服务暂时不可用"); }
+        catch (Exception e) { return error(500, "业务服务暂时不可用"); }
     }
     private Reply error(int status, String message) {
         return Reply.newBuilder().setError(com.easyjob.rpc.v1.Error.newBuilder().setStatus(status).setMessage(message)).build();
+    }
+    private long account(Identity identity) {
+        if (!identity.getAuthSessionId().matches("[a-f0-9]{64}") || identity.getAuthVersion() < 0)
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN);
+        return auth.delegated(identity, null, null);
+    }
+    @Override public Reply listOrders(OrdersRequest r) {
+        return reply(r.getIdentity(), "ListOrders", null, () -> queries.orders(account(r.getIdentity()), r));
+    }
+    @Override public Reply readCoins(CoinsRequest r) {
+        return reply(r.getIdentity(), "ReadCoins", null, () -> queries.coins(account(r.getIdentity())));
+    }
+    @Override public Reply listNotifications(NotificationsRequest r) {
+        return reply(r.getIdentity(), "ListNotifications", null, () -> queries.notifications(account(r.getIdentity()), r));
+    }
+    @Override public Reply listFavorites(FavoritesRequest r) {
+        return reply(r.getIdentity(), "ListFavorites", null, () ->
+            queries.favorites(account(r.getIdentity()), r));
     }
     @Override public Reply listDrafts(DraftRequest r) {
         return reply(r.getIdentity(),"ListDrafts",r.getRunId(),() -> revisions.ownDrafts(user(r), r.getKeyword()));

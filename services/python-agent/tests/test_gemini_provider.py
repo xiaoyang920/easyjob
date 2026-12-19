@@ -13,6 +13,8 @@ from app.graph.state_factory import create_initial_state
 from app.services.browser_control import BROWSER_TOOLS
 from app.services.decision_contract import parse_decision
 from app.services.gemini_decision import gemini_decision_schema
+from app.models.main_tool import BUILTIN_REQUESTS, request_name
+from app.tools.public_queries import PRIVATE_QUERY_TOOLS, WEB_QUERY_TOOLS
 
 
 class GeminiProviderTests(unittest.TestCase):
@@ -92,19 +94,22 @@ class GeminiProviderTests(unittest.TestCase):
         self.assertEqual(schema['required'], schema['propertyOrdering'])
         self.assertEqual(schema['propertyOrdering'][-1], 'user_reply')
         alternatives = schema['properties']['tool_call']['anyOf']
-        self.assertEqual(len(alternatives), 14)
+        self.assertEqual(len(alternatives), len(BUILTIN_REQUESTS) + 1)
         definitions = schema['$defs']
         self.assertFalse(any('Browser' in name for name in definitions))
         self.assertEqual(definitions['KnowledgeArgs']['properties']['query']['type'], 'string')
         self.assertIn('query', definitions['KnowledgeArgs']['required'])
         self.assertNotIn('maxLength', definitions['KnowledgeArgs']['properties']['query'])
 
-    def test_browser_authorization_exposes_24_tools_and_keeps_array_limits_local(self):
+    def test_browser_authorization_keeps_private_tools_hidden_and_array_limits_local(self):
         with config.use_llm_provider('gemini-neon'):
             schema = decision_budget_schema({'browser_session_id': 'linked'})['function']['parameters']
         union = next(branch['oneOf'] for branch in schema['properties']['tool_call']['anyOf'] if 'oneOf' in branch)
         names = {schema['$defs'][branch['$ref'].rsplit('/', 1)[-1]]['properties']['name']['const'] for branch in union}
-        self.assertEqual(len(names), 25)
+        expected = {request_name(req) for req in BUILTIN_REQUESTS} - PRIVATE_QUERY_TOOLS
+        if not config.settings.AGENT_WEB_SEARCH_ENABLED:
+            expected -= {'web_search', 'read_webpage', *WEB_QUERY_TOOLS}
+        self.assertEqual(names, expected | BROWSER_TOOLS)
         self.assertTrue(BROWSER_TOOLS < names)
         self.assertNotIn('maxItems', schema['properties']['answer_dependencies'])
         self.assertNotIn('maxItems', schema['$defs']['EvidenceAssessment']['properties']['selected_ids'])

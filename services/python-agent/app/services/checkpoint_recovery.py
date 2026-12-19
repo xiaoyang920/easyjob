@@ -3,7 +3,8 @@ from app.graph.staged_plan import load_execution_plan
 from app.services.evidence_verifier import verify_public_evidence
 from app.services.tool_registry import tool_registry
 from datetime import datetime, timedelta, timezone
-from app.services.run_history import instant, PUBLIC_QUERY_TOOLS
+from app.services.run_history import instant
+from app.tools.public_queries import BUSINESS_TOOLS, run_only_web_result
 
 
 async def validate_snapshot(snapshot, run, repository):
@@ -30,17 +31,14 @@ async def validate_snapshot(snapshot, run, repository):
     if any(r.get('retrieval_target') in ('memory', 'drafts', 'editor') or r.get('memory_sources')
            or r.get('draft_document') for r in results):
         return False
-    if any(r.get('status') == 'succeeded' and r.get('tool_name') in PUBLIC_QUERY_TOOLS for r in results):
+    if any(r.get('status') == 'succeeded' and (r.get('tool_name') in BUSINESS_TOOLS
+           or r.get('private_context') or r.get('live_query') or run_only_web_result(r)) for r in results):
         return False  # These observations do not retain enough resource identity to reauthorize.
-    if native and any(r.get('private_context') and r.get('status') == 'succeeded' for r in results):
-        return False
     if native and pending[0] in native_nodes:
         from app.graph.native_main_agent import READ_TOOLS, TASK_CONTEXT, PLUGIN_TOOL, DISCOVER_PLUGIN_TOOLS
         # Plugin result bodies can outlive an authorization or marketplace listing.
         # Resume public work only until private results support reauthorization.
-        allowed_tools = (set(READ_TOOLS) - PUBLIC_QUERY_TOOLS - {
-            PLUGIN_TOOL, DISCOVER_PLUGIN_TOOLS, 'read_conversation_messages', 'search_conversation_history',
-        }) | {TASK_CONTEXT}
+        allowed_tools = (set(READ_TOOLS) - BUSINESS_TOOLS.keys() - {PLUGIN_TOOL, DISCOVER_PLUGIN_TOOLS}) | {TASK_CONTEXT}
         calls = state.get('native_pending_calls') or []
         if pending[0] == 'native_execute_tools' and (not calls or any(c.get('name') not in allowed_tools for c in calls)):
             return False
@@ -62,6 +60,8 @@ async def validate_snapshot(snapshot, run, repository):
                     return False
             else:
                 if task.kind not in ('search', 'tool'):
+                    return False
+                if task.tool_name in BUSINESS_TOOLS:
                     return False
                 if task.tool_name and tool_registry.main_tool(task.tool_name).capability not in ('platform_read', 'web_search'):
                     return False

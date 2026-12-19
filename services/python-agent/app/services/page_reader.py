@@ -3,7 +3,7 @@ import asyncio
 import re
 
 from app.config import settings
-from app.tools.web_search import do_fetch, public_url, WebSearchError
+from app.tools.web_search import cached_web_read, do_fetch, public_url, WebSearchError
 
 
 def referenced_urls(text):
@@ -32,11 +32,14 @@ async def read_pages(state):
         raise PermissionError('网页地址必须来自用户提供的链接或已经取得的来源')
     await activity(state, 'read_pages', '读取指定网页')
     citations, contents, failures = [], {}, 0
+    receipts = []
     remaining = max(0, settings.TASK_RESULT_MAX_CHARS - 4000)
     for raw in dict.fromkeys(requested):
         url = public_url(raw)
         try:
-            page = await asyncio.wait_for(do_fetch(url), settings.RETRIEVAL_TIMEOUT_SECONDS)
+            page, cache = await asyncio.wait_for(
+                cached_web_read(state, 'read_webpage', {'url': url}, lambda: do_fetch(url)),
+                settings.RETRIEVAL_TIMEOUT_SECONDS)
         except (WebSearchError, TimeoutError):
             failures += 1
             continue
@@ -51,10 +54,15 @@ async def read_pages(state):
                           'excerpt': content[:1200], 'url': url, 'source': 'web',
                           'contentScope': 'page_excerpt' if truncated else page['contentScope'], 'contentTruncated': truncated})
         contents[cid] = content
+        if cache:
+            receipts.append(cache)
+    # Keep the oldest acquisition time when a batch combines fresh and cached pages.
+    oldest = min(receipts, key=lambda item: item['observed_at'], default=None)
     await activity(state, 'read_pages', '读取指定网页', 'done' if citations else 'error', f'已读取 {len(citations)} 个网页，{failures} 个未能读取')
     return {'status': 'succeeded' if citations else 'tool_error', 'citations': citations,
             'article_cards': [], 'citation_contents': contents,
             'rag_context': '\n\n'.join(f"[{c['id']}] {c['title']}\n{contents[c['id']]}" for c in citations),
             'result': '指定网页未能读取，未用其他网页替代。' if not citations else '',
             'retrieval_report': {'assessment_owner': 'main', 'platform': {'status': 'not_requested', 'candidates': 0},
-                'web': {'status': 'found' if citations else 'error', 'provider': 'deepseek', 'candidates': len(citations), 'failed_pages': failures}}}
+                'web': {'status': 'found' if citations else 'error', 'provider': 'deepseek', 'candidates': len(citations),
+                        'failed_pages': failures, **({'cache': oldest} if oldest else {})}}}

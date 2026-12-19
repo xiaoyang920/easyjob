@@ -71,6 +71,7 @@ class ArticleInteractionTests {
                 && a.getCommentId()==0L && a.getArticleUserId()==7L && a.getActionType()==(like?2:3)));
         if (like) order.verify(articles).changeLikeCount(42L, 1);
         else order.verify(articles).changeCollectCount(42L, 1);
+        verify(actions, times(like ? 0 : 1)).markFavoritesChanged(anyLong());
         order.verify(publisher).publish(42L, RabbitMqConstants.ACTION_COUNTS, RabbitMqConstants.ROUTING_KEY_UPDATE);
         order.verify(notifications).send(any(NotificationMessage.class));
         verify(articles, never()).selectById(anyLong());
@@ -82,6 +83,7 @@ class ArticleInteractionTests {
         assertEquals(new UserActionService.InteractionResult(true, like?5:3), change(like, true));
         verify(actions, never()).insert(any(UserAction.class));
         verify(actions, never()).delete(any(Wrapper.class));
+        verify(actions, never()).markFavoritesChanged(anyLong());
         verify(articles, never()).changeLikeCount(anyLong(), anyInt());
         verify(articles, never()).changeCollectCount(anyLong(), anyInt());
         verifyNoInteractions(publisher, notifications, users);

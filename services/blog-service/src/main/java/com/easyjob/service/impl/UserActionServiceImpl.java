@@ -102,7 +102,10 @@ public class UserActionServiceImpl extends ServiceImpl<UserActionMapper, UserAct
         }
         int delta = active ? 1 : -1;
         if (like) articleMapper.changeLikeCount(articleId, delta);
-        else articleMapper.changeCollectCount(articleId, delta);
+        else {
+            articleMapper.changeCollectCount(articleId, delta);
+            userActionMapper.markFavoritesChanged(userId);
+        }
 
         // Search popularity is an asynchronous projection; never invalidate the cached article body.
         articleIndexPublisher.publish(articleId, RabbitMqConstants.ACTION_COUNTS, RabbitMqConstants.ROUTING_KEY_UPDATE);

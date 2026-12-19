@@ -267,7 +267,7 @@ try {
     . (Join-Path $PSScriptRoot 'python-tracing.ps1')
     Set-PythonTracingEnvironment
     Write-Step 'Java OpenTelemetry tracing enabled for auth, blog, gateway and search index.'
-    Invoke-Logged 'python-dependencies' $python @('-c','import uvicorn, yaml, redis, httpx, databases, grpc, langgraph.checkpoint.redis; from v2.nacos import NacosNamingService; from app.services import tracing') (Join-Path $root 'services/python-agent')
+    Invoke-Logged 'python-dependencies' $python @('-c','import uvicorn, yaml, redis, aio_pika, httpx, databases, grpc, langgraph.checkpoint.redis; from v2.nacos import NacosNamingService; from app.services import tracing') (Join-Path $root 'services/python-agent')
 
     Write-Step '1/7 Checking MySQL.'
     if (!(Test-Port 3306)) {
@@ -322,8 +322,8 @@ try {
         Write-Step 'Applying explicitly requested database migrations.'
         Invoke-Logged 'database-migration' $python @('-m','app.migrate') (Join-Path $root 'services/python-agent')
         if (Test-Path -LiteralPath (Join-Path $root 'temp\auth-database-users.json') -PathType Leaf) {
-            Write-Step 'Refreshing owned local runtime permissions for space customization and Excel.'
-            Invoke-Logged 'blog-db-grants' $python @('scripts\provision-auth-database.py','--refresh-space-grants','--refresh-excel-grants') $root
+            Write-Step 'Refreshing local runtime permissions for space customization, Excel and favorites.'
+            Invoke-Logged 'blog-db-grants' $python @('scripts\provision-auth-database.py','--refresh-space-grants','--refresh-excel-grants','--refresh-favorite-grants') $root
         }
     }
     if ($startExcel) {

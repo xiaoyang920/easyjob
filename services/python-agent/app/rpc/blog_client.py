@@ -83,6 +83,35 @@ async def call(method, request):
     return decode(reply.data)
 
 
+def _account(user_id):
+    principal = identity(user_id)
+    if not principal.auth_session_id:
+        raise ServiceError(403, '缺少用户委托身份')
+    return principal
+
+
+async def list_orders(user_id, page, limit, category, state, order_id):
+    return await call('ListOrders', pb.OrdersRequest(identity=_account(user_id), page=page, limit=limit,
+                      category=category, state=state, order_id=order_id))
+
+
+async def read_coins(user_id):
+    return await call('ReadCoins', pb.CoinsRequest(identity=_account(user_id)))
+
+
+async def list_notifications(user_id, page, limit, unread_only, notification_type):
+    return await call('ListNotifications', pb.NotificationsRequest(identity=_account(user_id), page=page,
+                      limit=limit, unread_only=unread_only, notification_type=notification_type))
+
+
+async def list_favorites(user_id, page, limit, hint=None):
+    request = pb.FavoritesRequest(identity=_account(user_id), page=page, limit=limit)
+    if hint is not None:
+        request.cached_revision = hint['revision']
+        request.cached_ids.extend(hint['ids'])
+    return await call('ListFavorites', request)
+
+
 async def list_drafts(user_id, keyword):
     return await call('ListDrafts', pb.DraftRequest(identity=identity(user_id), keyword=keyword))
 

@@ -12,6 +12,8 @@ from app.graph.staged_plan import load_execution_plan, merge_task_results
 from app.services.agent_events import activity, activity_text, publish_task_result, tool_activity_target
 from app.services.task_artifacts import task_artifacts, task_fingerprint
 from app.services.tool_recovery import ToolTaskError
+from app.services.tracing import traced
+from app.utils.token_utils import count_tokens
 from app.services.tool_registry import tool_registry
 from app.services.plugins import DISCOVER_PLUGIN_TOOLS, PLUGIN_TOOL, discovery_grants
 from app.security.capabilities import require_capability
@@ -48,6 +50,20 @@ def current_task(state):
 
 async def execute_tool_node(state):
     task = current_task(state)
+    with traced('agent.tool.execute', attributes={'easyjob.tool.name': task.tool_name or task.kind}) as span:
+        try:
+            output = await _execute_tool(state, task, span)
+        except PermissionError:
+            span.set_attribute('tool.permission', 'denied')
+            raise
+        if span.is_recording():
+            result = output.get('task_results', {}).get(task.task_id, {})
+            span.set_attribute('tool.status', result.get('status', 'unknown'))
+            span.set_attribute('tool.result_tokens', count_tokens(result.get('result') or ''))
+        return output
+
+
+async def _execute_tool(state, task, span):
     if task.kind not in ('search', 'tool'):
         raise PermissionError('通用工具入口仅接受 Main 的受控工具任务')
     if task.tool_name is None:
@@ -75,6 +91,7 @@ async def execute_tool_node(state):
     origin = None
     if spec.capability != 'browser_control':
         require_capability(context, spec.capability)
+        span.set_attribute('tool.permission', 'granted')
     else:
         from app.services.browser_control import browser
         if link := browser.for_run(context):
@@ -90,6 +107,8 @@ async def execute_tool_node(state):
                   "citations": evidence["citations"], "article_cards": evidence["article_cards"]}
         if evidence.get("retrieval_report"):
             update["retrieval_report"] = evidence["retrieval_report"]
+        if evidence.get('tool_cache'):
+            update['tool_cache'] = evidence['tool_cache']
         if evidence.get('citation_contents'):
             update['citation_contents'] = evidence['citation_contents']
         if 'result_reads' in evidence:
@@ -107,6 +126,8 @@ async def execute_tool_node(state):
         result = runtime.task_result(context, update, raw_retrieval=spec.raw_evidence)
         if evidence.get('run_only_web'):
             result['run_only_web'] = True
+        if evidence.get('live_query'):
+            result['live_query'] = True
         if 'browser_outcome' in evidence:
             result['browser_outcome'] = evidence['browser_outcome']
         if task.tool_name == PLUGIN_TOOL:
@@ -132,6 +153,10 @@ async def execute_tool_node(state):
         result = failed_result(task, 'tool_error', '回查范围无效或资料版本已变化，请使用当前会话的真实编号或重新读取原资料。')
     await runtime.assert_run(state)
     detail = ''
+    cache = result.get('tool_cache') or {}
+    if cache.get('status') in ('hit', 'coalesced'):
+        subject = '网页' if task.kind == 'search' else '查询'
+        detail = f"复用了 {cache['age_seconds']} 秒前的{subject}结果"
     if task.tool_name == PLUGIN_TOOL and result.get('plugin_version'):
         if result['status'] == 'succeeded':
             detail = f"{task.tool_args['plugin_id']} · v{result['plugin_version']} · {task.tool_args['tool_name']}"

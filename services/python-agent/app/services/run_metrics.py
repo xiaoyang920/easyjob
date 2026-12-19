@@ -68,6 +68,8 @@ class RunMetrics(AsyncCallbackHandler):
             'image_count': sum(isinstance(part, dict) and part.get('type') == 'image_url'
                 for batch in messages for message in batch for part in
                 (message.content if isinstance(message.content, list) else [])), 'schema_count': len(schemas)}
+        if type(metadata.get('deferred_schema_count')) is int:
+            self.estimates[str(run_id)]['deferred_schema_count'] = metadata['deferred_schema_count']
         if isinstance(metadata.get('context_build'), dict):
             allowed = ('token_requests', 'token_encodes', 'token_cache_hits', 'result_hashes', 'prepare_ms', 'cache_entries')
             self.context_builds = [*self.context_builds, {'round': metadata.get('context_round'),

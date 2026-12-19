@@ -186,6 +186,35 @@ live-route 在 answer 动作中会生成首轮回复，live-rag 不生成答案�
 
 配置 `AGENT_QUERY_VECTOR_CACHE_CAPACITY`（默认512、0关闭）、`AGENT_QUERY_VECTOR_CACHE_TTL_SECONDS`（默认600）、`AGENT_STREAM_COALESCE_MS`（默认120、0关闭）控制容量、过期和合并间隔。缓存仅存向量及不可逆查询键，模型/维度/凭据变化隔离缓存；不缓存检索结果或权限判断。文章和记忆召回仍实时校验过滤条件及 MySQL 内容。第一段文本和控制事件立即发送，最终答案帧及持久化事件游标保留原协议。
 
+## 业务工具选择与输入开销实测
+
+`BusinessToolLiveTests` 默认跳过。显式开启后会调用真实 DeepSeek API 并产生费用。需要 JDK 21、Maven、已安装依赖的 Agent Python 环境和本机 MySQL 建库权限。配置 Agent 的 DeepSeek 密钥，并在测试进程中设置 `MYSQL_USER`、`MYSQL_PASSWORD` 和 `MYSQL_PORT`。从仓库根目录在单独的 PowerShell 窗口运行以下命令。
+
+```powershell
+$env:MYSQL_HOST = '127.0.0.1'
+$env:RPC_TEST_PYTHON = (Resolve-Path services/python-agent/.venv/Scripts/python.exe).Path
+$env:EASYJOB_BUSINESS_LIVE = '1'
+try {
+    foreach ($mode in 'live', 'matched', 'dynamic') {
+        $env:EASYJOB_BUSINESS_DYNAMIC = if ($mode -eq 'dynamic') { '1' } else { '0' }
+        $env:EASYJOB_BUSINESS_MATCHED = if ($mode -eq 'matched') { '1' } else { '0' }
+        $env:EASYJOB_BUSINESS_REPORT = Join-Path $PWD "temp/agent-business-$mode.json"
+        mvn -pl services/blog-service -am '-Dtest=BusinessToolLiveTests' '-Dsurefire.failIfNoSpecifiedTests=false' test
+        if ($LASTEXITCODE -ne 0) { throw "BusinessToolLiveTests failed ($mode)" }
+    }
+} finally {
+    Remove-Item Env:EASYJOB_BUSINESS_LIVE, Env:EASYJOB_BUSINESS_MATCHED, Env:EASYJOB_BUSINESS_DYNAMIC, Env:EASYJOB_BUSINESS_REPORT -ErrorAction SilentlyContinue
+}
+```
+
+第一轮跑 12 条常规问题，再用固定的 6 个业务工具复测其中 4 条。第二轮反向遍历这 4 条，每题先精简再常规。报告每次覆盖，记录工具参数、执行状态、答案、模型用量、首段可显示文本和整轮耗时。比较时只配对同一轮的同一道题。精简组预先给定工具清单，无法衡量自动筛选工具的误选率或筛选耗时。
+
+第三轮设置 `EASYJOB_BUSINESS_DYNAMIC=1`，开启实际筛选逻辑，单独跑同样的 12 题。按题目 ID 与第一轮的 `normal` 对比，`schema_rounds` 记录每次决策实际可见的工具名。前两轮固定使用完整或预先指定的工具清单。只测实际筛选时可将循环改为仅执行 `'dynamic'`。
+
+另有两道间接提问，单独验证模型能否主动发现未命中的余额和通知工具。复用上方脚本，将循环改为 `foreach ($mode in 'discovery')`，在循环内设置 `$env:EASYJOB_BUSINESS_DISCOVERY = '1'`，并在 `finally` 中清除此变量。该模式自动启用动态测试，覆盖其他分组。每题在请求模型前检查目标工具首轮确实不可见。通过条件包括首轮收到 `discover_tools` 成功回执、次轮清单出现目标工具、执行正确的查询且答案符合测试数据。只猜中名字后触发自动展开不算主动发现。报告的 `discovery_rounds` 与 `tool_batches` 分别记录发现轮次和业务请求。若将来同义词已能直接匹配这两道题，应更新问法。
+
+用合成身份和随机临时库运行真实 Agent 流式图、Java RPC 和 SQL，验证余额和未读数保持不变，最后清理临时库。执行阶段仅放行这 6 个查询。该测试不覆盖网关登录、前端渲染、缓存命中率和并发吞吐。
+
 ## 管理员编辑用户回归
 
 执行 `python -m evaluation.admin_users`，创建两个隔离测试账号，调用真实本地 Java / MySQL / Redis，验证非管理员拦截、资料更新、并发旧表单拦截、阅读等级校正、角色与状态变更后的令牌撤销、自身账号保护及完整审计。默认清理临时数据；`--keep-ui` 保留明确标记的账号供界面检查，检查完成后执行 `python -m evaluation.admin_users --cleanup`。测试拒绝远程数据库或服务，不修改真实用户，不调用模型。报告位于工作区 `temp/admin-user-results.json`。

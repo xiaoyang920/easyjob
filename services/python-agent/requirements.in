@@ -12,6 +12,7 @@ langgraph-checkpoint-redis==0.5.2
 
 elasticsearch>=8.15,<9.0
 redis>=5.2,<6.0
+aio-pika==9.5.5
 httpx>=0.27,<1.0
 grpcio==1.76.0
 grpcio-tools==1.76.0

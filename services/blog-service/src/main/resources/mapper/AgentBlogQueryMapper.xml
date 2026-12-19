@@ -1,6 +1,91 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.easyjob.mapper.AgentBlogQueryMapper">
+  <select id="coinBalance" resultType="int" useCache="false">
+    SELECT current_coin_count FROM user_info WHERE user_id=#{uid} AND status=1
+  </select>
+  <select id="accountOrders" resultType="map" useCache="false">
+    SELECT * FROM (
+        SELECT 'growth' AS category, g.order_id AS orderId,
+               COALESCE(NULLIF(a.title,''), '阅读成长套餐') AS title,
+               g.state AS state, g.coin_cost AS coinCost, g.growth_seconds AS growthSeconds,
+               g.created_at AS createdAt, g.paid_at AS paidAt, g.expires_at AS expiresAt, g.reason AS reason
+        FROM growth_order g LEFT JOIN growth_activity a ON a.activity_id=g.activity_id
+        WHERE g.user_id=#{uid}
+        <if test="category == 'decoration'">AND 1=0</if>
+        <if test="orderId != ''">AND g.order_id=#{orderId}</if>
+        UNION ALL
+        SELECT 'decoration', u.purchase_id, COALESCE(s.name,u.skin_id), 'PAID', u.paid_coins,
+               NULL, u.acquired_at, u.acquired_at, NULL, NULL
+        FROM user_space_skin u LEFT JOIN space_skin s ON s.skin_id=u.skin_id
+        WHERE u.user_id=#{uid} AND u.paid_coins &gt; 0
+        <if test="category == 'growth'">AND 1=0</if>
+        <if test="orderId != ''">AND u.purchase_id=#{orderId}</if>
+    ) purchases
+    <if test="state != 'ALL'">WHERE state=#{state}</if>
+    ORDER BY createdAt DESC, category, orderId DESC LIMIT #{limit} OFFSET #{offset}
+  </select>
+  <select id="unreadCount" resultType="long" useCache="false">
+    SELECT COUNT(*) FROM notification WHERE user_id=#{uid} AND is_read=0
+  </select>
+  <select id="accountNotifications" resultType="map" useCache="false">
+    SELECT CAST(notification_id AS CHAR) AS notificationId, type, is_read AS isRead,
+           sender_nickname AS senderName, CAST(article_id AS CHAR) AS articleId,
+           article_title AS articleTitle, target_preview AS preview, content, create_time AS createdAt
+    FROM notification WHERE user_id=#{uid}
+    <if test="unreadOnly">AND is_read=0</if>
+    <choose>
+      <when test="type == 6">AND type IN (6,7)</when>
+      <when test="type != 0">AND type=#{type}</when>
+    </choose>
+    ORDER BY create_time DESC, notification_id DESC LIMIT #{limit} OFFSET #{offset}
+  </select>
+  <!-- Reauthorize before every shared lookup. Popularity counters may lag by one short TTL. -->
+  <sql id="articlePublicVersion">
+    SHA2(JSON_ARRAY(a.title,LEFT(a.summary,1000),LEFT(a.tags,500),a.user_id,u.nick_name,
+                    a.publish_time,a.update_time),256)
+  </sql>
+  <sql id="publicArticle">
+    FROM article_info a LEFT JOIN user_info u ON u.user_id=a.user_id AND u.status=1
+    WHERE a.article_id=#{id} AND a.status=1 AND a.deleted=0 AND a.required_level=0
+  </sql>
+  <select id="articleDetailVersion" resultType="string" useCache="false">
+    SELECT <include refid="articlePublicVersion"/> <include refid="publicArticle"/>
+  </select>
+  <select id="articleDetail" resultType="map" useCache="false">
+    SELECT CAST(a.article_id AS CHAR) AS articleId, a.title, LEFT(a.summary,1000) AS summary,
+           LEFT(a.tags,500) AS tags, CAST(a.user_id AS CHAR) AS authorId, u.nick_name AS authorName,
+           a.publish_time AS publishedAt, a.update_time AS updatedAt, a.view_count AS views,
+           a.like_count AS likes, a.collect_count AS favorites, <include refid="articlePublicVersion"/> AS cacheVersion
+    <include refid="publicArticle"/>
+  </select>
+  <select id="publicProfileVersion" resultType="string" useCache="false">
+    SELECT SHA2(JSON_ARRAY(nick_name,person_introduction),256) FROM user_info WHERE user_id=#{id} AND status=1
+  </select>
+  <select id="publicProfile" resultType="map" useCache="false">
+    SELECT CAST(user_id AS CHAR) AS authorId, nick_name AS nickName, person_introduction AS introduction,
+           follower_count AS followers, following_count AS following, SHA2(JSON_ARRAY(nick_name,person_introduction),256) AS cacheVersion,
+           (SELECT COUNT(*) FROM article_info a WHERE a.user_id=u.user_id AND a.status=1
+             AND a.deleted=0 AND a.required_level=0) AS publicArticles
+    FROM user_info u WHERE user_id=#{id} AND status=1
+  </select>
+  <select id="favoriteRevision" resultType="long" useCache="false">
+    SELECT COALESCE((SELECT revision FROM favorite_cache_outbox WHERE user_id=#{uid}),0)
+  </select>
+  <select id="favoriteIds" resultType="long" useCache="false">
+    SELECT article_id FROM user_action
+    WHERE user_id=#{uid} AND action_type=3 AND comment_id=0
+    ORDER BY action_time DESC,article_id DESC LIMIT #{limit} OFFSET #{offset}
+  </select>
+  <select id="favoriteArticles" resultType="map" useCache="false">
+    SELECT CAST(a.article_id AS CHAR) AS articleId, LEFT(a.title,200) AS title,
+           LEFT(a.tags,300) AS tags, LEFT(a.summary,350) AS summary, ua.action_time AS collectedAt
+    FROM user_action ua JOIN article_info a ON a.article_id=ua.article_id
+    WHERE ua.user_id=#{uid} AND ua.action_type=3 AND ua.comment_id=0
+      AND a.status=1 AND a.deleted=0 AND a.required_level=0
+      AND a.article_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    ORDER BY ua.action_time DESC,ua.article_id DESC
+  </select>
   <select id="writingMetadata" resultType="map">
     SELECT r.article_id,JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.title')) AS title
     FROM article_revision r LEFT JOIN article_info a ON a.article_id=r.article_id
