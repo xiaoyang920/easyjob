@@ -29,6 +29,15 @@ function Resolve-EasyJobApplicationHome([string]$Requested, [string]$Directory, 
     if (Test-Path -LiteralPath $base -PathType Container) {
         $candidates = @(Get-Item -LiteralPath $base) +
             @(Get-ChildItem -LiteralPath $base -Directory -Recurse -Depth 2 -ErrorAction SilentlyContinue)
+        # Directory enumeration can return a legacy Elasticsearch installation before the project's version.
+        if ($Directory -eq 'ES') {
+            foreach ($candidate in $candidates) {
+                if ((Test-Path -LiteralPath (Join-Path $candidate.FullName 'lib/elasticsearch-9.2.4.jar') -PathType Leaf) -and
+                    (Test-Path -LiteralPath (Join-Path $candidate.FullName $RelativeExecutable) -PathType Leaf)) {
+                    return $candidate.FullName
+                }
+            }
+        }
         foreach ($candidate in $candidates) {
             if (Test-Path -LiteralPath (Join-Path $candidate.FullName $RelativeExecutable) -PathType Leaf) {
                 return $candidate.FullName

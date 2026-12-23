@@ -69,7 +69,7 @@ async def query(q, uid, database=db):
         if kind == 'metric_stages':
             from app.services.operations import latency_distribution
             known = {'main_agent','execute_tool','main_retrieve','main_delegate','prepare_draft','collect_draft','final_gate',
-                     'generate_draft','approve_draft','save_draft','reject_draft','main_answer',
+                     'copy_draft','generate_draft','approve_draft','save_draft','reject_draft','main_answer',
                      'retrieval/query_rewrite','retrieval/coarse_retrieval','retrieval/rerank','retrieval/web_search','retrieval/evidence_verification'}
             stages = {}
             for row in rows:

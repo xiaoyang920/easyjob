@@ -82,6 +82,11 @@ const router = createRouter({
       component: () => import('@/views/EditProfile.vue')
     },
     {
+      path: '/my-media',
+      name: 'MyMedia',
+      component: () => import('@/views/MyMedia.vue')
+    },
+    {
       path: '/space-customization',
       name: 'SpaceCustomization',
       component: () => import('@/views/SpaceCustomization.vue')
@@ -125,7 +130,7 @@ router.beforeEach((to, _from, next) => {
   const token = localStorage.getItem('token')
   const needAuth = ['AccountSecurity', 'AdminConsole', 'CreateArticle', 'EditArticle', 'CollabDraft', 'DraftBox', 'EditProfile', 'SpaceCustomization', 'FollowersFollowing', 'Chat', 'AiChat', 'MemoryManagement', 'AiPlugins', 'AiPluginCallback', 'Notifications']
   
-  if ((to.name === 'GrowthShop' || needAuth.includes(to.name as string)) && !token) {
+  if ((to.name === 'GrowthShop' || to.name === 'MyMedia' || needAuth.includes(to.name as string)) && !token) {
     // A restarted authorization must be initiated under the new login.
     const redirect = to.name === 'AiPluginCallback' ? '/ai-plugins' : to.fullPath
     next({ path: '/', query: { login: 'true', redirect } })

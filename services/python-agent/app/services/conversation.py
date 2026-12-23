@@ -218,6 +218,35 @@ class ConversationService:
         await self._redis.delete(self._llm_cache_key(conversation_id))
         await self._redis.delete(f'py_ctx:{conversation_id}')
 
+    async def draft_source(self, conversation_id: int, user_id: int) -> dict:
+        """Read the complete saved reply outside LLM compaction. Skip draft dismissal receipts."""
+        from app.services.answer_stream import has_tool_markup
+        from app.services.delivery_outcome import incomplete_delivery
+
+        row = await db.fetch_one("""
+            SELECT m.message_id, m.content, m.citations, m.draft_article_id, m.run_id, r.status,
+                   JSON_OBJECT('delivery_status', JSON_EXTRACT(r.result_json, '$.delivery_status'),
+                     'progress', JSON_OBJECT('decision_contract_audit',
+                       JSON_EXTRACT(r.result_json, '$.progress.decision_contract_audit'))) AS delivery
+            FROM ai_message m
+            JOIN ai_conversation c ON c.conversation_id=m.conversation_id
+            LEFT JOIN agent_run r ON r.run_id=CAST(m.run_id AS BINARY) AND r.conversation_id=c.conversation_id
+                                 AND r.user_id=c.user_id
+            WHERE c.conversation_id=:cid AND c.user_id=:uid AND c.status=1 AND m.role='assistant'
+              AND m.content <> '用户取消了草稿保存。'
+            ORDER BY m.message_id DESC LIMIT 1
+        """, {"cid": conversation_id, "uid": user_id})
+        if not row:
+            return {}
+        item = row._mapping
+        content = item["content"] or ""
+        delivery = json.loads(item['delivery'])
+        if (item['draft_article_id'] or (item['run_id'] and item['status'] != 'succeeded')
+                or incomplete_delivery(delivery) or not content.strip() or has_tool_markup(content)):
+            return {}
+        return {'message_id': str(item['message_id']), 'content': content,
+                'citations': json.loads(item['citations'] or '[]') or []}
+
     async def get_context_for_llm(self, conversation_id: int) -> list[dict]:
         """
         构建注入给 LLM 的上下文消息列表

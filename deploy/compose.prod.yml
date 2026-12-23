@@ -44,6 +44,10 @@ services:
     environment:
       AUTH_COOKIE_SECURE: "true"
   excel: {cpus: 1, mem_limit: 1g}
+  media:
+    cpus: 2
+    environment:
+      MEDIA_SECURE_COOKIE: "true"
   gateway:
     cpus: 1
     mem_limit: 768m

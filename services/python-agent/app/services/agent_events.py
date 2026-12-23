@@ -83,6 +83,7 @@ async def node_activity(state, node, status):
         "native_browser_node": "规划浏览器操作",
         "native_execute_write": "确认外部操作",
         "main_answer": "整理检索结果", "main_task": "执行任务", "generate_draft": "生成草稿",
+        "copy_draft": "保留原文并检查引用",
         "verify_draft": "核验草稿依据", "plan_draft_lookup": "补充草稿资料", "lookup_draft_evidence": "检索草稿缺失资料",
         "approve_draft": "等待确认草稿", "save_draft": "保存草稿", "synthesizer": "整理最终回答",
         "reject_draft": "放弃草稿保存", "main_delegate": "执行委派任务",
@@ -93,6 +94,8 @@ async def node_activity(state, node, status):
         labels[node] = '整理查询和待确认操作' if state.get('native_pending_calls') else '核对待确认操作'
     if node not in labels:
         return
+    if node == 'generate_draft' and not state.get('revision'):
+        labels[node] = {'polish': '润色原文', 'rewrite': '重新撰写草稿'}.get(state.get('draft_mode'), labels[node])
     if node == 'final_gate':
         if state.get('backend_boundary'):
             labels[node] = '返回本轮处理状态'

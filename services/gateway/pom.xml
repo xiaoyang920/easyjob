@@ -18,6 +18,8 @@
     <properties>
         <java.version>21</java.version>
         <easyjob.build.directory>target</easyjob.build.directory>
+        <!-- Rebuild the Boot archive even when only a shared dependency changed. -->
+        <maven.jar.forceCreation>true</maven.jar.forceCreation>
     </properties>
 
     <dependencyManagement>

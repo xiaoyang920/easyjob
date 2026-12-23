@@ -8,6 +8,7 @@ COPY services/blog-service/pom.xml services/blog-service/pom.xml
 COPY services/gateway/pom.xml services/gateway/pom.xml
 COPY services/auth-service/pom.xml services/auth-service/pom.xml
 COPY services/excel-service/pom.xml services/excel-service/pom.xml
+COPY services/media-service/pom.xml services/media-service/pom.xml
 COPY services/search-index-service/pom.xml services/search-index-service/pom.xml
 
 FROM reactor-build AS blog-build
@@ -54,6 +55,19 @@ USER root
 RUN install -d -o 10001 -g 10001 /app/exports
 USER 10001
 COPY --from=excel-build /build/services/excel-service/target/easyjob-excel-0.0.1-SNAPSHOT.jar /app/app.jar
+ENTRYPOINT ["java","-jar","/app/app.jar"]
+
+FROM reactor-build AS media-build
+COPY services/media-service/src ./services/media-service/src
+RUN --mount=type=cache,id=easyjob-maven,target=/root/.m2/repository,sharing=locked \
+    mvn -B -pl services/media-service -am -DskipTests package
+
+FROM runtime AS media
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/* \
+    && install -d -o 10001 -g 10001 /data
+USER 10001
+COPY --from=media-build /build/services/media-service/target/easyjob-media-0.0.1-SNAPSHOT.jar /app/app.jar
 ENTRYPOINT ["java","-jar","/app/app.jar"]
 
 FROM reactor-build AS search-index-build

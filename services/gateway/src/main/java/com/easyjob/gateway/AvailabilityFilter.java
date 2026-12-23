@@ -26,6 +26,7 @@ public class AvailabilityFilter implements GlobalFilter, Ordered {
         .maxWaitDurationInHalfOpenState(halfOpenWait)
         .slowCallDurationThreshold(slowThreshold).slowCallRateThreshold(100).build(); }
     private final CircuitBreaker blog,agent;
+    private final CircuitBreaker media=CircuitBreaker.of("media",config(Duration.ofSeconds(30), Duration.ofSeconds(10)));
     private final CircuitBreaker auth=CircuitBreaker.of("auth",config(Duration.ofSeconds(15), Duration.ofSeconds(5)));
     public AvailabilityFilter() {
         this(CircuitBreaker.of("blog",config(Duration.ofSeconds(30), Duration.ofSeconds(10))),
@@ -34,7 +35,7 @@ public class AvailabilityFilter implements GlobalFilter, Ordered {
     AvailabilityFilter(CircuitBreaker blog,CircuitBreaker agent) {
         this.blog=blog;this.agent=agent;
         Logger log=org.slf4j.LoggerFactory.getLogger(AvailabilityFilter.class);
-        for(CircuitBreaker breaker:new CircuitBreaker[]{blog,agent,auth}) breaker.getEventPublisher().onStateTransition(event ->
+        for(CircuitBreaker breaker:new CircuitBreaker[]{blog,agent,auth,media}) breaker.getEventPublisher().onStateTransition(event ->
             log.info("gateway_circuit name={} transition={}",event.getCircuitBreakerName(),event.getStateTransition()));
     }
     @Override public int getOrder() { return -100; }
@@ -48,7 +49,8 @@ public class AvailabilityFilter implements GlobalFilter, Ordered {
         boolean startsAgent=path.matches("/api/agent/chat(/stream|/resume|/resume/stream)?");
         // Isolate AI failures; keep cancellation available and exclude long-lived sockets.
         if(!path.startsWith("/ws") && (!path.startsWith("/api/agent/") || startsAgent)) {
-            CircuitBreaker breaker=com.easyjob.security.RoutePolicy.authRoute(path)?auth:startsAgent?agent:blog;
+            CircuitBreaker breaker=com.easyjob.security.RoutePolicy.authRoute(path)?auth:startsAgent?agent:
+                com.easyjob.security.RoutePolicy.mediaRoute(path)?media:blog;
             Mono<Void> upstream=execution;
             execution=Mono.defer(() -> {
                 if(!breaker.tryAcquirePermission())

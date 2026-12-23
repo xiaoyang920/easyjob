@@ -86,6 +86,10 @@ def task_context(state, task):
             evidence[cid] = citation
     if task.requires_evidence and task.kind in ("analysis", "writing") and not evidence:
         raise ValueError("必需证据缺失")
+    if task.kind == 'writing' and state.get('draft_mode') in ('verbatim', 'polish'):
+        if target_draft or dependencies:
+            raise ValueError('原文转稿只接受本会话的上一条回答')
+        evidence = {str(c['id']): c for c in state['draft_source']['citations']}
     from app.services.grounding import source_contents
     evidence_contents = {str(source['id']): source['content'] for source in source_contents(state, list(evidence.values()))}
     context = {
@@ -122,9 +126,16 @@ def task_context(state, task):
         context['run_only_web'] = True
     if task.tool_name in GUARDED_QUERIES or any(dep.get('live_query') for dep in dependencies.values()):
         context['live_query'] = True
+    if state.get('draft_mode') == 'rewrite' and task.retrieval_target == 'knowledge':
+        context['refresh_requested'] = True
     if task.kind == 'writing':
-        # Only scheduling metadata crosses into writing recovery. Do not copy
-        # full retrieval results, conversation history or private documents.
+        if mode := state.get('draft_mode'):
+            context['draft_mode'] = mode
+            if mode in ('verbatim', 'polish'):
+                context['draft_source'] = state['draft_source']
+                context['private_context'] = True
+        # Only scheduling metadata enters lookup_known_tasks. The private reply
+        # above is a writing input, never a public result or a retrieval source.
         context.update(main_round=state.get('main_round', 0),
             correction_count=state.get('correction_count', 0),
             action_history=state.get('action_history', []), observations=state.get('observations', []),

@@ -96,6 +96,7 @@ class Settings:
     TOOL_CACHE_ENABLED: bool = os.getenv('AGENT_TOOL_CACHE_ENABLED', 'true').strip().lower() in ('true', '1', 'yes')
     DYNAMIC_TOOLS_ENABLED: bool = os.getenv('AGENT_DYNAMIC_TOOLS_ENABLED', 'true').strip().lower() in ('true', '1', 'yes')
     PRIVATE_TOOLS_ENABLED: bool = os.getenv('AGENT_PRIVATE_TOOLS_ENABLED', 'true').strip().lower() in ('true', '1', 'yes')
+    ACCOUNT_WRITES_ENABLED: bool = os.getenv('AGENT_ACCOUNT_WRITES_ENABLED', 'true').strip().lower() in ('true', '1', 'yes')
     FAVORITES_ENABLED: bool = os.getenv('AGENT_FAVORITES_ENABLED', 'true').strip().lower() in ('true', '1', 'yes')
     ORDERS_ENABLED: bool = os.getenv('AGENT_ORDERS_ENABLED', 'true').strip().lower() in ('true', '1', 'yes')
     COINS_ENABLED: bool = os.getenv('AGENT_COINS_ENABLED', 'true').strip().lower() in ('true', '1', 'yes')

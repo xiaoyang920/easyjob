@@ -55,6 +55,7 @@ class ArticleInteractionMysqlTests {
     String database;
     JdbcTemplate server, jdbc;
     UserActionService service;
+    com.easyjob.agent.service.AgentAccountService accountService;
     UserActionMapper actions;
     com.easyjob.agent.service.AgentBlogQueryService queries;
     ArticleTagService tags;
@@ -80,10 +81,11 @@ class ArticleInteractionMysqlTests {
         Path schemaPath = Path.of("../../tests/integration/schema.sql");
         if (!Files.isRegularFile(schemaPath)) schemaPath = Path.of("tests/integration/schema.sql");
         String schema = Files.readString(schemaPath);
-        Matcher tables = Pattern.compile("(?ms)^CREATE TABLE `(article_info|user_action|favorite_cache_outbox|article_index_outbox|article_tag|article_tag_relation|user_info|notification)` \\(.*?^\\) ENGINE=.*?;").matcher(schema);
+        Matcher tables = Pattern.compile("(?ms)^CREATE TABLE `(article_info|user_action|favorite_cache_outbox|article_index_outbox|article_tag|article_tag_relation|user_info|notification|agent_run)` \\(.*?^\\) ENGINE=.*?;").matcher(schema);
         int count = 0;
         while (tables.find()) { jdbc.execute(tables.group()); count++; }
-        assertEquals(8, count);
+        assertEquals(9, count);
+        jdbc.execute("ALTER TABLE agent_run ADD auth_sid CHAR(64), ADD auth_version BIGINT");
         Path migrations = schemaPath.toAbsolutePath().getParent().getParent().getParent()
                 .resolve("services/python-agent/migrations");
         for (String file : List.of("031_growth_seckill.sql", "034_space_customization.sql",
@@ -98,6 +100,8 @@ class ArticleInteractionMysqlTests {
         MybatisConfiguration config = new MybatisConfiguration(); config.setMapUnderscoreToCamelCase(true);
         factory.setConfiguration(config);
         factory.setMapperLocations(new ClassPathResource("mapper/ArticleMapper.xml"),
+                new ClassPathResource("mapper/AccountActionMapper.xml"),
+                new ClassPathResource("mapper/AgentRunMapper.xml"),
                 new ClassPathResource("mapper/UserActionMapper.xml"),
                 new ClassPathResource("mapper/AgentBlogQueryMapper.xml"),
                 new ClassPathResource("mapper/ArticleIndexOutboxMapper.xml"),
@@ -120,6 +124,13 @@ class ArticleInteractionMysqlTests {
         interceptor.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
         ProxyFactory proxy = new ProxyFactory(target); proxy.addAdvice(interceptor);
         service = (UserActionService) proxy.getProxy();
+        var account = new com.easyjob.agent.service.AgentAccountService(
+                sql.getMapper(com.easyjob.mapper.AgentRunMapper.class), sql.getMapper(com.easyjob.mapper.AccountActionMapper.class),
+                service, mock(UserService.class),
+                mock(NotificationService.class), mock(SpaceCustomizationService.class), new com.fasterxml.jackson.databind.ObjectMapper());
+        ProxyFactory accountProxy = new ProxyFactory(account);
+        accountProxy.addAdvice(interceptor);
+        accountService = (com.easyjob.agent.service.AgentAccountService) accountProxy.getProxy();
         ArticleTagServiceImpl tagService = new ArticleTagServiceImpl();
         ReflectionTestUtils.setField(tagService, "articleTagMapper", sql.getMapper(ArticleTagMapper.class));
         ReflectionTestUtils.setField(tagService, "articleTagRelationMapper", sql.getMapper(ArticleTagRelationMapper.class));
@@ -130,6 +141,7 @@ class ArticleInteractionMysqlTests {
 
     @BeforeEach void resetFixtures() {
         reset(publisher);
+        jdbc.execute("DELETE FROM agent_run");
         jdbc.execute("DELETE FROM notification");
         jdbc.execute("DELETE FROM user_info");
         jdbc.execute("DELETE FROM growth_order");
@@ -171,6 +183,38 @@ class ArticleInteractionMysqlTests {
     }
 
     long scalar(String sql) { return jdbc.queryForObject(sql, Long.class); }
+
+    @Test void approvedFavoriteIsBoundToActorBodyAndExecutorAndConsumedOnce() throws Exception {
+        String body = "[\"set_favorite\",{\"active\":true,\"article_id\":42}]";
+        String approval = "a".repeat(64);
+        String sid = "b".repeat(64);
+        Path migration = Path.of("services/python-agent/migrations/073_blog_account_action.sql");
+        jdbc.execute(Files.readString(Files.exists(migration) ? migration : Path.of("../..").resolve(migration)));
+        jdbc.update("INSERT INTO agent_run(run_id,conversation_id,user_id,request_id,input_hash,execution_token,status,deadline,auth_sid,auth_version)"
+                + " VALUES ('run',2,8,'request','hash','token','running',UTC_TIMESTAMP()+INTERVAL 1 MINUTE,?,1)", sid);
+        String key = "fixture-key-".repeat(4);
+        long expires = java.time.Instant.now().getEpochSecond() + 30;
+        var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(key.getBytes(), "HmacSHA256"));
+        var hex = java.util.HexFormat.of();
+        String hash = hex.formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(body.getBytes()));
+        String payload = String.join("\n", "account-v1", "8", sid, "1", "run", "token", approval, Long.toString(expires), hash);
+        var req = com.easyjob.rpc.v1.ApprovedAccountAction.newBuilder().setRunId("run").setExecutionToken("token")
+                .setIdentity(com.easyjob.rpc.v1.Identity.newBuilder().setServiceKey(key).setUserId(8).setAuthSessionId(sid).setAuthVersion(1))
+                .setExpires(expires).setSignature(hex.formatHex(mac.doFinal(payload.getBytes())))
+                .setApprovalId(approval).setBody(body).build();
+        UserContext.setUserId(99L);
+        for (var invalid : List.of(req.toBuilder().setBody(body.replace("42", "41")).build(),
+                req.toBuilder().setExecutionToken("old").build(), req.toBuilder().setApprovalId("b".repeat(64)).build())) {
+            assertThrows(com.easyjob.exception.BusinessException.class, () -> accountService.apply(8, invalid));
+        }
+        assertThrows(com.easyjob.exception.BusinessException.class, () -> accountService.apply(7, req));
+        assertEquals(0, scalar("SELECT COUNT(*) FROM user_action"));
+        assertTrue(accountService.apply(8, req).get("applied"));
+        assertEquals(99L, UserContext.getUserId());
+        assertThrows(com.easyjob.exception.BusinessException.class, () -> accountService.apply(8, req));
+        assertEquals(1, scalar("SELECT COUNT(*) FROM user_action WHERE user_id=8 AND article_id=42 AND action_type=3"));
+    }
 
     @Test void cachedPagesCannotReviveRemovedOrRestrictedFavorites() {
         UserContext.setUserId(9L);

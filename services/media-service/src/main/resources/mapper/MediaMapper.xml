@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.easyjob.media.mapper.MediaMapper">
+    <sql id="summary">id, name, size, received, status, kind, created, duration, error, attempts, progress, hls, stored_bytes, retry_at, retryable</sql>
+    <!-- Serialize concurrent quota checks for the same account, including its very first upload. -->
+    <insert id="ensureOwner">
+        INSERT INTO media_owner(owner_id) VALUES(#{owner}) ON DUPLICATE KEY UPDATE owner_id=owner_id
+    </insert>
+    <select id="hasCapacity" resultType="boolean">
+        SELECT COUNT(*) &lt; 100 AND COALESCE(SUM(size),0) + #{size} &lt;= 2147483648
+        FROM media_item WHERE owner_id=#{owner} AND status != 'deleted'
+    </select>
+    <insert id="insert">
+        INSERT INTO media_item(owner_id,id,name,size,created,hashes)
+        VALUES(#{owner},#{id},#{name},#{size},UNIX_TIMESTAMP(),JSON_ARRAY())
+    </insert>
+    <select id="list" resultType="com.easyjob.media.model.MediaItem">
+        SELECT <include refid="summary"/> FROM media_item
+        WHERE owner_id=#{owner} AND status != 'deleted' ORDER BY seq DESC
+    </select>
+    <select id="find" resultType="com.easyjob.media.model.MediaItem">
+        SELECT <include refid="summary"/>, hashes AS hash_json FROM media_item
+        WHERE owner_id=#{owner} AND id=#{id} AND status != 'deleted'
+        <if test="lock">FOR UPDATE</if>
+    </select>
+    <update id="append">
+        UPDATE media_item SET received=#{received}, stored_bytes=#{received}, hashes=JSON_ARRAY_APPEND(hashes,'$',#{hash}),
+            status=IF(#{received}=size,'queued','uploading') WHERE id=#{id}
+    </update>
+    <update id="markDeleted">
+        UPDATE media_item SET status='deleted', cleanup_pending=TRUE WHERE id=#{id}
+    </update>
+    <select id="playable" resultType="com.easyjob.media.model.MediaItem">
+        SELECT id, kind, job_token, hls FROM media_item WHERE id=#{id} AND status='ready'
+    </select>
+    <!-- The SQL row remains the durable work request until a consumer claims it. -->
+    <select id="due" resultType="string">
+        SELECT id FROM media_item WHERE status='queued' AND lease_until &lt;= UNIX_TIMESTAMP()
+            AND retry_at &lt;= UNIX_TIMESTAMP() ORDER BY lease_until,seq LIMIT 8
+    </select>
+    <update id="schedule">
+        UPDATE media_item SET lease_until=UNIX_TIMESTAMP()+120
+        WHERE id=#{id} AND status='queued' AND lease_until &lt;= UNIX_TIMESTAMP() AND retry_at &lt;= UNIX_TIMESTAMP()
+    </update>
+    <update id="claim">
+        UPDATE media_item SET status='processing',job_token=#{token},lease_until=UNIX_TIMESTAMP()+180,
+            progress=1, attempts=attempts+1, retry_at=0, error=NULL, retryable=FALSE
+        WHERE id=#{id} AND status='queued' AND retry_at &lt;= UNIX_TIMESTAMP() AND attempts &lt; 3
+    </update>
+    <select id="job" resultType="com.easyjob.media.model.MediaItem">
+        SELECT id,size,hashes AS hash_json FROM media_item
+        WHERE id=#{id} AND job_token=#{token} AND status='processing'
+    </select>
+    <update id="renew">
+        UPDATE media_item SET lease_until=UNIX_TIMESTAMP()+180
+        WHERE id=#{id} AND job_token=#{token} AND status='processing'
+    </update>
+    <update id="progress">
+        UPDATE media_item SET progress=#{percent}
+        WHERE id=#{id} AND job_token=#{token} AND status='processing'
+    </update>
+    <update id="finish">
+        UPDATE media_item SET status='ready', kind=#{kind},duration=#{duration},hls=(#{kind}='video'),
+            stored_bytes=#{bytes},progress=100,cleanup_pending=TRUE
+        WHERE id=#{id} AND job_token=#{token} AND status='processing'
+    </update>
+    <select id="expired" resultType="com.easyjob.media.model.MediaItem">
+        SELECT id, job_token FROM media_item WHERE status='processing' AND lease_until &lt;= UNIX_TIMESTAMP() LIMIT 20
+    </select>
+    <update id="fail">
+        UPDATE media_item SET error=#{error},retryable=#{retryable},
+            retry_at=IF(#{retryable} AND attempts &lt; 3, UNIX_TIMESTAMP()+IF(attempts=1,5,30),0),
+            dead_pending=(retry_at=0),status=IF(retry_at=0,'failed','queued'),
+            lease_until=0,progress=0,cleanup_pending=NOT #{retryable}
+        WHERE id=#{id} AND job_token=#{token} AND status='processing'
+        <if test="expired">AND lease_until &lt;= UNIX_TIMESTAMP()</if>
+    </update>
+    <select id="deadLetters" resultType="com.easyjob.media.model.MediaItem">
+        SELECT id,job_token,error,attempts FROM media_item WHERE dead_pending=TRUE AND status='failed' LIMIT 20
+    </select>
+    <update id="published">
+        UPDATE media_item SET dead_pending=FALSE WHERE id=#{id} AND job_token=#{token}
+    </update>
+    <update id="retry">
+        UPDATE media_item SET status='queued',attempts=0,lease_until=0,retry_at=0,progress=0,
+            retryable=FALSE,error=NULL,dead_pending=FALSE
+        WHERE id=#{id} AND status='failed' AND retryable=TRUE AND dead_pending=FALSE
+    </update>
+    <select id="overview" resultType="com.easyjob.media.model.MediaOverview">
+        SELECT COUNT(*) AS total, COALESCE(SUM(stored_bytes),0) AS stored_bytes,
+            COALESCE(SUM(status='queued'),0) AS queued, COALESCE(SUM(status='processing'),0) AS processing,
+            COALESCE(SUM(status='failed'),0) AS failed, COALESCE(SUM(status='ready'),0) AS ready
+        FROM media_item WHERE status != 'deleted'
+    </select>
+    <sql id="visibleTasks">
+        FROM media_item WHERE status != 'deleted'
+        <if test="status != ''">AND status=#{status}</if>
+    </sql>
+    <select id="tasks" resultType="com.easyjob.media.model.MediaItem">
+        SELECT id,size,received,status,kind,created,duration,error,attempts,progress,hls,stored_bytes,retry_at,
+            (retryable AND NOT dead_pending AND status='failed') AS retryable
+        <include refid="visibleTasks"/> ORDER BY seq DESC LIMIT 20 OFFSET #{offset}
+    </select>
+    <select id="taskCount" resultType="long">
+        SELECT COUNT(*) <include refid="visibleTasks"/>
+    </select>
+    <select id="pendingCleanup" resultType="com.easyjob.media.model.MediaItem">
+        SELECT id,status,job_token FROM media_item WHERE cleanup_pending=TRUE ORDER BY seq LIMIT 8
+    </select>
+    <update id="cleaned">
+        <choose>
+            <when test="status == 'deleted'">
+                DELETE FROM media_item WHERE id=#{id} AND status='deleted'
+            </when>
+            <otherwise>
+                UPDATE media_item SET cleanup_pending=FALSE, stored_bytes=IF(status='failed',0,stored_bytes) WHERE id=#{id} AND status=#{status}
+            </otherwise>
+        </choose>
+    </update>
+</mapper>

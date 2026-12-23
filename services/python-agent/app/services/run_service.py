@@ -190,12 +190,21 @@ class RunService:
                 # No embedding or recall model on this path.
                 memory_context = await self.memory.load_context(request.user_id, conv_id)
                 previous_run, reusable, public_index = {}, {}, {}
-                if not is_new:
-                    if full_native:
+                draft_request, draft_mode, draft_source = '', '', {}
+                if full_native:
+                    from app.graph.native_workflows import draft_followup, requested_draft
+                    if not is_new:
                         previous_run, _ = await self.history.previous(conv_id, request.user_id, run['run_id'], summary_only=True)
+                    if not browser_session:
+                        draft_request = requested_draft(message, context, previous_run)
+                    if draft_request and not (editor or writing or request.image_paths or origin):
+                        draft_mode = draft_followup(draft_request)
+                    if not is_new and draft_mode:
+                        draft_source = await self.conversations.draft_source(conv_id, request.user_id)
+                    elif not is_new:
                         public_index = await self.history.public_directory(conv_id, request.user_id, run['run_id'])
-                    else:
-                        previous_run, reusable = await self.history.previous(conv_id, request.user_id, run['run_id'])
+                elif not is_new:
+                    previous_run, reusable = await self.history.previous(conv_id, request.user_id, run['run_id'])
         except BaseException:
             await self.repository.fail(run["run_id"], run["execution_token"])
             raise
@@ -224,9 +233,9 @@ class RunService:
                                             phase_two=experiment in ('phase2_experiment', 'native_stream'),
                                             has_editor=bool(editor), full=full_native))
             if full_native:
-                from app.graph.native_workflows import requested_draft
-                draft_request = requested_draft(message, context, previous_run) if not browser_session else ''
                 state['native_draft_request'] = draft_request
+                if draft_mode:
+                    state.update(draft_mode=draft_mode, draft_source=draft_source)
                 if draft_request:
                     from app.services.answer_stream import has_tool_markup
                     state['history_messages'] = [

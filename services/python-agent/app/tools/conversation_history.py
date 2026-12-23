@@ -14,7 +14,7 @@ def _messages(rows, start, *, has_more=False):
     items = []
     token_limit = max(128, (settings.WORKER_OUTPUT_MAX_TOKENS - 2048) // max(1, len(rows)))
     for row in rows:
-        data = row._mapping
+        data = dict(row._mapping)
         content = truncate_to_token_budget(data['content'], token_limit)
         end = start + len(content)
         item = {'message_id': str(data['message_id']), 'role': data['role'], 'content': content,

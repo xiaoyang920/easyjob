@@ -20,7 +20,7 @@ async def validate_snapshot(snapshot, run, repository):
     if any(state.get(key) for key in ('cancelled', 'business_complete', 'draft_article_id', 'native_browser_handoff',
             'native_browser_task', 'native_browser_summary', 'native_workflow_call',
             'native_pending_writes', 'native_write_batch',
-            'editor_context', 'editor_snapshot_id', 'draft_document', 'memory_sources', 'browser_session_id',
+            'editor_context', 'editor_snapshot_id', 'draft_document', 'draft_mode', 'memory_sources', 'browser_session_id',
             'memory_changes_queued', 'pending_memory_changes', 'memory_write_job_id')):
         return False
     if any(task.interrupts for task in snapshot.tasks):

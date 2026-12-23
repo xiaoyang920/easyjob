@@ -39,7 +39,7 @@ def validate_decisions(payload, action, decisions):
 
 
 async def approved_write(context, *, name, label, arguments, binding, target, dispatch,
-                         repository=run_repository):
+                         repository=run_repository, pass_approval_id=False):
     rid, token = context['run_id'], context['execution_token']
     approval_id = digest([rid, context['user_id'], name, arguments, binding])
     values = {'rid': rid, 'path': f'$.tool_write_{approval_id}'}
@@ -76,7 +76,7 @@ async def approved_write(context, *, name, label, arguments, binding, target, di
 
     if action == 'reject':
         return REJECTED
-    outcome = await dispatch()
+    outcome = await dispatch(approval_id) if pass_approval_id else await dispatch()
     await repository.db.execute(
         'UPDATE agent_run SET result_json=JSON_SET(result_json,:path,CAST(:result AS JSON)) '
         'WHERE run_id=:rid AND JSON_EXTRACT(result_json,:path) IS NOT NULL',

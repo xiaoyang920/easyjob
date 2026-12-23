@@ -16,6 +16,7 @@ param(
     [string]$ElasticsearchHome = $env:EASYJOB_ES_HOME,
     [string]$RabbitHome = $env:EASYJOB_RABBIT_HOME,
     [switch]$SkipExcel,
+    [switch]$SkipMedia,
     [switch]$BlogVirtualThreads
 )
 
@@ -49,6 +50,7 @@ $gatewayRuntime = Join-Path $root 'temp\gateway-runtime.yml'
 $excelRoot = Join-Path $root 'services/excel-service'
 $excelJar = Join-Path $excelRoot 'target\easyjob-excel-0.0.1-SNAPSHOT.jar'
 $excelRuntime = Join-Path $root 'temp\excel-runtime.yml'
+$mediaJar = Join-Path $root 'services\media-service\target\easyjob-media-0.0.1-SNAPSHOT.jar'
 $indexRoot = Join-Path $root 'services/search-index-service'
 $indexJar = Join-Path $indexRoot 'target\easyjob-search-index-0.0.1-SNAPSHOT.jar'
 $indexContract = Join-Path $root 'search-index-common\src\main'
@@ -143,6 +145,17 @@ function Test-Gateway {
 function Get-NacosBuildInputs {
     Get-Item -LiteralPath (Join-Path $root 'service-discovery-common/pom.xml')
     Get-ChildItem -LiteralPath (Join-Path $root 'service-discovery-common/src/main') -File -Recurse
+}
+function Test-MediaJarFresh {
+    if (!(Test-Path -LiteralPath $mediaJar -PathType Leaf)) { return $false }
+    $modified = (Get-Item -LiteralPath $mediaJar).LastWriteTimeUtc
+    $files = @(Get-NacosBuildInputs)
+    foreach ($module in @('auth-common', 'services/media-service')) {
+        $files += Get-ChildItem -LiteralPath (Join-Path $root "$module/src/main") -File -Recurse
+        $files += Get-Item -LiteralPath (Join-Path $root "$module/pom.xml")
+    }
+    $files += Get-Item -LiteralPath (Join-Path $root 'pom.xml')
+    return !($files | Where-Object { $_.LastWriteTimeUtc -gt $modified } | Select-Object -First 1)
 }
 function Test-GatewayJarFresh {
     if (!(Test-Path -LiteralPath $gatewayJar -PathType Leaf)) { return $false }
@@ -247,7 +260,7 @@ try {
     Check-Prerequisites
     if ($Check) {
         Write-Host 'Prerequisites found. Check mode does not start services, build, or change database/configuration.'
-        foreach ($port in @(3306,6379,6380,5672,9200,8848,9848,8090,8080,8083,8084,8000,20881,50051,3000)) { Write-Host (':{0} listening={1}' -f $port,(Test-Port $port)) }
+        foreach ($port in @(3306,6379,6380,5672,9200,8848,9848,8090,8080,8083,8084,8085,8000,20881,50051,3000)) { Write-Host (':{0} listening={1}' -f $port,(Test-Port $port)) }
         Write-Host ('Java build needed when stopped: ' + !(Test-JarFresh))
         if ($PSBoundParameters.ContainsKey('BlogVirtualThreads')) {
             Write-Host "Blog HTTP virtual threads override: $BlogVirtualThreads"
@@ -256,6 +269,7 @@ try {
         }
         Write-Host ('Search index build needed when stopped: ' + !(Test-IndexJarFresh))
         Write-Host "Excel startup enabled: $startExcel"
+        if (!$SkipMedia) { Write-Host ('Media build needed when stopped: ' + !(Test-MediaJarFresh)) }
         if ($startExcel) { Write-Host ('Excel build needed when stopped: ' + !(Test-ExcelJarFresh)) }
         return
     }
@@ -322,8 +336,8 @@ try {
         Write-Step 'Applying explicitly requested database migrations.'
         Invoke-Logged 'database-migration' $python @('-m','app.migrate') (Join-Path $root 'services/python-agent')
         if (Test-Path -LiteralPath (Join-Path $root 'temp\auth-database-users.json') -PathType Leaf) {
-            Write-Step 'Refreshing local runtime permissions for space customization, Excel and favorites.'
-            Invoke-Logged 'blog-db-grants' $python @('scripts\provision-auth-database.py','--refresh-space-grants','--refresh-excel-grants','--refresh-favorite-grants') $root
+            Write-Step 'Refreshing local runtime permissions for space customization, Excel, favorites and account actions.'
+            Invoke-Logged 'blog-db-grants' $python @('scripts\provision-auth-database.py','--refresh-space-grants','--refresh-excel-grants','--refresh-favorite-grants','--refresh-action-grants') $root
         }
     }
     if ($startExcel) {
@@ -441,6 +455,31 @@ try {
     }
     Wait-Ready 'python' { Test-Agent } $agentProcess
 
+    $mediaProcess = $null
+    if (!$SkipMedia -and (Get-Command ffmpeg -ErrorAction SilentlyContinue) -and (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+        if (Test-Path -LiteralPath (Join-Path $root 'var/media/minio-local.json')) {
+            . (Join-Path $PSScriptRoot 'local-minio.ps1')
+            Start-EasyJobMinio $root
+        }
+        if (!(Test-Port 8085)) {
+            Invoke-Logged 'prepare-media' $python @('scripts\prepare-media.py') $root
+            if ($Build -or (!$SkipBuild -and !(Test-MediaJarFresh))) {
+                Invoke-Logged 'media-package' $Maven @('-q','-pl','services/media-service','-am','-DskipTests','package') $root
+            }
+            if (!(Test-Path -LiteralPath $mediaJar)) { throw 'Media JAR missing. Run without -SkipBuild first.' }
+            [string[]]$mediaTrace = @(Get-JavaTracingArguments -ProjectRoot $root -ServiceName 'easyjob-media')
+            $mediaArgs = ($mediaTrace -join ' ') + ' -jar services\media-service\target\easyjob-media-0.0.1-SNAPSHOT.jar --spring.config.additional-location=file:./temp/media-runtime.yml'
+            $mediaProcess = Start-Hidden 'media' "$JavaHome\bin\java.exe" $mediaArgs $root
+        }
+        Wait-Ready 'media' {
+            try {
+                $health = Invoke-RestMethod 'http://127.0.0.1:8085/health' -TimeoutSec 3
+                $health.service -eq 'media' -and $health.runtime -eq 'java' -and $health.status -eq 'UP'
+            } catch { $false }
+        } $mediaProcess
+    } elseif (!$SkipMedia) {
+        Write-Warning 'Media service skipped. Add ffmpeg and ffprobe to PATH to enable private media.'
+    }
     Write-Step 'Starting API gateway.'
     $gatewayProcess=$null
     if (!(Test-Port 8090)) {
@@ -464,6 +503,7 @@ try {
     Write-Host 'Gateway: :8090   Nacos: :8848 / :9848   Java: :8080   Agent: :8000   RPC: :20881 / :50051   Logs: logs/'
     if ($startExcel) { Write-Host 'Excel: :8083   Logs: logs/excel.*.log' }
     Write-Host 'Search index: :8084   Logs: logs/search-index.*.log'
+    if ($mediaProcess -or (!$SkipMedia -and (Test-Port 8085))) { Write-Host 'Private media: :8085   Logs: logs/media.*.log' }
     if ($Tracing) { Write-Host 'Jaeger: http://127.0.0.1:16686   OTLP/HTTP: :14318' }
     Write-Host 'Services run in the background. Closing this launcher does not stop them.'
     if ($OpenBrowser) { Start-Process 'http://127.0.0.1:3000' | Out-Null }

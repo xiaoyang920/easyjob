@@ -44,6 +44,13 @@ def verify_space_customization(connection):
         cursor.execute('UPDATE space_skin SET version = version WHERE 1 = 0')
 
 
+def grant_account_actions(connection, database, blog_user):
+    if not re.fullmatch(r'ej_blog_[a-z0-9_]{1,16}', blog_user):
+        raise ValueError('Unexpected local Blog runtime account')
+    with connection.cursor() as cursor:
+        cursor.execute(f"GRANT SELECT, INSERT ON {identifier(database)}.blog_account_action TO '{blog_user}'@'localhost'")
+
+
 def grant_blog_favorites(connection, database, blog_user):
     if not re.fullmatch(r'ej_blog_[a-z0-9_]{1,16}', blog_user):
         raise ValueError('Unexpected local Blog runtime account')
@@ -82,9 +89,17 @@ def grant_excel_templates(connection, database, excel_user, host='localhost'):
         cursor.execute(f'GRANT SELECT,INSERT ON {schema}.excel_template_version TO {account}')
 
 
+def grant_media(connection, database, name, host='localhost'):
+    if not re.fullmatch(r'ej_media_[a-z0-9_]{1,16}', name) or host not in ('localhost', '%'):
+        raise ValueError('Unexpected media account')
+    with connection.cursor() as cursor:
+        cursor.execute(f"GRANT SELECT,INSERT,UPDATE ON {identifier(database)}.media_owner TO '{name}'@'{host}'")
+        cursor.execute(f"GRANT SELECT,INSERT,UPDATE,DELETE ON {identifier(database)}.media_item TO '{name}'@'{host}'")
+
+
 def provision(connection, database, accounts, host='localhost'):
     roles = set(accounts)
-    if not {'auth', 'blog', 'agent'} <= roles <= {'auth', 'blog', 'agent', 'excel', 'index'} or host not in ('localhost', '%'):
+    if not {'auth', 'blog', 'agent'} <= roles <= {'auth', 'blog', 'agent', 'excel', 'index', 'media'} or host not in ('localhost', '%'):
         raise ValueError('Unexpected runtime account scope')
     schema_name = database
     database = identifier(schema_name)
@@ -107,6 +122,9 @@ def provision(connection, database, accounts, host='localhost'):
             cursor.execute('CREATE USER IF NOT EXISTS %s@%s IDENTIFIED BY %s', credentials)
             cursor.execute('ALTER USER %s@%s IDENTIFIED BY %s', credentials)
             cursor.execute('REVOKE ALL PRIVILEGES, GRANT OPTION FROM ' + user)
+            if role == 'media':
+                grant_media(connection, schema_name, account['name'], host)
+                continue
             if role == 'index':
                 # Advisory locks need a connection but no schema or table grants.
                 continue
@@ -124,12 +142,18 @@ def provision(connection, database, accounts, host='localhost'):
             if role == 'blog':
                 cursor.execute(f'GRANT UPDATE ({",".join(map(identifier, profile))}) ON {database}.user_info TO {user}')
             for table in tables:
+                if table in ('media_owner', 'media_item'):
+                    continue
                 if table in ('user_info', 'excel_export_job', 'excel_template_head', 'excel_template_version') or table.startswith('auth_'):
                     continue
                 if table in PLUGIN_TABLES and role != 'agent':
                     continue
                 if table == 'agent_plugin_shop_product' and role == 'blog':
                     cursor.execute(f'GRANT SELECT ON {database}.{identifier(table)} TO {user}')
+                    continue
+                if table == 'blog_account_action':
+                    if role == 'blog':
+                        cursor.execute(f'GRANT SELECT,INSERT ON {database}.blog_account_action TO {user}')
                     continue
                 if table == 'favorite_cache_outbox':
                     if role == 'blog':
@@ -166,6 +190,11 @@ def verify(connection, role, database=None, *, plugin_tables=()):
                 check(f'SELECT credentials FROM {target} LIMIT 0')
                 check(f'UPDATE {target} SET credentials=NULL WHERE 1=0')
 
+        if role == 'media':
+            probe.execute('SELECT owner_id FROM media_owner LIMIT 0')
+            probe.execute('UPDATE media_item SET status=status WHERE 1=0')
+            denied('SELECT user_id FROM user_info LIMIT 0')
+            return
         if role == 'index':
             probe.execute("SELECT GET_LOCK('easyjob_index_grant_probe', 0)")
             if probe.fetchone()[0] != 1:

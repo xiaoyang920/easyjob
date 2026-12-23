@@ -170,7 +170,7 @@ def node_label(node):
     return {'main_agent': '决定下一步', 'main_retrieve': '检索资料', 'execute_tool': '调用工具', 'main_delegate': '执行委派任务',
             'native_main_node': '决定下一步', 'native_browser_node': '规划浏览器操作', 'native_answer_node': '生成回答',
             'native_execute_tools': '执行只读工具', 'browser_authorization': '确认浏览器访问', 'browser_reobserve': '重新读取任务页',
-            'generate_draft': '生成草稿', 'approve_draft': '等待审批', 'save_draft': '保存草稿',
+            'copy_draft': '保留原文并检查引用', 'generate_draft': '生成草稿', 'approve_draft': '等待审批', 'save_draft': '保存草稿',
             'final_gate': '核验最终交付', 'synthesizer': '整理回答'}.get(name, '执行任务')
 
 

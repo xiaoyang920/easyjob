@@ -111,7 +111,7 @@ class PublicSources:
             if result_summary.mode(cid) != 'off' and stored.get(result_summary.HINTS):
                 directory[result_summary.HINTS] = stored[result_summary.HINTS]
             result[directory['task_id']] = {**directory, 'directory_key': item['source_key'],
-                'original_task_id': item.get('task_id'), 'previous_run_id': item['run_id'],
+                'original_task_id': item['task_id'], 'previous_run_id': item['run_id'],
                 'source_run_updated_at': instant(item['observed_at']).isoformat() + 'Z'}
         return result
 

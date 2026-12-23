@@ -26,6 +26,7 @@
 !/docs/operations/
 /docs/operations/*
 !/docs/operations/README.md
+!/docs/operations/account-and-media.md
 !/docs/operations/computer-use.md
 !/docs/operations/deployment.md
 !/docs/operations/embedding-pool.md
@@ -120,6 +121,7 @@ logs/
 **/logs/
 *.log
 uploads/
+/var/media/
 temp/
 tmp/
 /artifacts/

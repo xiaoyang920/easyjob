@@ -38,7 +38,7 @@ class TaskArtifacts:
         if any(citation.get('articleId') and not citation.get('sourceHash') for citation in result.get('citations', [])):
             return None
         if any(not citation.get('articleId') for citation in result.get('citations', [])):
-            source_time = result.get('source_run_updated_at') or row._mapping.get('updated_at')
+            source_time = result.get('source_run_updated_at') or dict(row._mapping).get('updated_at')
             if not source_time or instant(source_time) < datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=1):
                 return None  # Re-run this child; do not invalidate other finished tasks.
         try:

@@ -33,6 +33,23 @@ DRAFT_TOOL_COMMENT = re.compile(
     r'(?:写)?草稿(?:的)?工具(?:肯定|明明|应该|确实)?(?:是)?有(?:的)?[啊吧呀。！!\s]*')
 CHAT_ONLY_DRAFT_REQUEST = re.compile(r'(?:不(?:用|要)|无需|先别)(?:自动)?(?:保存|存入草稿箱)|只(?:在|发在)聊天(?:里|中)')
 
+# Only whole, unambiguous follow-ups bypass planning. Instructions with a new
+# topic, selection, source restriction or other edits still go through Main.
+_SAVE = r'(?:(?:保存|存)(?:成|为|入|到|进)?|(?:写|转|转换)(?:成|为|到))(?:平台|站内|我的)?草稿(?:箱)?'
+_FOLLOWUP = re.compile(
+    r'(?:请|麻烦|你|帮我|给我|帮忙){0,4}(?:把|将)?'
+    r'(?:(?:刚才|上面|以上|前面|上一条|这|那)(?:写的|生成的|的)?这?一?(?:篇|个|份|条)?'
+    r'(?:文章|内容|回答|回复|正文|文字|原文)?|原文|它)?'
+    rf'(?:(?P<polish>(?:先)?润色(?:一下|下)?(?:后|之后|完)?[，,]?(?:再|并)?{_SAVE})'
+    rf'|(?P<rewrite>(?:重新(?:写|生成|撰写)|重写|再写)(?:一?[篇份个])?(?:新的?)?草稿)'
+    rf'|(?P<verbatim>(?:直接|原样|原封不动地?|按原文|不改(?:动)?(?:正文|原文|内容)[，,]?){{0,2}}{_SAVE}))'
+    r'[吧啊呀。！!]*')
+
+
+def draft_followup(request):
+    match = _FOLLOWUP.fullmatch(re.sub(r'\s+', '', request))
+    return match.lastgroup if match else ''
+
 
 def draft_retry(text):
     # Only strip commentary about the failed attempt, never a new task or cancellation.
@@ -52,7 +69,7 @@ def requested_draft(message, history, previous_run):
                         and (text := item.get('content', '')) and not draft_retry(text.strip())), '')
     if request.endswith(('吗', '么', '?', '？')) or CHAT_ONLY_DRAFT_REQUEST.search(request):
         return ''
-    if (CREATE_DRAFT_REQUEST.match(request) or PLATFORM_DRAFT_REQUEST.fullmatch(request)
+    if (draft_followup(request) or CREATE_DRAFT_REQUEST.match(request) or PLATFORM_DRAFT_REQUEST.fullmatch(request)
             or ARTICLE_DRAFT_CLARIFICATION.fullmatch(request)):
         return request[:4000]
     return ''
@@ -73,6 +90,17 @@ class CreateDraftArgs(BaseModel):
     requires_evidence: bool = Field(default=False, description='基于指定资料或检索结果写作时设为 true。')
     draft_source_task_id: str | None = Field(default=None, pattern=r'^[a-z][a-z0-9_]{0,39}$',
         description='更新现有草稿须提供读取该草稿全文的任务 ID，并同时列入 depends_on。新建时省略。')
+
+
+def rewrite_sources(state):
+    """Only fresh searches and readbacks of those searches can seed a rewrite."""
+    results = state.get('task_results') or {}
+    fresh = {tid for tid, result in results.items()
+             if result.get('kind') == 'search' and result.get('retrieval_target') == 'knowledge'
+             and result.get('status') == 'succeeded' and not result.get('previous_run_id')
+             and not result.get('source_context')}
+    return fresh | {tid for tid, result in results.items() if result.get('status') == 'succeeded'
+                    and any(span.get('source_task_id') in fresh for span in result.get('result_reads', []))}
 
 
 def workflow_schemas(state):
@@ -102,6 +130,9 @@ def workflow_plan(state, call, round_number, view):
         if 'drafts' not in enabled or state.get('business_complete'):
             raise ValueError('请先载入草稿工具。本轮仅处理一篇草稿。')
         args = CreateDraftArgs.model_validate(call['args'])
+        if state.get('draft_mode') == 'rewrite':
+            if args.draft_source_task_id or not rewrite_sources(state).intersection(args.depends_on):
+                raise ValueError('重写需要本轮重新检索的资料，并新建草稿。')
         task = ExecutionTask(task_id=f'draft_{round_number}', actor='main', kind='writing', **args.model_dump())
         tasks, action = [task], 'write_draft'
     else:

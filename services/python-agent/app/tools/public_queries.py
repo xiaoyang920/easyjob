@@ -12,7 +12,7 @@ from app.models.tool_args import ToolArgs
 from app.security.tool_policies import READ_POLICIES
 from app.services.tool_cache import CachePolicy
 from app.tools.agent_tool import AgentTool
-from app.tools.account_queries import get_my_orders, get_my_coins, get_my_notifications
+from app.tools.account_queries import get_my_orders, get_my_coins, get_my_notifications, get_my_decorations
 from app.tools.public_details import get_article_detail, get_user_profile
 from app.tools.conversation_history import read_conversation_messages, search_conversation_history
 from app.tools.get_article_comments import get_article_comments
@@ -94,6 +94,7 @@ BUSINESS_TOOLS = business_catalog(
     get_my_orders,
     get_my_coins,
     get_my_notifications,
+    get_my_decorations,
     get_article_detail,
     get_user_profile,
 )

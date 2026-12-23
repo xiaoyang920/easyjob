@@ -49,6 +49,8 @@ class AgentState(TypedDict):
     native_discovered_tools: NotRequired[list[str]]
     native_workflows: NotRequired[list[str]]
     native_draft_request: NotRequired[str]
+    draft_mode: NotRequired[str]
+    draft_source: NotRequired[dict]
     native_draft_retry: NotRequired[bool]
     loaded_standalone_skill_ids: NotRequired[list[str]]
     directory_verified_by: NotRequired[str]

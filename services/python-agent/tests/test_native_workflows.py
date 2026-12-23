@@ -77,7 +77,7 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
     async def test_platform_draft_requests_recover_from_text_tool_markup(self):
         from app.services.run_service import RunService
 
-        for message in ('你写成草稿', '我说的是能发布到我们平台的草稿', '我说写文章就是写草稿'):
+        for message in ('你写一篇草稿', '我说的是能发布到我们平台的草稿', '我说写文章就是写草稿'):
             with self.subTest(message=message):
                 history = [{'role': 'user', 'content': '写一篇小说介绍'},
                            {'role': 'assistant', 'content': '小说简介。'}]

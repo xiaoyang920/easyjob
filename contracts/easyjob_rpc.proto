@@ -66,7 +66,18 @@ message NotificationsRequest {
   int32 notification_type = 5;
 }
 message CoinsRequest { Identity identity = 1; }
+message ApprovedAccountAction {
+  Identity identity = 1;
+  string run_id = 2;
+  string execution_token = 3;
+  string approval_id = 4;
+  string body = 5;
+  int64 expires = 6;
+  string signature = 7;
+}
 service BlogRpc {
+  rpc ListDecorations(CoinsRequest) returns (Reply);
+  rpc ApplyApprovedAction(ApprovedAccountAction) returns (Reply);
   rpc ListOrders(OrdersRequest) returns (Reply);
   rpc ReadCoins(CoinsRequest) returns (Reply);
   rpc ListNotifications(NotificationsRequest) returns (Reply);

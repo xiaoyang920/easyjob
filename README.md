@@ -6,6 +6,7 @@ EasyJob 是一个技术博客平台。Java 服务负责博客业务、认证、�
 - [项目介绍与环境配置](docs/architecture/project-overview.md)
 - [本地启动](docs/operations/local-startup.md)
 - [Excel 导出](docs/operations/excel-service.md)
+- [Agent 账号操作与私有媒体库](docs/operations/account-and-media.md)
 - [脚本索引](scripts/README.md)
 - [当前运行架构](docs/architecture/current-runtime.md)
 - [Trace ID 手敲教程](docs/learning/traceid/README.md)

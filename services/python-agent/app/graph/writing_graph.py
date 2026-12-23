@@ -4,7 +4,7 @@ from typing import NotRequired, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from app.graph.nodes.writing_worker import (
-    draft_generate_node, draft_verify_node, draft_approval_node, draft_save_node, draft_reject_node,
+    draft_copy_node, draft_generate_node, draft_verify_node, draft_approval_node, draft_save_node, draft_reject_node,
 )
 
 
@@ -30,6 +30,9 @@ class WritingInput(TypedDict):
     active_constraints: list[dict]
     restricted_capabilities: NotRequired[list[str]]
     target_draft: dict
+    draft_mode: NotRequired[str]
+    draft_source: NotRequired[dict]
+    private_context: NotRequired[bool]
     request_goal: str
     main_round: int
     correction_count: int
@@ -78,7 +81,11 @@ def build_writing_graph(staged=False):
     graph.add_node("approve_draft", guard_node("approve_draft", draft_approval_node) if staged else draft_approval_node)
     graph.add_node("save_draft", guard_node("save_draft", draft_save_node) if staged else draft_save_node)
     graph.add_node("reject_draft", guard_node("reject_draft", draft_reject_node) if staged else draft_reject_node)
-    graph.add_edge(START, "generate_draft")
+    graph.add_node('copy_draft', guard_node('copy_draft', draft_copy_node) if staged else draft_copy_node)
+    graph.add_conditional_edges(START, lambda s: 'copy' if s.get('draft_mode') == 'verbatim' else 'generate',
+                                {'copy': 'copy_draft', 'generate': 'generate_draft'})
+    graph.add_conditional_edges('copy_draft', lambda s: 'reject' if s.get('cancelled') else 'approve',
+                                {'reject': 'reject_draft', 'approve': 'approve_draft'})
     graph.add_conditional_edges("generate_draft", lambda s: "reject" if s.get("cancelled") else "verify",
                                 {"reject": "reject_draft", "verify": "verify_draft"})
     graph.add_conditional_edges('verify_draft', lambda s: 'lookup' if s.get('delivery_review', {}).get('phase') == 'needs_retrieval' else 'approve',

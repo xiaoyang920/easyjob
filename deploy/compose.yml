@@ -1,5 +1,8 @@
 name: easyjob-container
 include: [nacos.yml]
+x-agent-image: &agent-image
+  image: "${COMPOSE_PROJECT_NAME}-agent:local"
+  pull_policy: never
 x-registry-env: &registry-env
   SERVICE_DISCOVERY_ENABLED: "true"
   EASYJOB_NACOS_SERVER_ADDR: nacos:8848
@@ -75,8 +78,7 @@ services:
       retries: 30
     restart: unless-stopped
   migrate:
-    image: &agent-image '${COMPOSE_PROJECT_NAME}-agent:local'
-    pull_policy: never
+    <<: *agent-image
     build:
       context: ..
       dockerfile: deploy/Dockerfile.agent
@@ -97,8 +99,7 @@ services:
     volumes: [uploads:/uploads, es-snapshots:/snapshots]
     restart: "no"
   database-permissions:
-    image: *agent-image
-    pull_policy: never
+    <<: *agent-image
     command: [python, database_permissions.py]
     environment:
       MYSQL_DB: easyjob
@@ -108,6 +109,7 @@ services:
       AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:?Set separate AGENT_DB_PASSWORD}
       EXCEL_DB_PASSWORD: ${EXCEL_DB_PASSWORD:?Set separate EXCEL_DB_PASSWORD}
       INDEX_DB_PASSWORD: ${INDEX_DB_PASSWORD:?Set separate INDEX_DB_PASSWORD}
+      MEDIA_DB_PASSWORD: ${MEDIA_DB_PASSWORD:?Set separate MEDIA_DB_PASSWORD}
     volumes: [mysql-socket:/var/run/mysqld:ro]
     depends_on: {migrate: {condition: service_completed_successfully}}
     restart: "no"
@@ -199,8 +201,7 @@ services:
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8083/actuator/health'], interval: 10s, timeout: 5s, retries: 15, start_period: 30s}
     restart: unless-stopped
   agent:
-    image: *agent-image
-    pull_policy: never
+    <<: *agent-image
     environment:
       <<: *app-env
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
@@ -227,6 +228,7 @@ services:
       AGENT_TOOL_CACHE_ENABLED: ${AGENT_TOOL_CACHE_ENABLED:-true}
       AGENT_DYNAMIC_TOOLS_ENABLED: ${AGENT_DYNAMIC_TOOLS_ENABLED:-true}
       AGENT_DEEPSEEK_RESPONSES_ENABLED: ${AGENT_DEEPSEEK_RESPONSES_ENABLED:-true}
+      AGENT_ACCOUNT_WRITES_ENABLED: ${AGENT_ACCOUNT_WRITES_ENABLED:-true}
       AGENT_PRIVATE_TOOLS_ENABLED: ${AGENT_PRIVATE_TOOLS_ENABLED:-true}
       AGENT_FAVORITES_ENABLED: ${AGENT_FAVORITES_ENABLED:-true}
       AGENT_ORDERS_ENABLED: ${AGENT_ORDERS_ENABLED:-true}
@@ -297,6 +299,37 @@ services:
     depends_on: {database-permissions: {condition: service_completed_successfully}, nacos-init: {condition: service_completed_successfully}, redis: {condition: service_healthy}, rabbitmq: {condition: service_healthy}}
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8081/actuator/health'], interval: 10s, timeout: 5s, retries: 30, start_period: 30s}
     restart: unless-stopped
+  media:
+    build: {context: .., dockerfile: deploy/Dockerfile.java, target: media}
+    environment:
+      <<: *registry-env
+      MEDIA_BIND: 0.0.0.0
+      MEDIA_DB_URL: jdbc:mysql://mysql:3306/easyjob?serverTimezone=UTC&useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true
+      MEDIA_DB_USER: ej_media_runtime
+      MEDIA_DB_PASSWORD: ${MEDIA_DB_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USERNAME: easyjob
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      MEDIA_STORAGE: ${MEDIA_STORAGE:-local}
+      MEDIA_MINIO_ENDPOINT: ${MEDIA_MINIO_ENDPOINT:-}
+      MEDIA_MINIO_ACCESS_KEY: ${MEDIA_MINIO_ACCESS_KEY:-}
+      MEDIA_MINIO_SECRET_KEY: ${MEDIA_MINIO_SECRET_KEY:-}
+      MEDIA_MINIO_BUCKET: ${MEDIA_MINIO_BUCKET:-easyjob-media}
+      MEDIA_WORKERS: ${MEDIA_WORKERS:-2}
+      JAVA_TOOL_OPTIONS: "-XX:ActiveProcessorCount=2 -Xmx384m"
+      GATEWAY_IDENTITY_PUBLIC_KEY_FILE: /run/auth-keys/gateway-public.json
+      MEDIA_DATA: /data
+      MEDIA_SECURE_COOKIE: ${MEDIA_SECURE_COOKIE:-false}
+    volumes: [media-data:/data, './secrets/gateway-public.json:/run/auth-keys/gateway-public.json:ro']
+    depends_on: {database-permissions: {condition: service_completed_successfully}, nacos-init: {condition: service_completed_successfully}, redis: {condition: service_healthy}, rabbitmq: {condition: service_healthy}}
+    healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8085/health'], interval: 10s, timeout: 5s, retries: 15, start_period: 30s}
+    restart: unless-stopped
+    mem_limit: 1536m
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
   gateway:
     build: {context: .., dockerfile: deploy/Dockerfile.java, target: gateway}
     environment:
@@ -348,3 +381,4 @@ volumes:
   es-snapshots:
   uploads:
   excel-exports:
+  media-data:

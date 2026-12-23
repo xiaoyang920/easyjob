@@ -11,6 +11,7 @@ import org.springframework.context.annotation.PropertySource;
 @LoadBalancerClients({
         @LoadBalancerClient(name = "easyjob-auth", configuration = NacosLoadBalancerConfiguration.class),
         @LoadBalancerClient(name = "easyjob-blog", configuration = NacosLoadBalancerConfiguration.class),
+        @LoadBalancerClient(name = "easyjob-media", configuration = NacosLoadBalancerConfiguration.class),
         @LoadBalancerClient(name = "easyjob-agent", configuration = NacosLoadBalancerConfiguration.class)
 })
 public class GatewayApplication {

@@ -2,6 +2,7 @@ package com.easyjob.agent.rpc;
 
 import com.easyjob.agent.security.AgentServiceAuth;
 import com.easyjob.agent.service.AgentDraftService;
+import com.easyjob.agent.service.AgentAccountService;
 import com.easyjob.exception.BusinessException;
 import com.easyjob.service.ArticleRevisionService;
 import com.easyjob.rpc.v1.*;
@@ -13,6 +14,8 @@ import com.easyjob.rpc.v1.Identity;
 /** Reuses the business service transaction, approval hash and optimistic lock checks. */
 public class BlogRpcProvider extends DubboBlogRpcTriple.BlogRpcImplBase {
     private final AgentServiceAuth auth;
+    private AgentAccountService accounts;
+    public BlogRpcProvider accounts(AgentAccountService service) { accounts = service; return this; }
     private final AgentDraftService drafts;
     private final ArticleRevisionService revisions;
     private com.easyjob.agent.service.AgentBlogQueryService queries;
@@ -47,6 +50,12 @@ public class BlogRpcProvider extends DubboBlogRpcTriple.BlogRpcImplBase {
         if (!identity.getAuthSessionId().matches("[a-f0-9]{64}") || identity.getAuthVersion() < 0)
             throw new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN);
         return auth.delegated(identity, null, null);
+    }
+    @Override public Reply listDecorations(CoinsRequest r) {
+        return reply(r.getIdentity(), "ListDecorations", null, () -> accounts.decorations(account(r.getIdentity())));
+    }
+    @Override public Reply applyApprovedAction(ApprovedAccountAction r) {
+        return reply(r.getIdentity(), "ApplyApprovedAction", r.getRunId(), () -> accounts.apply(account(r.getIdentity()), r));
     }
     @Override public Reply listOrders(OrdersRequest r) {
         return reply(r.getIdentity(), "ListOrders", null, () -> queries.orders(account(r.getIdentity()), r));

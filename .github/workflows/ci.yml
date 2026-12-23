@@ -3,6 +3,42 @@ on:
   push:
   pull_request:
 jobs:
+  media:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: test-only
+          MYSQL_DATABASE: easyjob_media_test
+          MYSQL_USER: media_test
+          MYSQL_PASSWORD: media-test
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping --silent" --health-interval=5s --health-timeout=5s --health-retries=30
+      redis:
+        image: redis:7.4
+        ports: ['6379:6379']
+      rabbitmq:
+        image: rabbitmq:4.1
+        ports: ['5672:5672']
+        env:
+          RABBITMQ_DEFAULT_USER: media_test
+          RABBITMQ_DEFAULT_PASS: media-test
+    env:
+      MEDIA_TEST_URL: jdbc:mysql://127.0.0.1:3306/easyjob_media_test?useSSL=false&allowPublicKeyRetrieval=true
+      MEDIA_TEST_USER: media_test
+      MEDIA_TEST_PASSWORD: media-test
+      RABBITMQ_USERNAME: media_test
+      RABBITMQ_PASSWORD: media-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: mvn -B -ntp -pl services/media-service -am verify
   gateway:
     runs-on: ubuntu-latest
     steps:

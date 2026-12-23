@@ -1,0 +1,53 @@
+server:
+  address: ${MEDIA_BIND:127.0.0.1}
+  port: ${MEDIA_PORT:8085}
+spring:
+  task:
+    scheduling:
+      pool:
+        size: 3
+  application:
+    name: easyjob-media
+  servlet:
+    multipart:
+      enabled: false
+  datasource:
+    url: ${MEDIA_DB_URL}
+    username: ${MEDIA_DB_USER}
+    password: ${MEDIA_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 8
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DB:3}
+      timeout: 2s
+  rabbitmq:
+    host: ${RABBITMQ_HOST:127.0.0.1}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    connection-timeout: 3s
+    publisher-confirm-type: simple
+    listener:
+      simple:
+        prefetch: 1
+        concurrency: ${MEDIA_WORKERS:2}
+        default-requeue-rejected: false
+mybatis-plus:
+  mapper-locations: classpath:/mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+media:
+  gateway-key: ${GATEWAY_IDENTITY_PUBLIC_KEY_FILE:temp/auth-keys/gateway-public.json}
+  secure-cookie: ${MEDIA_SECURE_COOKIE:false}
+  data: ${MEDIA_DATA:var/media}
+  storage: ${MEDIA_STORAGE:local}
+  queue: ${MEDIA_QUEUE:easyjob.media.transcode.v1}
+  minio:
+    endpoint: ${MEDIA_MINIO_ENDPOINT:}
+    access-key: ${MEDIA_MINIO_ACCESS_KEY:}
+    secret-key: ${MEDIA_MINIO_SECRET_KEY:}
+    bucket: ${MEDIA_MINIO_BUCKET:easyjob-media}

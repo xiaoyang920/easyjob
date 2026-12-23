@@ -31,6 +31,7 @@ final class NacosGatewayMembership {
         snapshots = Map.of(
                 "easyjob-auth", new NacosInstanceSnapshot(manager::getNamingService, "easyjob-auth", group),
                 "easyjob-blog", new NacosInstanceSnapshot(manager::getNamingService, "easyjob-blog", group),
+                "easyjob-media", new NacosInstanceSnapshot(manager::getNamingService, "easyjob-media", group),
                 "easyjob-agent", new NacosInstanceSnapshot(manager::getNamingService, "easyjob-agent", group));
     }
 

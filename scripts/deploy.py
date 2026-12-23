@@ -47,6 +47,7 @@ def init_env():
             'AUTH_DB_PASSWORD':secrets.token_urlsafe(32),'BLOG_DB_PASSWORD':secrets.token_urlsafe(32),'AGENT_DB_PASSWORD':secrets.token_urlsafe(32),
             'EXCEL_DB_PASSWORD':secrets.token_urlsafe(32),'EASYJOB_EXCEL_SERVICE_KEY':secrets.token_urlsafe(48),
             'INDEX_DB_PASSWORD':secrets.token_urlsafe(32),'SEARCH_INDEX_SERVICE_KEY':secrets.token_urlsafe(48),
+            'MEDIA_DB_PASSWORD':secrets.token_urlsafe(32),
             'RABBITMQ_PASSWORD':secrets.token_urlsafe(32),'AGENT_SERVICE_KEY':secrets.token_urlsafe(48),
             'REDIS_PASSWORD':secrets.token_urlsafe(32),'REDIS_STACK_PASSWORD':secrets.token_urlsafe(32),
             'ES_PASSWORD':secrets.token_urlsafe(32),
@@ -67,7 +68,7 @@ def validate():
     # Validate the complete graph without loading or printing local credentials.
     env={**os.environ,**{key:'validation-placeholder-not-a-real-secret' for key in
         ['MYSQL_ROOT_PASSWORD','MYSQL_PASSWORD','AUTH_DB_PASSWORD','BLOG_DB_PASSWORD','AGENT_DB_PASSWORD','EXCEL_DB_PASSWORD','EASYJOB_EXCEL_SERVICE_KEY','INDEX_DB_PASSWORD','SEARCH_INDEX_SERVICE_KEY','RABBITMQ_PASSWORD','JWT_SECRET_KEY','AUTH_SERVICE_KEY','AGENT_SERVICE_KEY','DEEPSEEK_API_KEY','ZHIPUAI_API_KEY',
-         'NACOS_AUTH_TOKEN','NACOS_AUTH_IDENTITY_KEY','NACOS_AUTH_IDENTITY_VALUE','EASYJOB_NACOS_PASSWORD',
+         'MEDIA_DB_PASSWORD','NACOS_AUTH_TOKEN','NACOS_AUTH_IDENTITY_KEY','NACOS_AUTH_IDENTITY_VALUE','EASYJOB_NACOS_PASSWORD',
          'REDIS_PASSWORD','REDIS_STACK_PASSWORD','ES_PASSWORD']}}
     env.update(EASYJOB_PUBLIC_ORIGIN='https://example.invalid', EASYJOB_TLS_DIR='./secrets/example-tls')
     compose = [docker(),'compose','--env-file',str(DEPLOY/'.env.example')]

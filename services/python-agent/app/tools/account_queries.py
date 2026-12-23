@@ -10,6 +10,14 @@ Page = Annotated[int, Field(ge=1, le=10000, description='页码，从 1 开始')
 Limit = Annotated[int, Field(ge=1, le=20, description='每页条数，最多 20 条')]
 
 
+@agent_tool(label='查询我的装扮', capability='decoration_read', keywords=('挂件', '佩戴', '气泡', '图标包', '表情包'))
+async def get_my_decorations(context: ToolContext, page: Page = 1, limit: Limit = 10) -> ToolResult:
+    """查询本人已拥有的装扮，含作品编号、部位、能否佩戴和当前佩戴状态。"""
+    items = await blog_client.list_decorations(context.user_id)
+    start = (page - 1) * limit
+    return ToolResult(data={'items': items[start:start + limit], 'has_more': len(items) > start + limit})
+
+
 @agent_tool(label='查询我的订单', capability='order_read',
             keywords=('支付', '付款', '买', '兑换', '商城', '装扮', '套餐', '消费', '花了', 'order', 'purchase'))
 async def get_my_orders(

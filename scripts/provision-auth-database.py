@@ -8,7 +8,7 @@ import pymysql,yaml
 from dotenv import set_key
 from auth_database_grants import (grant_blog_excel_snapshots, grant_excel_templates, grant_space_customization, provision, verify,
                                   verify_blog_excel_snapshots, verify_space_customization,
-                                  grant_blog_favorites, verify_blog_favorites)
+                                  grant_blog_favorites, verify_blog_favorites, grant_account_actions)
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'services/python-agent'))
 from app.config import settings
@@ -16,8 +16,9 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--refresh-space-grants', action='store_true', help='Update only space customization grants on the owned local Blog account')
 parser.add_argument('--refresh-excel-grants', action='store_true', help='Update snapshot and template grants on owned local runtime accounts')
 parser.add_argument('--refresh-favorite-grants', action='store_true', help='Update Blog favorites outbox permissions')
+parser.add_argument('--refresh-action-grants', action='store_true', help='Enable Blog to record approved account changes')
 args = parser.parse_args()
-refresh = args.refresh_space_grants or args.refresh_excel_grants or args.refresh_favorite_grants
+refresh = args.refresh_space_grants or args.refresh_excel_grants or args.refresh_favorite_grants or args.refresh_action_grants
 manifest=ROOT/'temp/auth-database-users.json'
 if refresh and not manifest.exists():
     raise SystemExit('Local runtime account manifest is missing.')
@@ -39,6 +40,8 @@ if refresh:
     with pymysql.connect(**options, user=settings.MYSQL_USER, password=settings.MYSQL_PASSWORD) as connection:
         if args.refresh_favorite_grants:
             grant_blog_favorites(connection, settings.MYSQL_DB, blog['name'])
+        if args.refresh_action_grants:
+            grant_account_actions(connection, settings.MYSQL_DB, blog['name'])
         if args.refresh_space_grants:
             grant_space_customization(connection, settings.MYSQL_DB, blog['name'])
         if args.refresh_excel_grants:
@@ -46,6 +49,11 @@ if refresh:
         if excel:
             grant_excel_templates(connection, settings.MYSQL_DB, excel['name'])
     with pymysql.connect(**options, user=blog['name'], password=blog['password']) as connection:
+        if args.refresh_action_grants:
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT run_id, approval_id, body_hash FROM blog_account_action LIMIT 0')
+                cursor.execute('INSERT INTO blog_account_action (run_id,user_id,approval_id,body_hash) '
+                               'SELECT NULL,NULL,NULL,NULL WHERE FALSE')
         if args.refresh_favorite_grants:
             verify_blog_favorites(connection)
         if args.refresh_space_grants:

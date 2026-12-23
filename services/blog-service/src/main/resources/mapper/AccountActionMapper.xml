@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.easyjob.mapper.AccountActionMapper">
+  <insert id="record">
+    INSERT INTO blog_account_action(run_id,user_id,approval_id,body_hash)
+    VALUES (#{runId},#{uid},#{approval},#{hash})
+  </insert>
+  <select id="lockNotice" resultType="long" useCache="false" flushCache="true">
+    SELECT notification_id FROM notification WHERE notification_id=#{id} AND user_id=#{uid} FOR UPDATE
+  </select>
+</mapper>

@@ -37,6 +37,7 @@
             <RouterLink class="action-btn" to="/edit-profile">编辑资料</RouterLink>
             <RouterLink class="action-btn" to="/growth-shop">硬币商城</RouterLink>
             <RouterLink class="action-btn" to="/space-customization">空间装扮</RouterLink>
+            <RouterLink class="action-btn" to="/my-media">我的媒体</RouterLink>
           </template>
           <template v-else>
             <FollowButton v-if="userId" :user-id="userId" @changed="followRelationshipChanged" />

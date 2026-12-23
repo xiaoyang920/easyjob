@@ -1,4 +1,7 @@
 """Pooled asynchronous client for Java's Dubbo Triple business service."""
+import hashlib
+import hmac
+import time
 import grpc
 from app.config import settings
 from app.services.trace_rpc import RpcClientTracingInterceptor
@@ -97,6 +100,22 @@ async def list_orders(user_id, page, limit, category, state, order_id):
 
 async def read_coins(user_id):
     return await call('ReadCoins', pb.CoinsRequest(identity=_account(user_id)))
+
+
+async def list_decorations(user_id):
+    return await call('ListDecorations', pb.CoinsRequest(identity=_account(user_id)))
+
+
+async def apply_approved_action(state, approval_id, body):
+    actor = _account(state['user_id'])
+    expires = int(time.time()) + 30
+    payload = '\n'.join(['account-v1', str(actor.user_id), actor.auth_session_id, str(actor.auth_version),
+                        state['run_id'], state['execution_token'], approval_id, str(expires),
+                        hashlib.sha256(body.encode()).hexdigest()])
+    signature = hmac.digest(settings.AGENT_SERVICE_KEY.encode(), payload.encode(), 'sha256').hex()
+    return await call('ApplyApprovedAction', pb.ApprovedAccountAction(
+        identity=actor, run_id=state['run_id'], execution_token=state['execution_token'],
+        approval_id=approval_id, body=body, expires=expires, signature=signature))
 
 
 async def list_notifications(user_id, page, limit, unread_only, notification_type):

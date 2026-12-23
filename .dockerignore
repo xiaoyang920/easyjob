@@ -1,4 +1,5 @@
 .git
+var/media
 .idea
 .vscode
 .codex
@@ -12,6 +13,7 @@ services/blog-service/target
 services/gateway/target
 services/auth-service/target
 services/excel-service/target
+services/media-service/target
 services/search-index-service/target
 frontend/node_modules
 frontend/dist
@@ -24,6 +26,7 @@ services/python-agent/.venv
 **/application-prod.yml
 !services/auth-service/src/main/resources/application.yml
 !services/excel-service/src/main/resources/application.yml
+!services/media-service/src/main/resources/application.yml
 !services/gateway/src/main/resources/application.yml
 !services/search-index-service/src/main/resources/application.yml
 logs

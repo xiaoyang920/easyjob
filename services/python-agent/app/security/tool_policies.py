@@ -17,7 +17,7 @@ def _authenticated(state):
     return identity is not None and type(identity.get('user_id')) is int and identity['user_id'] == uid
 
 
-def _account(state):
+def authenticated_account(state):
     user = current_identity.get()
     return (_authenticated(state)
             and isinstance(user.get('sid'), str) and re.fullmatch('[a-f0-9]{64}', user['sid']) is not None
@@ -45,9 +45,10 @@ READ_POLICIES = MappingProxyType({
     'platform_read': ReadPolicy('public', lambda state: True),
     'web_search': ReadPolicy('run_only', lambda state: settings.AGENT_WEB_SEARCH_ENABLED),
     'conversation_read': ReadPolicy('private', _conversation, _require_owner),
-    'favorites_read': ReadPolicy('private', lambda state: settings.FAVORITES_ENABLED and _account(state)),
-    'order_read': ReadPolicy('private', lambda state: settings.ORDERS_ENABLED and _account(state)),
-    'coin_read': ReadPolicy('private', lambda state: settings.COINS_ENABLED and _account(state)),
-    'notification_read': ReadPolicy('private', lambda state: settings.NOTIFICATIONS_ENABLED and _account(state)),
+    'favorites_read': ReadPolicy('private', lambda state: settings.FAVORITES_ENABLED and authenticated_account(state)),
+    'order_read': ReadPolicy('private', lambda state: settings.ORDERS_ENABLED and authenticated_account(state)),
+    'coin_read': ReadPolicy('private', lambda state: settings.COINS_ENABLED and authenticated_account(state)),
+    'notification_read': ReadPolicy('private', lambda state: settings.NOTIFICATIONS_ENABLED and authenticated_account(state)),
+    'decoration_read': ReadPolicy('private', authenticated_account),
     'own_private_read': ReadPolicy('private', _authenticated),
 })

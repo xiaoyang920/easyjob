@@ -14,6 +14,32 @@ import static org.mockito.Mockito.*;
 import com.nimbusds.jose.jwk.RSAKey;
 import java.util.concurrent.atomic.AtomicBoolean;
 class UnifiedIdentityTests {
+    @Test void mediaRequiresUserExceptForTicketProtectedStreams() throws Exception {
+        String media = "/api/media/" + "a".repeat(32);
+        assertEquals("easyjob-media", RoutePolicy.audience(media));
+        assertEquals("easyjob-blog", RoutePolicy.audience("/api/mediator"));
+        assertEquals(RoutePolicy.Access.REQUIRED, RoutePolicy.access("GET", "/api/media"));
+        assertEquals(RoutePolicy.Access.REQUIRED, RoutePolicy.access("POST", media + "/play"));
+        assertEquals(RoutePolicy.Access.REQUIRED, RoutePolicy.access("GET", media + "/content/source"));
+        assertEquals(RoutePolicy.Access.REQUIRED, RoutePolicy.access("PUT", media + "/content/stream"));
+        assertEquals(RoutePolicy.Access.PUBLIC, RoutePolicy.access("GET", media + "/content/master.m3u8"));
+        assertEquals(RoutePolicy.Access.PUBLIC, RoutePolicy.access("HEAD", media + "/content/v1.ts"));
+        assertEquals(RoutePolicy.Access.REQUIRED, RoutePolicy.access("GET", media + "/content/raw.ts"));
+        MockServerHttpRequest request = MockServerHttpRequest.get(media + "/content/stream")
+                .header("Range", "bytes=2-12").header("Cookie", "ej_media=test-ticket")
+                .header(IdentityTokens.HEADER, "forged").build();
+        AtomicBoolean reached = new AtomicBoolean();
+        filter().filter(MockServerWebExchange.from(request), exchange -> {
+            org.springframework.http.HttpHeaders headers = exchange.getRequest().getHeaders();
+            assertEquals("ej_media=test-ticket", headers.getFirst("Cookie"));
+            assertEquals("bytes=2-12", headers.getFirst("Range"));
+            assertNotEquals("forged", headers.getFirst(IdentityTokens.HEADER));
+            assertNotNull(headers.getFirst(IdentityTokens.HEADER));
+            reached.set(true);
+            return Mono.empty();
+        }).block();
+        assertTrue(reached.get());
+    }
     @TempDir Path temp;
     @SuppressWarnings("unchecked")UnifiedIdentityFilter filter()throws Exception{RSAKey key=new RSAKeyGenerator(2048).keyID("test").generate();Path file=temp.resolve("key.json");Files.writeString(file,key.toJSONString());ReactiveStringRedisTemplate redis=mock(ReactiveStringRedisTemplate.class);when(redis.execute(any(),anyList(),anyList())).thenReturn(Flux.just(1L));return new UnifiedIdentityFilter(redis,"http://127.0.0.1:1","http://127.0.0.1:1/jwks","issuer",file.toString(),"s".repeat(48),300,20,12,new ClientLocation("", ""));}
     @Test void missingCredentialIsRejectedBeforeBusiness()throws Exception{MockServerWebExchange exchange=MockServerWebExchange.from(MockServerHttpRequest.post("/api/article/create"));filter().filter(exchange,e->{fail("Business must not execute");return Mono.empty();}).block();assertEquals(HttpStatus.UNAUTHORIZED,exchange.getResponse().getStatusCode());}
