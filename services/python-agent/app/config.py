@@ -107,6 +107,7 @@ class Settings:
     RABBITMQ_VHOST: str = os.getenv('RABBITMQ_VHOST', '/')
     APPROVAL_TIMEOUT_SECONDS: int = int(os.getenv("AGENT_APPROVAL_TIMEOUT_SECONDS", "86400"))
     # DeepSeek API
+    DEEPSEEK_RESPONSES_ENABLED: bool = os.getenv('AGENT_DEEPSEEK_RESPONSES_ENABLED', 'true').strip().lower() in ('true', '1', 'yes')
     DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY", "")
     DEEPSEEK_BASE_URL: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
     DEEPSEEK_MODEL: str = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
@@ -274,7 +275,10 @@ def get_llm(temperature: float = 0.7, **kwargs):
     # DeepSeek V4 系列的模型默认开启 thinking，会在多轮调用里要求回传 reasoning_content；
     # langchain-openai 当前版本不会自动保留 reasoning_content，所以显式关掉思考模式最稳
     extra_body = kwargs.pop("extra_body", {}) or {}
-    extra_body.setdefault("thinking", {"type": "disabled"})
+    if kwargs.get('use_responses_api'):
+        kwargs.setdefault('reasoning', {'effort': 'none'})
+    else:
+        extra_body.setdefault("thinking", {"type": "disabled"})
 
     return TracedChatOpenAI(
         model=settings.DEEPSEEK_MODEL,

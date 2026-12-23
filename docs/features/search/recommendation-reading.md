@@ -16,12 +16,12 @@
 
 ES 不可用或文档尚不存在时，任务保存在 MySQL，按 2 秒起的指数退避重试，最长间隔 5 分钟。进程重启后过期租约可重新领取。删除、未发表或不存在的文章不会被计数任务重新创建到搜索索引中。
 
-部署前应用 `python-agent/migrations/013_article_view_sync.sql`。本地可使用 `scripts/apply-view-sync-migration.py`，仅应用该迁移并检查重复执行。
+部署前应用 `services/python-agent/migrations/013_article_view_sync.sql`。本地可使用 `scripts/migrations/apply-view-sync-migration.py`，仅应用该迁移并检查重复执行。
 
 ## 验证
 
 - `ArticlePreferenceTests`、`RecommendationTests`、`ArticleReadTests`、`ArticleViewSyncTests` 覆盖关注领域、权限参数、阅读去重与租约确认。
-- `scripts/recommendation-access-sync-check.py` 使用隔离的临时用户和文章验证真实 Java HTTP、MySQL 和 ES：关注领域冷启动、删除生效、访问角色、筛选分页、20 路重复阅读、ES 缺失重试及恢复追平。脚本在结束时清理自身测试数据。
-- `scripts/recommendation-reading-check.py` 回归既有阅读计数与行为推荐规则。
+- `scripts/checks/recommendation-access-sync-check.py` 使用隔离的临时用户和文章验证真实 Java HTTP、MySQL 和 ES：关注领域冷启动、删除生效、访问角色、筛选分页、20 路重复阅读、ES 缺失重试及恢复追平。脚本在结束时清理自身测试数据。
+- `scripts/checks/recommendation-reading-check.py` 回归既有阅读计数与行为推荐规则。
 
 本轮新增集成验证 22 项全部通过，相关 Java 测试 31 项全部通过，前端构建成功。报告位于 `logs/evaluation/recommendation-access-sync-20261005-201054.json`。

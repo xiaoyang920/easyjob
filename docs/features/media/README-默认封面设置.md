@@ -5,13 +5,13 @@
 ### 1. 创建图片目录
 在项目中创建图片目录：
 ```
-src/main/resources/static/images/
+services/blog-service/src/main/resources/static/images/
 ```
 
 ### 2. 保存默认封面图片
 将你提供的山水画图片保存为：
 ```
-src/main/resources/static/images/default-cover.jpg
+services/blog-service/src/main/resources/static/images/default-cover.jpg
 ```
 
 ### 3. 图片要求

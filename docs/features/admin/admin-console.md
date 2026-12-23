@@ -26,17 +26,17 @@
 
 ## 数据库与验证
 
-新增迁移 `python-agent/migrations/011_admin_console.sql` 创建 `admin_operation_log` 表。通过已有迁移入口执行，保留原有数据：
+新增迁移 `services/python-agent/migrations/011_admin_console.sql` 创建 `admin_operation_log` 表。通过已有迁移入口执行，保留原有数据：
 
 ```powershell
 cd python-agent
 .venv\Scripts\python.exe -m app.migrate
 ```
 
-真实接口专项检查位于 `scripts/admin-console-check.py`，使用临时用户、分类和文章，结束后按测试标识清理，并在 `logs/evaluation` 保存 JSON 报告：
+真实接口专项检查位于 `scripts/checks/admin-console-check.py`，使用临时用户、分类和文章，结束后按测试标识清理，并在 `logs/evaluation` 保存 JSON 报告：
 
 ```powershell
-python-agent\.venv\Scripts\python.exe scripts/admin-console-check.py
+services\python-agent\.venv\Scripts\python.exe scripts/checks/admin-console-check.py
 ```
 
 该脚本需要本地 Java、MySQL 与 Elasticsearch 已启动，覆盖访问权限、分页筛选、敏感字段缺省、阅读等级、下架恢复、作者计数、过期操作、事务审计和 10 路并发下架。`--preview` 会等待浏览器检查完成后再清理临时数据。

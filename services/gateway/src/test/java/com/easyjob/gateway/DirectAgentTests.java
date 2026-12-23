@@ -71,20 +71,22 @@ class DirectAgentTests {
             }).block(Duration.ofSeconds(10));
             String bearer = java.util.Base64.getUrlEncoder().withoutPadding()
                     .encodeToString(access.getBytes(StandardCharsets.US_ASCII));
-            MockServerWebExchange socket = MockServerWebExchange.from(MockServerHttpRequest.get("/ws/article")
-                    .header("Upgrade", "websocket")
-                    .header("Sec-WebSocket-Protocol", "easyjob-v1", "easyjob-bearer." + bearer));
-            filter.filter(socket, next -> {
-                ServerHttpRequest request = next.getRequest();
-                assertEquals("easyjob-v1", request.getHeaders().getFirst("Sec-WebSocket-Protocol"));
-                assertNull(request.getHeaders().getFirst("Authorization"));
-                NimbusJwtDecoder blog = IdentityTokens.decoder(gatewayKey.toPublicJWK(),
-                        "easyjob-gateway", "easyjob-blog", IdentityTokens.INTERNAL);
-                assertEquals("7", IdentityTokens.forRequest(blog, request.getHeaders().getFirst(IdentityTokens.HEADER),
-                        "GET", "/ws/article").userId());
-                return Mono.empty();
-            }).block(Duration.ofSeconds(10));
-            assertEquals(2,checks.get());
+            for (String path : List.of("/ws/article", "/ws/draft")) {
+                MockServerWebExchange socket = MockServerWebExchange.from(MockServerHttpRequest.get(path)
+                        .header("Upgrade", "websocket")
+                        .header("Sec-WebSocket-Protocol", "easyjob-v1", "easyjob-bearer." + bearer));
+                filter.filter(socket, next -> {
+                    ServerHttpRequest request = next.getRequest();
+                    assertEquals("easyjob-v1", request.getHeaders().getFirst("Sec-WebSocket-Protocol"));
+                    assertNull(request.getHeaders().getFirst("Authorization"));
+                    NimbusJwtDecoder blog = IdentityTokens.decoder(gatewayKey.toPublicJWK(),
+                            "easyjob-gateway", "easyjob-blog", IdentityTokens.INTERNAL);
+                    assertEquals("7", IdentityTokens.forRequest(blog, request.getHeaders().getFirst(IdentityTokens.HEADER),
+                            "GET", path).userId());
+                    return Mono.empty();
+                }).block(Duration.ofSeconds(10));
+            }
+            assertEquals(3,checks.get());
         } finally {server.stop(0);}
     }
 

@@ -21,7 +21,7 @@
 ## 三、目录结构
 
 ```
-python-agent/app/skills/
+services/python-agent/app/skills/
 ├── registry.py              # Skill 注册中心
 └── definitions/             # Skill 定义文件（md 格式）
     ├── spring_boot.md
@@ -64,7 +64,7 @@ required_tools: [search_articles, search_articles_by_knn, web_search]
 ## 五、SkillRegistry 实现
 
 ```python
-# python-agent/app/skills/registry.py
+# services/python-agent/app/skills/registry.py
 
 import os
 import logging
@@ -366,7 +366,7 @@ pyyaml>=6.0,<7.0
 当前设计是简化版（单个 md 文件），将来 Skill 复杂度增加时，可以升级为目录结构：
 
 ```
-python-agent/app/skills/definitions/
+services/python-agent/app/skills/definitions/
 └── spring_boot/                    # 每个 Skill 是一个目录
     ├── SKILL.md                    # 核心知识文档（注入 System Prompt）
     ├── scripts/                    # 自动化脚本（Hooks 触发执行）

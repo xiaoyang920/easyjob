@@ -15,7 +15,7 @@ CREATE TABLE user_tag_preference (
 
 ## 二、实体类
 
-**文件**：`src/main/java/com/easyjob/entity/UserTagPreference.java`
+**文件**：`services/blog-service/src/main/java/com/easyjob/entity/UserTagPreference.java`
 
 ```java
 package com.easyjob.entity;
@@ -36,7 +36,7 @@ public class UserTagPreference {
 
 ## 三、Mapper
 
-**文件**：`src/main/java/com/easyjob/mapper/UserTagPreferenceMapper.java`
+**文件**：`services/blog-service/src/main/java/com/easyjob/mapper/UserTagPreferenceMapper.java`
 
 ```java
 package com.easyjob.mapper;
@@ -63,7 +63,7 @@ public interface UserTagPreferenceMapper extends BaseMapper<UserTagPreference> {
 }
 ```
 
-**文件**：`src/main/resources/mapper/UserTagPreferenceMapper.xml`
+**文件**：`services/blog-service/src/main/resources/mapper/UserTagPreferenceMapper.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -109,7 +109,7 @@ public interface UserTagPreferenceMapper extends BaseMapper<UserTagPreference> {
 
 ## 四、定时任务（每天凌晨 2 点刷新偏好分）
 
-**文件**：`src/main/java/com/easyjob/task/PreferenceRefreshTask.java`
+**文件**：`services/blog-service/src/main/java/com/easyjob/task/PreferenceRefreshTask.java`
 
 ```java
 package com.easyjob.task;
@@ -144,7 +144,7 @@ public class PreferenceRefreshTask {
 
 ## 五、推荐 Service
 
-**文件**：`src/main/java/com/easyjob/service/RecommendService.java`
+**文件**：`services/blog-service/src/main/java/com/easyjob/service/RecommendService.java`
 
 ```java
 package com.easyjob.service;
@@ -157,7 +157,7 @@ public interface RecommendService {
 }
 ```
 
-**文件**：`src/main/java/com/easyjob/service/impl/RecommendServiceImpl.java`
+**文件**：`services/blog-service/src/main/java/com/easyjob/service/impl/RecommendServiceImpl.java`
 
 ```java
 package com.easyjob.service.impl;
@@ -217,7 +217,7 @@ public class RecommendServiceImpl implements RecommendService {
 
 ## 六、ArticleMapper 新增方法
 
-**文件**：`src/main/java/com/easyjob/mapper/ArticleMapper.java` 新增
+**文件**：`services/blog-service/src/main/java/com/easyjob/mapper/ArticleMapper.java` 新增
 
 ```java
 /**
@@ -243,7 +243,7 @@ List<ArticleListVO> selectHotArticlesExclude(
 );
 ```
 
-**文件**：`src/main/resources/mapper/ArticleMapper.xml` 新增
+**文件**：`services/blog-service/src/main/resources/mapper/ArticleMapper.xml` 新增
 
 ```xml
 <!-- 根据偏好标签推荐文章 -->
@@ -330,7 +330,7 @@ List<ArticleListVO> selectHotArticlesExclude(
 
 ## 七、Controller
 
-**文件**：`src/main/java/com/easyjob/controller/ArticleController.java` 新增
+**文件**：`services/blog-service/src/main/java/com/easyjob/controller/ArticleController.java` 新增
 
 ```java
 @Autowired

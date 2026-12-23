@@ -141,7 +141,9 @@ def _build_graph(*, review_chat=False) -> StateGraph:
     graph.add_conditional_edges(START, main_node_for, ['main_agent', 'native_main_node', 'native_browser_node'])
     graph.add_conditional_edges('native_main_node', after_native_main)
     graph.add_conditional_edges('native_browser_node', after_native_browser)
-    graph.add_edge('native_execute_tools', 'native_main_node')
+    graph.add_conditional_edges('native_execute_tools',
+        lambda state: 'native_execute_write' if state.get('native_write_batch') else 'native_main_node',
+        ['native_execute_write', 'native_main_node'])
     graph.add_edge('native_execute_write', 'final_gate')
     graph.add_edge('native_answer_node', 'final_gate')
     graph.add_conditional_edges("main_agent", after_main)

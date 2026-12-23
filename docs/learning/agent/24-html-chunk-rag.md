@@ -52,7 +52,7 @@ Python：Query Rewrite → 同索引 KNN / BM25 → chunk_id RRF → MySQL 校�
 显式启动 Java 的单次重建：
 
 ```powershell
-java -jar target/easyjob-0.0.1-SNAPSHOT.jar --rag.reindex.enabled=true
+java -jar services/blog-service/target/easyjob-0.0.1-SNAPSHOT.jar --rag.reindex.enabled=true
 ```
 
 使用实际构建产物和原有运行配置。也可以临时设置 Spring 环境变量 `RAG_REINDEX_ENABLED=true`。重建按 article_id 升序每页读取 100 篇公开文章，逐篇读取最新源；失败时停止并报告，重新启动会从头幂等重建。完成后关闭此配置，后续发布/编辑由原有队列更新。Java/Python 应同时发布，正文更新期间可能出现暂时无可用证据。

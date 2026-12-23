@@ -149,15 +149,15 @@ temp/context-next-long-recovery-20261025-1：第一进程创建独立会话，�
 ```powershell
 $env:PYTHONPATH='python-agent'
 $env:PYTHONUTF8='1'
-.\python-agent\.venv\Scripts\python.exe -m evaluation.context_build_perf --output temp/build-new --repeats 30
-.\python-agent\.venv\Scripts\python.exe -m evaluation.context_live --phase prefetch --output temp/prefetch-new
-.\python-agent\.venv\Scripts\python.exe -m evaluation.context_locator_live --output temp/locator-new
-.\python-agent\.venv\Scripts\python.exe -m evaluation.token_calibration_live --output temp/calibration-new
-.\python-agent\.venv\Scripts\python.exe -m evaluation.result_checkpoint_stages_live --phase seed --output temp/stages-new
-.\python-agent\.venv\Scripts\python.exe -m evaluation.result_checkpoint_stages_live --phase resume --output temp/stages-new
-.\python-agent\.venv\Scripts\python.exe -m evaluation.context_extended_live --phase seed --output temp/long-new
-.\python-agent\.venv\Scripts\python.exe -m evaluation.context_extended_live --phase resume --output temp/long-new
-.\python-agent\.venv\Scripts\python.exe -m evaluation.context_extended_live --phase http --output temp/http-extended-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.context_build_perf --output temp/build-new --repeats 30
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.context_live --phase prefetch --output temp/prefetch-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.context_locator_live --output temp/locator-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.token_calibration_live --output temp/calibration-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.result_checkpoint_stages_live --phase seed --output temp/stages-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.result_checkpoint_stages_live --phase resume --output temp/stages-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.context_extended_live --phase seed --output temp/long-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.context_extended_live --phase resume --output temp/long-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.context_extended_live --phase http --output temp/http-extended-new
 ```
 
 模型与 HTTP 评测调用真实供应商，创建独立测试身份；请勿对现有业务身份注入故障。内存采样需重新记录当前 Agent 进程 ID，缺少有效 ID 时明确显示不可用。

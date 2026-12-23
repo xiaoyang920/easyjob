@@ -2,7 +2,7 @@
 
 > 2026-10-01 实现更新：已落地 HTML DOM 分块、`article_vectors` 同粒度 BM25/KNN、版本化 chunk_id RRF、MySQL 块版本校验和完整块上下文。当前代码与重建步骤以 [24-html-chunk-rag.md](24-html-chunk-rag.md) 为准。下文的双索引兼容、固定长度切块和 Parent/CRAG 等 Phase 描述保留为历史方案，不代表当前全部实现状态。
 
-> 面向 `python-agent/app/graph/nodes/search_worker.py` + `python-agent/app/services/query_rewrite.py` + `python-agent/app/services/reranker.py` 的一揽子优化，按"**落地新技术、不造轮子、对论文有亮点**"排序。
+> 面向 `services/python-agent/app/graph/nodes/search_worker.py` + `services/python-agent/app/services/query_rewrite.py` + `services/python-agent/app/services/reranker.py` 的一揽子优化，按"**落地新技术、不造轮子、对论文有亮点**"排序。
 
 > 2026-05-14 修订说明：本文档已按当前代码重新校准。当前线上入口是 Java `AgentService` 转发到 Python Agent；RAG 主流程在 `python-agent`，文章向量索引仍由 Java 侧 `ArticleVectorListener` / `DocumentChunkService` 写入。因此所有检索优化必须同时考虑 **Python 查询侧** 和 **Java 建索引侧** 的字段一致性。
 
@@ -38,7 +38,7 @@ run_tool_agent            │ LLM + tools（平台内搜索 + web_search）
 - `article_vectors` 索引由 Java 侧构建，当前字段主要是 `chunk_id/article_id/user_id/title/chunk_content/chunk_index/content_vector/source_type/create_time/tags/like_count/collect_count`。
 - 文档中涉及 `category_id/publish_time/heading_path/parent_chunks` 的功能，必须先改 Java 入库实体、mapping 和历史重建任务，否则 Python 查询侧 filter 会查不到字段。`category_id/user_id` 不能由 LLM 直接生成，必须由后端查库解析。
 - 当前 Python 粗检索是双索引：KNN 查 `article_vectors`，关键词查 `article`。因此 Phase 1 优先做**手写 RRF 融合双索引结果**；ES 原生 RRF 只能作为后续优化或在 BM25 也迁到 `article_vectors` 后启用。
-- 当前 SSE 事件在 `python-agent/app/main.py` 统一下发，`search_worker` 不能直接 `yield`。Citation 应先写入 graph state，再由 `main.py` 像 `__ARTICLES__` 一样发送 `__CITATIONS__`。
+- 当前 SSE 事件在 `services/python-agent/app/main.py` 统一下发，`search_worker` 不能直接 `yield`。Citation 应先写入 graph state，再由 `main.py` 像 `__ARTICLES__` 一样发送 `__CITATIONS__`。
 
 ### 0.2 已经做对的事
 
@@ -134,7 +134,7 @@ main.py 透传 __CITATIONS__      │ 前端把 [i] 渲染成可跳转卡片
 ### 1.1.1 Schema 变更
 
 ```python
-# python-agent/app/services/query_rewrite.py
+# services/python-agent/app/services/query_rewrite.py
 
 from typing import Optional, Literal
 from pydantic import BaseModel, Field
@@ -223,10 +223,10 @@ Q: "RAG 是什么"
 
 ### 1.1.3 FilterResolver：自然语言 filter → 数据库 ID
 
-`query_rewrite` 输出的 `category_names/author_name` 不能直接下推 ES，需要先解析。这里的 `FilterResolver` 不是“神秘外部依赖”，就是一个同文件内的私有 helper 集合，`__init__` 只负责拿到 `python-agent/app/clients/mysql_client.py` 导出的 `db` 单例：
+`query_rewrite` 输出的 `category_names/author_name` 不能直接下推 ES，需要先解析。这里的 `FilterResolver` 不是“神秘外部依赖”，就是一个同文件内的私有 helper 集合，`__init__` 只负责拿到 `services/python-agent/app/clients/mysql_client.py` 导出的 `db` 单例：
 
 ```python
-# python-agent/app/services/filter_resolver.py
+# services/python-agent/app/services/filter_resolver.py
 from app.clients.mysql_client import db
 from app.services.query_rewrite import QueryFilters, ResolvedFilters
 
@@ -421,7 +421,7 @@ candidates = await retrieval_service_instance.hybrid_search(
 把 `search_worker.py` 里的 `execute_coarse_retrieval()` 抽出来，单独成服务，后续 CRAG / Eval 都用它。
 
 ```python
-# python-agent/app/services/retrieval_service.py
+# services/python-agent/app/services/retrieval_service.py
 from datetime import datetime, timedelta
 
 from app.clients.es_client import EsVectorStore, EsComponent
@@ -558,7 +558,7 @@ class RetrievalService:
 这一段不是重写整个 `search_worker_node`。现有逻辑里的取消检查、反思反馈、skill 动态拼接、日志、卡片回查、tool agent 调用都要保留；只把“`execute_coarse_retrieval()` 粗检索 + `build_rag_context()`”替换成“filter resolve + RRF retrieval + citation context”。
 
 ```python
-# python-agent/app/graph/nodes/search_worker.py
+# services/python-agent/app/graph/nodes/search_worker.py
 from datetime import datetime
 
 from app.config import settings
@@ -716,7 +716,7 @@ main.py SSE 事件：
 ### 1.3.2 CitationBuilder
 
 ```python
-# python-agent/app/services/citation_builder.py
+# services/python-agent/app/services/citation_builder.py
 from dataclasses import dataclass
 
 
@@ -790,7 +790,7 @@ SEARCH_SYSTEM_PROMPT = """你是一个信息检索助手。
 
 是的，这里要给 `AgentState` 新增字段。`search_worker` 不直接 `yield` SSE，而是像 `article_cards` 一样把 citations 返回到 graph state，最后由 `main.py` 统一下发。
 
-先改 `python-agent/app/graph/state.py`：
+先改 `services/python-agent/app/graph/state.py`：
 
 ```python
 class AgentState(TypedDict):
@@ -825,7 +825,7 @@ initial_state: AgentState = {
 然后 `search_worker` 返回 citations：
 
 ```python
-# python-agent/app/graph/nodes/search_worker.py
+# services/python-agent/app/graph/nodes/search_worker.py
 citations, rag_context = citation_builder_instance.build(ranked)
 
 return {
@@ -838,7 +838,7 @@ return {
 }
 ```
 
-然后在 `python-agent/app/main.py` 的 `/chat/stream` 末尾，和 `__ARTICLES__` 同一层读取最终 state 并下发：
+然后在 `services/python-agent/app/main.py` 的 `/chat/stream` 末尾，和 `__ARTICLES__` 同一层读取最终 state 并下发：
 
 ```python
 final_state = await graph.aget_state(config)
@@ -970,7 +970,7 @@ List<Chunk> semanticChunk(String markdown) {
 ### 2.2.2 实现
 
 ```python
-# python-agent/app/services/parent_expander.py
+# services/python-agent/app/services/parent_expander.py
 from app.clients.es_client import EsVectorStore
 
 
@@ -1046,7 +1046,7 @@ citations, rag_context = citation_builder_instance.build(ranked)
 这样 CRAG 是“低置信度纠偏”，不是每次请求的固定成本。
 
 ```python
-# python-agent/app/services/crag_grader.py
+# services/python-agent/app/services/crag_grader.py
 import asyncio
 from langchain_core.messages import SystemMessage, HumanMessage
 from pydantic import BaseModel, Field
@@ -1129,7 +1129,7 @@ if need_web or need_web_search:
 ## 3.2 检索结果缓存
 
 ```python
-# python-agent/app/services/retrieval_service.py
+# services/python-agent/app/services/retrieval_service.py
 import hashlib
 import json
 from app.clients.es_client import EsVectorStore, EsComponent
@@ -1178,7 +1178,7 @@ class RetrievalService:
 
 ### 3.3.1 数据集
 
-在 `python-agent/eval/` 下建 `dataset.jsonl`：
+在 `services/python-agent/eval/` 下建 `dataset.jsonl`：
 
 ```json
 {"query":"Spring Boot 怎么配置数据源","expected_article_ids":["xxx","yyy"],"expected_keywords":["DataSource","application.yml"]}
@@ -1202,7 +1202,7 @@ class RetrievalService:
 ### 3.3.3 脚手架
 
 ```python
-# python-agent/eval/run_eval.py
+# services/python-agent/eval/run_eval.py
 import asyncio, json
 from datasets import Dataset
 from ragas import evaluate

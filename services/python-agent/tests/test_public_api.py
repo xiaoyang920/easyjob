@@ -242,6 +242,19 @@ class PublicApiTests(unittest.TestCase):
         self.assertEqual(422, self.call('POST', path, json={**body, 'action': 'rewrite'}).status_code)
         self.application.chat_resume.assert_awaited_once()
 
+    def test_batch_approval_only_forwards_item_decisions(self):
+        self.application.chat_resume = AsyncMock(return_value={'reply': 'ok'})
+        path = '/api/agent/chat/resume'
+        decisions = {'a'*64: 'approve', 'b'*64: 'reject'}
+        body = {'conversationId': str(BIG), 'runId': RUN, 'approvalId': 'f'*64, 'action': 'decide',
+                'decisions': decisions}
+        self.assertEqual(200, self.call('POST', path, json=body).status_code)
+        self.assertEqual(decisions, self.application.chat_resume.call_args.args[0].decisions)
+        for changes in ({'action': 'approve'}, {'decisions': {}}, {'decisions': {'a'*64: 'yes'}},
+                        {'arguments': {'title': 'changed'}}, {'approvalId': None, 'draftHash': 'b'*64}):
+            self.assertEqual(422, self.call('POST', path, json=body | changes).status_code)
+        self.application.chat_resume.assert_awaited_once()
+
     def test_metadata_filters_private_fields_and_preserves_large_ids(self):
         row = {'conversationId':BIG,'userId':7,'title':'标题','summary':'private summary','contextHash':'private'}
         self.application.list_conversations = AsyncMock(return_value={'data':[row]})

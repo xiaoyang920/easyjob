@@ -175,6 +175,7 @@ class ResumeRequest(BaseModel):
     run_id: UUID
     draft_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     approval_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    decisions: dict[str, Literal['approve', 'reject']] | None = Field(default=None, min_length=1, max_length=8)
     edited_draft: EditedDraft | None = None
 
 
@@ -541,7 +542,7 @@ async def chat_resume(request: ResumeRequest, principal: Principal = Depends(req
     conv_id, config = await _prepare_resume(request, graph)
     return await _invoke_admitted(graph, Command(resume={"action": request.action, "runId": str(request.run_id),
                                                "draftHash": request.draft_hash,
-                                               "approvalId": request.approval_id,
+                                               "approvalId": request.approval_id, "decisions": request.decisions,
                                                "editedDraft": request.edited_draft.model_dump() if request.edited_draft else None}), conv_id, request.user_id, config)
 
 
@@ -552,7 +553,7 @@ async def chat_resume_stream(request: ResumeRequest, principal: Principal = Depe
     conv_id, config = await _prepare_resume(request, graph)
     return _stream(graph, Command(resume={"action": request.action, "runId": str(request.run_id),
                                         "draftHash": request.draft_hash,
-                                        "approvalId": request.approval_id,
+                                        "approvalId": request.approval_id, "decisions": request.decisions,
                                         "editedDraft": request.edited_draft.model_dump() if request.edited_draft else None}), conv_id, request.user_id, config)
 
 

@@ -37,4 +37,4 @@
 
 报告：logs/evaluation/memory-regression-20261004-v2/summary.json、logs/evaluation/memory-edges-20261004-v2/summary.json、logs/optimization-20261004-storage-final.txt、logs/optimization-20261004-retrieval-v2.txt、logs/optimization-20261004-unit.txt。
 
-复现：仓库根目录运行 python-agent/.venv/Scripts/python.exe scripts/optimization-check.py 和 scripts/retrieval-degradation-check.py；在 python-agent 目录运行 python -m evaluation.scenarios live --cases evaluation/datasets/memory.edges.jsonl --concurrency 2 --allow-writes --fail-on-contract --output <新目录>。模型专项需要有效模型配置和本地运行服务，会产生模型调用。
+复现：仓库根目录运行 python-agent/.venv/Scripts/python.exe scripts/checks/optimization-check.py 和 scripts/checks/retrieval-degradation-check.py；在 python-agent 目录运行 python -m evaluation.scenarios live --cases evaluation/datasets/memory.edges.jsonl --concurrency 2 --allow-writes --fail-on-contract --output <新目录>。模型专项需要有效模型配置和本地运行服务，会产生模型调用。

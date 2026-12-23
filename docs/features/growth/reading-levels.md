@@ -1,6 +1,6 @@
 # 阅读等级与文章访问控制
 
-当前实现按累计有效阅读时间升级，不做等级衰减。数据库迁移为 `python-agent/migrations/010_reading_levels.sql`，通过 `python -m app.migrate` 执行；迁移已经在本地执行。
+当前实现按累计有效阅读时间升级，不做等级衰减。数据库迁移为 `services/python-agent/migrations/010_reading_levels.sql`，通过 `python -m app.migrate` 执行；迁移已经在本地执行。
 
 ## 使用方法
 
@@ -83,10 +83,10 @@ Python 在文章来源加载、召回候选回查和最终引用版本校验三�
 
 新增计时边界、等级不降级、权限脱敏等测试。当前 Java 96 项、前端 51 项、Python 374 项测试通过，前端类型检查及生产构建通过。Java 测试未运行需要完整应用环境的 EasyjobApplicationTests。
 
-真实接口脚本为 `scripts/reading-level-check.py`，执行：
+真实接口脚本为 `scripts/checks/reading-level-check.py`，执行：
 
 ```
-python-agent\.venv\Scripts\python.exe scripts/reading-level-check.py
+services\python-agent\.venv\Scripts\python.exe scripts/checks/reading-level-check.py
 ```
 
 脚本创建独立账号和文章，运行 30 项真实 HTTP/MySQL 检查，结束后删除样例数据和相应 ES 索引文档。通过修改样例会话的最后心跳时间模拟间隔，不等待几十小时，也不改真实用户时间。覆盖 10 个并发相同心跳只累计一次、暂停/断线、跨用户和跨标签页、升级解锁、缓存门槛变化及 AI 候选权限过滤。实测报告为 `logs/evaluation/reading-level-20261005-115719.json`。

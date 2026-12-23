@@ -70,9 +70,19 @@ public class ArticleRevisionService {
             a.put("latest_revision_id",0L);a.put("published_revision_id",0L);
         }
         if(number(a,"user_id")!=owner)throw new BusinessException(404,"文章不存在");
+        if(!heads.isEmpty() && heads.getFirst().get("collab_session_id")!=null)
+            a.put("collab_session_id",heads.getFirst().get("collab_session_id"));
         a.put("has_info",!rows.isEmpty());
         if(!heads.isEmpty() && !a.containsKey("required_level"))a.put("required_level",heads.getFirst().get("required_level"));
         if(!heads.isEmpty())a.put("latest_revision_id",number(heads.getFirst(),"revision_id"));
+        return a;
+    }
+    // The current revision row is already locked by article(). Protect old
+    // tabs and agent writes even when new collaboration sessions are disabled.
+    private Map<String,Object> writable(long aid, Long uid) {
+        var a = article(aid, uid, false);
+        if (a.get("collab_session_id") != null)
+            throw new BusinessException(409, "草稿正在协同编辑，请从草稿箱重新打开");
         return a;
     }
     private Map<String,Object> revision(long rid) {
@@ -213,7 +223,7 @@ public class ArticleRevisionService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){@Override public void afterCommit(){redis.deleteArticleDetail(aid);redis.deleteUserSpaceVO(uid);}});
     }
     @Transactional public Map<String,Object> save(Long uid,long aid,ArticleCreateDTO dto) {
-        Map<String, Object> a=article(aid,uid,false);expected(a,dto.getExpectedRevisionId());
+        Map<String, Object> a=writable(aid,uid);expected(a,dto.getExpectedRevisionId());
         if(number(a,"status")==2)throw new BusinessException(409,"下架文章不能编辑，请联系管理员");
         boolean submitting=Integer.valueOf(1).equals(dto.getStatus());Map<String, Object> p=payload(dto,submitting);
         if(number(a,"latest_revision_id")!=0) {
@@ -250,7 +260,7 @@ public class ArticleRevisionService {
     }
     @Transactional public Map<String,Object> submit(Long uid,long aid,String expected) {return submit(uid,aid,expected,null);}
     @Transactional public Map<String,Object> submit(Long uid,long aid,String expected,Long lockVersion) {
-        Map<String, Object> a=article(aid,uid,false);expected(a,expected);
+        Map<String, Object> a=writable(aid,uid);expected(a,expected);
         if(number(a,"status")==2)throw new BusinessException(409,"下架文章不能提交审核");
         snapshotLegacy(a);Map<String, Object> head=revision(number(a,"latest_revision_id"));
         if(number(head,"state")==PENDING)return metadata(head);
@@ -272,7 +282,7 @@ public class ArticleRevisionService {
         store.withdrawRevision(rid);log(a,rid,uid,"withdraw","");
     }
     @Transactional public void discard(Long uid,long aid,long rid) {
-        Map<String, Object> a=article(aid,uid,false);Map<String, Object> r=revision(rid);
+        Map<String, Object> a=writable(aid,uid);Map<String, Object> r=revision(rid);
         if(number(a,"published_revision_id")==0 || number(a,"latest_revision_id")!=rid || number(r,"article_id")!=aid || !List.of(0L,3L,4L).contains(number(r,"state")))
             throw new BusinessException(409,"只能丢弃未提交的修改版本");
         store.supersedeRevision(rid);
@@ -281,7 +291,7 @@ public class ArticleRevisionService {
         store.restorePublishedHead(aid);log(a,rid,uid,"discard","");
     }
     @Transactional public void delete(Long uid,long aid) {
-        Map<String, Object> a=article(aid,uid,false);
+        Map<String, Object> a=writable(aid,uid);
         if(number(a,"latest_revision_id")!=0)log(a,number(a,"latest_revision_id"),uid,"delete","");
         tags.removeArticleTags(aid);
         store.deleteRevisions(aid);
@@ -301,6 +311,7 @@ public class ArticleRevisionService {
         Map<String, Object> a=article(aid,uid,false);if(number(a,"status")==2)throw new BusinessException(409,"文章已下架，暂时无法编辑");
         ArticleDetailVO detail=articles.selectArticleAndUser(aid);
         if(detail==null){detail=new ArticleDetailVO();detail.setArticleId(Long.toString(aid));detail.setUserId(Long.toString(number(a,"user_id")));detail.setStatus(0);}
+        detail.setCollabSessionId((String)a.get("collab_session_id"));
         detail.setTags(tags.getTagsByArticleId(aid));detail.setLockVersion(0L);
         long head=number(a,"latest_revision_id");detail.setRevisionId(Long.toString(head));detail.setHasPublishedVersion(number(a,"status")==1);
         detail.setRevisionState(DRAFT);detail.setReviewReason("");

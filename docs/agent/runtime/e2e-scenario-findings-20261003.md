@@ -2,7 +2,7 @@
 
 ## 测试范围
 
-新增 `python-agent/evaluation/scenarios.py` 和冻结场景集 `e2e.scenarios.jsonl`。
+新增 `services/python-agent/evaluation/scenarios.py` 和冻结场景集 `e2e.scenarios.jsonl`。
 136个合成场景、183轮用户提问，覆盖13类：回答、检索、追问、记忆、审批修改、委派、歧义、无结果、安全、文章关联、联网、SSE、长输入。
 每个场景创建独立普通用户账号；同场景延续会话，跨会话记忆步骤显式新建会话。
 文章标签来自24篇预先编写的固定合成语料，测试前检查内容hash、公开状态和归属。
@@ -57,7 +57,7 @@
 复核命令（仓库根目录，不调用模型）：
 
 ```powershell
-.\python-agent\.venv\Scripts\python.exe scripts/run-concurrency-check.py --requests 200 --concurrency 10 --reproduce-old
+.\services\python-agent\.venv\Scripts\python.exe scripts/checks/run-concurrency-check.py --requests 200 --concurrency 10 --reproduce-old
 ```
 
 ### 2. 旧版本审批冲突在Java层变成500业务错误码

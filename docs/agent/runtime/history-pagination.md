@@ -15,4 +15,4 @@ DOM 使用稳定的 `itemId`；提问用字符串 `messageId` 定位，避免 Sn
 
 不带 `limit` 的原消息接口保留兼容；新的聊天页面使用分页。此处调整页面历史展示，LLM 上下文仍由原有 Token 预算与增量摘要策略管理。
 
-验证：`frontend/tests-e2e/history-pagination.spec.ts` 覆盖 100 轮会话、全部刻度、悬浮预览、定位与滚动锚点、生成中翻页；`scripts/agent-history-page-check.py` 使用隔离本地数据验证真实 MySQL → Python → Java HTTP 链路、权限和失败运行投影，结束清理测试记录，不调用模型。
+验证：`frontend/tests-e2e/history-pagination.spec.ts` 覆盖 100 轮会话、全部刻度、悬浮预览、定位与滚动锚点、生成中翻页；`scripts/checks/agent-history-page-check.py` 使用隔离本地数据验证真实 MySQL → Python → Java HTTP 链路、权限和失败运行投影，结束清理测试记录，不调用模型。

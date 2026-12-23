@@ -15,7 +15,7 @@
 用户通过 AI 对话生成文章后，直接保存为平台草稿，不用手动复制粘贴。
 
 ```python
-# python-agent/app/tools/article_tool.py 新增
+# services/python-agent/app/tools/article_tool.py 新增
 
 @tool
 async def create_draft_article(title: str, content: str, tags: str = "") -> str:
@@ -54,7 +54,7 @@ async def create_draft_article(title: str, content: str, tags: str = "") -> str:
 ### 改动 1：AgentState 新增字段
 
 ```python
-# python-agent/app/graph/state.py
+# services/python-agent/app/graph/state.py
 class AgentState(TypedDict):
     user_id: int  # 新增：当前用户 ID，从请求参数传入
     # ... 其他字段不变
@@ -93,7 +93,7 @@ system_prompt += f"\n\n【当前用户信息】用户ID: {state['user_id']}"
 **方式 B：全局 contextvars（更优雅）**
 
 ```python
-# python-agent/app/utils/context.py
+# services/python-agent/app/utils/context.py
 from contextvars import ContextVar
 current_user_id: ContextVar[int] = ContextVar("current_user_id", default=0)
 
@@ -250,7 +250,7 @@ async def get_article_comments(article_id: int, limit: int = 20) -> str:
 ## 三、注册到 ToolRegistry
 
 ```python
-# python-agent/app/services/tool_registry.py
+# services/python-agent/app/services/tool_registry.py
 
 from app.tools.article_tool import (
     search_articles, search_articles_by_knn,

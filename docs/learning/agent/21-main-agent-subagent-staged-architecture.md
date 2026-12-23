@@ -1,7 +1,7 @@
 # Main Agent + Subagent 阶段化执行架构
 
 > 文档性质：Agent 架构演进方案与面试说明。  
-> 当前状态（2026-10-01）：**Main 动态动作循环与按需 Subagent 已接入真实入口，离线验证通过，真实部署验收待完成**。入口见 `python-agent/app/graph/builder.py`，逐轮决策见 `main_agent.py`，动作执行与依赖就绪调度见 `action_runtime.py`，依赖校验见 `staged_plan.py`，隔离、引用和 fencing 见 `staged_runtime.py`；部署与已知缺口见 `docs/archive/setup/STAGED_SETUP.md`。当前任务合同与权限边界以 [任务、执行者与能力边界](22-task-execution-boundaries.md) 为准：`subagent` 仅用于委派请求，草稿使用 `draft_request`，内部任务与结果使用 `kind+actor`，有效能力由服务端政策生成。后文旧架构章节作为历史设计，不能当作当前入口状态，也不能照用旧类名、角色授权或阶段屏障。  
+> 当前状态（2026-10-01）：**Main 动态动作循环与按需 Subagent 已接入真实入口，离线验证通过，真实部署验收待完成**。入口见 `services/python-agent/app/graph/builder.py`，逐轮决策见 `main_agent.py`，动作执行与依赖就绪调度见 `action_runtime.py`，依赖校验见 `staged_plan.py`，隔离、引用和 fencing 见 `staged_runtime.py`；部署与已知缺口见 `docs/archive/setup/STAGED_SETUP.md`。当前任务合同与权限边界以 [任务、执行者与能力边界](22-task-execution-boundaries.md) 为准：`subagent` 仅用于委派请求，草稿使用 `draft_request`，内部任务与结果使用 `kind+actor`，有效能力由服务端政策生成。后文旧架构章节作为历史设计，不能当作当前入口状态，也不能照用旧类名、角色授权或阶段屏障。  
 > 目标状态：Main Agent 默认执行；需要独立并行工作或专业上下文隔离时，才委派 Subagent。
 >
 > 本文档除阶段化调度外，还回答三个高频设计问题：
@@ -49,10 +49,10 @@ EasyJob 当前使用 Python FastAPI + LangGraph 作为 Agent 运行时，主要�
 
 当前主要代码：
 
-- `python-agent/app/graph/nodes/planner.py`
-- `python-agent/app/graph/nodes/dispatcher.py`
-- `python-agent/app/graph/state.py`
-- `python-agent/app/graph/builder.py`
+- `services/python-agent/app/graph/nodes/planner.py`
+- `services/python-agent/app/graph/nodes/dispatcher.py`
+- `services/python-agent/app/graph/state.py`
+- `services/python-agent/app/graph/builder.py`
 
 ## 二、当前架构
 
@@ -422,7 +422,7 @@ Superstep 6：StageBarrier 校验 Stage 1 并推进索引
 
 ### 9.1 计划模型与拓扑分层
 
-建议新增：`python-agent/app/graph/staged_plan.py`
+建议新增：`services/python-agent/app/graph/staged_plan.py`
 
 ```python
 from __future__ import annotations
@@ -607,7 +607,7 @@ draft           = 1
 ```
 ### 9.3 阶段化 State
 
-建议新增：`python-agent/app/graph/staged_state.py`
+建议新增：`services/python-agent/app/graph/staged_state.py`
 
 与当前 `list + add` 相比，任务结果使用 `task_id -> result` 字典更适合解析依赖，也能防止同一 Task 静默产生重复结果。
 
@@ -756,7 +756,7 @@ class StagedAgentState(TypedDict):
 
 ### 9.4 阶段化 Planner
 
-建议新增：`python-agent/app/graph/nodes/staged_planner.py`
+建议新增：`services/python-agent/app/graph/nodes/staged_planner.py`
 
 ```python
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -900,7 +900,7 @@ async def staged_planner_node(state: StagedAgentState) -> dict:
 - 面试时可以体现“模型做语义理解，代码保证执行正确性”的边界设计。
 ### 9.5 StageDispatcher：只分发当前阶段
 
-建议新增：`python-agent/app/graph/nodes/stage_executor.py`
+建议新增：`services/python-agent/app/graph/nodes/stage_executor.py`
 
 ```python
 from __future__ import annotations
@@ -1346,7 +1346,7 @@ def prepare_results_node(state: StagedAgentState) -> dict:
 
 ### 9.8 完整 LangGraph 构图
 
-建议新增：`python-agent/app/graph/staged_builder.py`
+建议新增：`services/python-agent/app/graph/staged_builder.py`
 
 ```python
 from langgraph.graph import END, START, StateGraph

@@ -62,6 +62,16 @@ const router = createRouter({
       component: () => import('@/views/EditArticle.vue')
     },
     {
+      path: '/collab/:session/join',
+      name: 'CollabInvite',
+      component: () => import('@/views/CollabInvite.vue')
+    },
+    {
+      path: '/collab/:session',
+      name: 'CollabDraft',
+      component: () => import('@/views/CollabDraft.vue')
+    },
+    {
       path: '/draft-box',
       name: 'DraftBox',
       component: () => import('@/views/DraftBox.vue')
@@ -113,7 +123,7 @@ const router = createRouter({
 // 路由守卫 - 需要登录的页面
 router.beforeEach((to, _from, next) => {
   const token = localStorage.getItem('token')
-  const needAuth = ['AccountSecurity', 'AdminConsole', 'CreateArticle', 'EditArticle', 'DraftBox', 'EditProfile', 'SpaceCustomization', 'FollowersFollowing', 'Chat', 'AiChat', 'MemoryManagement', 'AiPlugins', 'AiPluginCallback', 'Notifications']
+  const needAuth = ['AccountSecurity', 'AdminConsole', 'CreateArticle', 'EditArticle', 'CollabDraft', 'DraftBox', 'EditProfile', 'SpaceCustomization', 'FollowersFollowing', 'Chat', 'AiChat', 'MemoryManagement', 'AiPlugins', 'AiPluginCallback', 'Notifications']
   
   if ((to.name === 'GrowthShop' || needAuth.includes(to.name as string)) && !token) {
     // A restarted authorization must be initiated under the new login.

@@ -7,7 +7,7 @@
 > 历史运行基线：扁平 `Planner → 并行 Worker → Reflector → Synthesizer`；当前入口为主 Agent 直接执行、子代理按需委派，部署验收待完成（见第18节）  
 > 目标运行基线：可信 Principal 驱动的阶段化 Main Agent、受限 Subagent、可验证 RAG、长期记忆 V2、结构化运行轨迹与评测闭环
 
-> 当前实现说明：Main 使用动态 `answer/retrieve/delegate/write_draft` 动作循环；`subagent` 只在委派待执行任务中选择 Search/Analysis，草稿请求是 `draft_request`，内部执行任务及新结果分别记录 `kind` 与 `actor`，权限由服务端能力政策计算。当前合同、历史内部格式兼容和审批边界见 [任务、执行者与能力边界](22-task-execution-boundaries.md)，运行范围见 [`python-agent/STAGED_SETUP.md`](../../archive/setup/STAGED_SETUP.md)。除第18节当前状态说明外，正文的旧类名、扁平图基线、阶段 Barrier 和角色授权等属于历史设计或未完成目标，不能当作现有代码合同。
+> 当前实现说明：Main 使用动态 `answer/retrieve/delegate/write_draft` 动作循环；`subagent` 只在委派待执行任务中选择 Search/Analysis，草稿请求是 `draft_request`，内部执行任务及新结果分别记录 `kind` 与 `actor`，权限由服务端能力政策计算。当前合同、历史内部格式兼容和审批边界见 [任务、执行者与能力边界](22-task-execution-boundaries.md)，运行范围见 [`services/python-agent/STAGED_SETUP.md`](../../archive/setup/STAGED_SETUP.md)。除第18节当前状态说明外，正文的旧类名、扁平图基线、阶段 Barrier 和角色授权等属于历史设计或未完成目标，不能当作现有代码合同。
 
 本文是从当前代码演进到目标代码的**唯一统一执行入口**，用于回答：先改什么、后改什么、每一步涉及哪些文件、完成到什么程度才允许进入下一阶段。
 
@@ -118,10 +118,10 @@ Phase 3 在首轮后完善观测和评测；后续任一优化发布前必须已
 
 当前真实图位于：
 
-- `python-agent/app/graph/builder.py`
-- `python-agent/app/graph/state.py`
-- `python-agent/app/graph/nodes/planner.py`
-- `python-agent/app/graph/nodes/dispatcher.py`
+- `services/python-agent/app/graph/builder.py`
+- `services/python-agent/app/graph/state.py`
+- `services/python-agent/app/graph/nodes/planner.py`
+- `services/python-agent/app/graph/nodes/dispatcher.py`
 
 当前流程：
 
@@ -166,9 +166,9 @@ END
 
 当前文件：
 
-- `python-agent/app/main.py`
-- `python-agent/app/services/tool_registry.py`
-- `python-agent/app/graph/tool_executor.py`
+- `services/python-agent/app/main.py`
+- `services/python-agent/app/services/tool_registry.py`
+- `services/python-agent/app/graph/tool_executor.py`
 - 各 Worker 节点。
 
 已具备：
@@ -191,12 +191,12 @@ END
 
 当前目标链路已出现于：
 
-- `python-agent/app/services/query_rewrite.py`
-- `python-agent/app/services/filter_resolver.py`
-- `python-agent/app/services/retrieval_service.py`
-- `python-agent/app/services/reranker.py`
-- `python-agent/app/graph/nodes/search_worker.py`
-- `python-agent/app/clients/es_client.py`
+- `services/python-agent/app/services/query_rewrite.py`
+- `services/python-agent/app/services/filter_resolver.py`
+- `services/python-agent/app/services/retrieval_service.py`
+- `services/python-agent/app/services/reranker.py`
+- `services/python-agent/app/graph/nodes/search_worker.py`
+- `services/python-agent/app/clients/es_client.py`
 
 当前阻断问题：
 
@@ -225,11 +225,11 @@ ArticleServiceImpl
 
 当前文件：
 
-- `src/main/java/com/easyjob/agent/component/DocumentChunkService.java`
-- `src/main/java/com/easyjob/listener/ArticleVectorListener.java`
-- `src/main/java/com/easyjob/agent/component/EsVectorStore.java`
-- `src/main/java/com/easyjob/entity/DocumentChunk.java`
-- `src/main/java/com/easyjob/dto/ArticleVectorMessage.java`
+- `services/blog-service/src/main/java/com/easyjob/agent/component/DocumentChunkService.java`
+- `services/blog-service/src/main/java/com/easyjob/listener/ArticleVectorListener.java`
+- `services/blog-service/src/main/java/com/easyjob/agent/component/EsVectorStore.java`
+- `services/blog-service/src/main/java/com/easyjob/entity/DocumentChunk.java`
+- `services/blog-service/src/main/java/com/easyjob/dto/ArticleVectorMessage.java`
 
 已具备：
 
@@ -256,11 +256,11 @@ ArticleServiceImpl
 
 当前文件：
 
-- `python-agent/app/graph/nodes/writing_worker.py`
-- `python-agent/app/services/save_draft_to_article_info.py`
-- `python-agent/app/graph/nodes/synthesizer.py`
-- `python-agent/app/services/conversation.py`
-- `python-agent/app/main.py`
+- `services/python-agent/app/graph/nodes/writing_worker.py`
+- `services/python-agent/app/services/save_draft_to_article_info.py`
+- `services/python-agent/app/graph/nodes/synthesizer.py`
+- `services/python-agent/app/services/conversation.py`
+- `services/python-agent/app/main.py`
 - `frontend/src/views/AiChat.vue`
 
 已具备草稿结构化输出、interrupt/resume、草稿 ID 和前端入口的部分代码。
@@ -446,11 +446,11 @@ Phase 7 稳定性、性能、治理与离线持续进化
 
 涉及文件：
 
-- `python-agent/app/services/query_rewrite.py`
-- `python-agent/app/services/retrieval_service.py`
-- `python-agent/app/clients/es_client.py`
-- `python-agent/app/graph/nodes/search_worker.py`
-- 新增 `python-agent/app/services/citation_builder.py`
+- `services/python-agent/app/services/query_rewrite.py`
+- `services/python-agent/app/services/retrieval_service.py`
+- `services/python-agent/app/clients/es_client.py`
+- `services/python-agent/app/graph/nodes/search_worker.py`
+- 新增 `services/python-agent/app/services/citation_builder.py`
 
 ## 6.2 HITL 当前缺陷修复
 
@@ -462,11 +462,11 @@ Phase 7 稳定性、性能、治理与离线持续进化
 
 建议新增：
 
-- `python-agent/app/models/draft.py`
+- `services/python-agent/app/models/draft.py`
 
 待 Phase 2 退役或重构：
 
-- `python-agent/app/services/save_draft_to_article_info.py`
+- `services/python-agent/app/services/save_draft_to_article_info.py`
 
 ## 6.3 Memory V1 正确性修复
 
@@ -478,8 +478,8 @@ Phase 7 稳定性、性能、治理与离线持续进化
 
 涉及文件：
 
-- `python-agent/app/services/memory.py`
-- `python-agent/app/main.py`
+- `services/python-agent/app/services/memory.py`
+- `services/python-agent/app/main.py`
 
 ## 6.4 State 与入口一致性
 
@@ -493,10 +493,10 @@ Phase 7 稳定性、性能、治理与离线持续进化
 
 建议新增：
 
-- `python-agent/app/services/run_service.py`
-- `python-agent/app/graph/state_factory.py`
+- `services/python-agent/app/services/run_service.py`
+- `services/python-agent/app/graph/state_factory.py`
 
-涉及现有文件还包括 `src/main/java/com/easyjob/agent/service/AgentService.java`。
+涉及现有文件还包括 `services/blog-service/src/main/java/com/easyjob/agent/service/AgentService.java`。
 
 ## 6.5 数据库迁移基线
 
@@ -590,9 +590,9 @@ request_id
 
 建议新增：
 
-- `python-agent/app/security/principal.py`
-- `python-agent/app/security/authorization_service.py`
-- `python-agent/app/security/request_identity.py`
+- `services/python-agent/app/security/principal.py`
+- `services/python-agent/app/security/authorization_service.py`
+- `services/python-agent/app/security/request_identity.py`
 
 ## 7.3 Tool 最小权限
 
@@ -662,9 +662,9 @@ request_id
 
 新增：
 
-- `python-agent/app/graph/staged_plan.py`
-- `python-agent/app/graph/staged_state.py`
-- `python-agent/app/graph/nodes/staged_planner.py`
+- `services/python-agent/app/graph/staged_plan.py`
+- `services/python-agent/app/graph/staged_state.py`
+- `services/python-agent/app/graph/nodes/staged_planner.py`
 
 - [ ] 定义 `PlannedTask(task_id, subagent, instruction, depends_on)`。
 - [ ] 定义 `DependencyPlan` 和任务数量上限。
@@ -703,8 +703,8 @@ request_id
 
 新增：
 
-- `python-agent/app/graph/nodes/stage_executor.py`
-- `python-agent/app/graph/staged_builder.py`
+- `services/python-agent/app/graph/nodes/stage_executor.py`
+- `services/python-agent/app/graph/staged_builder.py`
 
 - [ ] Dispatcher 只分发当前 Stage。
 - [ ] 同 Stage Task 使用多个 `Send(subagent_runner, branch_state)` 并行。
@@ -718,8 +718,8 @@ request_id
 
 建议新增：
 
-- `python-agent/app/context/context_builder.py`
-- `python-agent/app/context/context_models.py`
+- `services/python-agent/app/context/context_builder.py`
+- `services/python-agent/app/context/context_models.py`
 
 - [ ] `depends_on` 只解析当前轮成功结果。
 - [ ] 依赖缺失或状态不是 success 时禁止启动下游 Task。
@@ -752,7 +752,7 @@ remaining_deadline
 
 建议新增：
 
-- `python-agent/app/context/status_bar.py`
+- `services/python-agent/app/context/status_bar.py`
 
 ## 8.6 HITL 三节点拆分
 
@@ -780,10 +780,10 @@ GenerateDraftNode
 
 建议新增：
 
-- `python-agent/app/graph/nodes/draft_generate.py`
-- `python-agent/app/graph/nodes/draft_approval.py`
-- `python-agent/app/graph/nodes/draft_save.py`
-- `python-agent/app/services/draft_gateway.py`
+- `services/python-agent/app/graph/nodes/draft_generate.py`
+- `services/python-agent/app/graph/nodes/draft_approval.py`
+- `services/python-agent/app/graph/nodes/draft_save.py`
+- `services/python-agent/app/services/draft_gateway.py`
 - Java 内部草稿 API 的 Controller/Service/DTO/幂等存储实现。
 
 ## 8.7 结构化 SSE
@@ -814,8 +814,8 @@ run_expired
 
 涉及文件：
 
-- `python-agent/app/main.py`
-- 建议新增 `python-agent/app/api/sse_events.py`
+- `services/python-agent/app/main.py`
+- 建议新增 `services/python-agent/app/api/sse_events.py`
 - `frontend/src/views/AiChat.vue`
 
 ## 8.8 迁移与切换
@@ -1053,9 +1053,9 @@ confidence
 
 建议新增 Java 模块：
 
-- `src/main/java/com/easyjob/agent/index/ArticleIndexVersionService.java`
-- `src/main/java/com/easyjob/agent/index/ArticleIndexOutboxService.java`
-- `src/main/java/com/easyjob/agent/index/ArticleIndexReconciliationService.java`
+- `services/blog-service/src/main/java/com/easyjob/agent/index/ArticleIndexVersionService.java`
+- `services/blog-service/src/main/java/com/easyjob/agent/index/ArticleIndexOutboxService.java`
+- `services/blog-service/src/main/java/com/easyjob/agent/index/ArticleIndexReconciliationService.java`
 
 ## 10.2 版本索引与 Alias
 
@@ -1080,13 +1080,13 @@ article_vectors_write alias
 
 建议新增：
 
-- `src/main/java/com/easyjob/agent/chunk/DocumentBlock.java`
-- `src/main/java/com/easyjob/agent/chunk/HtmlDocumentParser.java`
-- `src/main/java/com/easyjob/agent/chunk/StructuredChunkAssembler.java`
-- `src/main/java/com/easyjob/agent/chunk/CodeBlockSplitter.java`
-- `src/main/java/com/easyjob/agent/chunk/TableBlockSplitter.java`
-- `src/main/java/com/easyjob/agent/chunk/ChunkingProperties.java`
-- `src/main/java/com/easyjob/agent/chunk/TokenCounter.java`
+- `services/blog-service/src/main/java/com/easyjob/agent/chunk/DocumentBlock.java`
+- `services/blog-service/src/main/java/com/easyjob/agent/chunk/HtmlDocumentParser.java`
+- `services/blog-service/src/main/java/com/easyjob/agent/chunk/StructuredChunkAssembler.java`
+- `services/blog-service/src/main/java/com/easyjob/agent/chunk/CodeBlockSplitter.java`
+- `services/blog-service/src/main/java/com/easyjob/agent/chunk/TableBlockSplitter.java`
+- `services/blog-service/src/main/java/com/easyjob/agent/chunk/ChunkingProperties.java`
+- `services/blog-service/src/main/java/com/easyjob/agent/chunk/TokenCounter.java`
 
 - [ ] 用 Jsoup DOM 遍历替代 `.text()`。
 - [ ] 支持 HEADING、PARAGRAPH、LIST、BLOCKQUOTE、CODE、TABLE 等 Block。
@@ -1166,8 +1166,8 @@ Query Rewrite
 
 建议新增：
 
-- `python-agent/app/services/neighbor_expander.py`
-- 重构 `python-agent/app/services/retrieval_service.py`
+- `services/python-agent/app/services/neighbor_expander.py`
+- 重构 `services/python-agent/app/services/retrieval_service.py`
 
 ## 10.6 Citation 端到端闭环
 
@@ -1211,9 +1211,9 @@ Query Rewrite
 
 建议新增：
 
-- `python-agent/app/evidence/models.py`
-- `python-agent/app/evidence/evidence_pool.py`
-- `python-agent/app/evidence/evidence_resolver.py`
+- `services/python-agent/app/evidence/models.py`
+- `services/python-agent/app/evidence/evidence_pool.py`
+- `services/python-agent/app/evidence/evidence_resolver.py`
 
 ## 11.2 EvidenceGate
 
@@ -1238,9 +1238,9 @@ Query Rewrite
 
 建议新增：
 
-- `python-agent/app/graph/nodes/evidence_gate.py`
-- `python-agent/app/evaluation/retrieval_quality.py`
-- `python-agent/app/evaluation/generation_quality.py`
+- `services/python-agent/app/graph/nodes/evidence_gate.py`
+- `services/python-agent/app/evaluation/retrieval_quality.py`
+- `services/python-agent/app/evaluation/generation_quality.py`
 
 ## 11.3 修复路径分流
 
@@ -1303,13 +1303,13 @@ Query Rewrite
 
 建议从单体 `memory.py` 拆为：
 
-- `python-agent/app/memory/models.py`
-- `python-agent/app/memory/key_resolver.py`
-- `python-agent/app/memory/repository.py`
-- `python-agent/app/memory/index_service.py`
-- `python-agent/app/memory/extraction_service.py`
-- `python-agent/app/memory/recall_service.py`
-- `python-agent/app/memory/reconciliation_service.py`
+- `services/python-agent/app/memory/models.py`
+- `services/python-agent/app/memory/key_resolver.py`
+- `services/python-agent/app/memory/repository.py`
+- `services/python-agent/app/memory/index_service.py`
+- `services/python-agent/app/memory/extraction_service.py`
+- `services/python-agent/app/memory/recall_service.py`
+- `services/python-agent/app/memory/reconciliation_service.py`
 
 ## 12.2 V2 数据模型
 

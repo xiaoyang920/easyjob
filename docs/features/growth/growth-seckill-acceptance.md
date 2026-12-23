@@ -1,6 +1,6 @@
 # 秒杀模块第四轮验收
 
-验收脚本为 `scripts/growth-seckill-lab.py`，测试宿主为 `src/test/java/com/easyjob/growth/GrowthLabApplication.java`。宿主复用生产订单、事务、MyBatis Mapper、Lua、RabbitMQ 消费与网关身份过滤器；只替换无关业务依赖的管理员门面，并在测试类中增加事务提交后阻塞点和实例标签。测试钩子不进入生产 JAR。
+验收脚本为 `scripts/benchmarks/growth-seckill-lab.py`，测试宿主为 `services/blog-service/src/test/java/com/easyjob/growth/GrowthLabApplication.java`。宿主复用生产订单、事务、MyBatis Mapper、Lua、RabbitMQ 消费与网关身份过滤器；只替换无关业务依赖的管理员门面，并在测试类中增加事务提交后阻塞点和实例标签。测试钩子不进入生产 JAR。
 
 ## 隔离和边界
 
@@ -28,12 +28,13 @@
 
 ## 重跑
 
-先构建真实 Auth、Gateway 与根 Java 的测试类。根工程使用现有隔离构建目录：
+先构建 Auth、Gateway，再从仓库根目录构建 Blog 的测试类：
 
 ```powershell
-mvn -Deasyjob.build.directory=target/growth-build -DskipTests test-compile
-mvn -Deasyjob.build.directory=target/growth-build -DincludeScope=test -Dmdep.outputFile=target/growth-lab-classpath.txt dependency:build-classpath
-.\python-agent\.venv\Scripts\python.exe scripts\growth-seckill-lab.py
+mvn -pl services/blog-service -am '-Deasyjob.build.directory=target/growth-build' -DskipTests install
+$classpathFile = Join-Path $PWD 'services/blog-service/target/growth-lab-classpath.txt'
+mvn -f services/blog-service/pom.xml -Deasyjob.build.directory=target/growth-build -DincludeScope=test "-Dmdep.outputFile=$classpathFile" dependency:build-classpath
+.\services\python-agent\.venv\Scripts\python.exe scripts\benchmarks\growth-seckill-lab.py
 ```
 
 需要本地 Docker 管理权限和维护数据库权限，测试容器复用已缓存的 `redis:7.4`、`rabbitmq:4.1-management` 镜像。脚本默认执行完整矩阵，结束后清理资源。每次运行的证据保存在忽略目录 `temp/easyjob-growth-lab-<编号>/report.json`，失败结果也会保留，不把失败运行计入通过数量。

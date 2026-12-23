@@ -6,9 +6,9 @@
 
 - Embedding 接入方式：`Spring AI`
 - 供应商：`智谱 AI`
-- Java 服务类：`src/main/java/com/easyjob/agent/service/ZhipuEmbeddingService.java`
+- Java 服务类：`services/blog-service/src/main/java/com/easyjob/agent/service/ZhipuEmbeddingService.java`
 - Spring 依赖：`spring-ai-starter-model-zhipuai`
-- 配置位置：`src/main/resources/application.yml`
+- 配置位置：`services/blog-service/src/main/resources/application.yml`
 - Embedding 模型：`embedding-3`
 - 向量维度：`2048`
 
@@ -42,7 +42,7 @@ float[] embedding = response.getResult().getOutput();
 
 ## 2. 为什么 Python Agent 里当前的 `embedding.py` 必须替换
 
-当前 `python-agent/app/services/embedding.py` 只是一个临时兜底实现：
+当前 `services/python-agent/app/services/embedding.py` 只是一个临时兜底实现：
 
 - 用 `md5 hash` 把词打到固定槽位
 - 生成 2048 维伪向量
@@ -106,7 +106,7 @@ float[] embedding = response.getResult().getOutput();
 
 ## 4. 推荐的 Python 配置方式
 
-在 `python-agent/.env` 中新增：
+在 `services/python-agent/.env` 中新增：
 
 ```env
 ZHIPU_API_KEY=your-zhipu-api-key
@@ -186,8 +186,8 @@ query_vector = self.embedding_service.embed(query)
 建议按下面顺序做：
 
 1. 保持 Java 和 Python 使用同一个 Embedding 模型：`embedding-3`
-2. 替换 `python-agent/app/services/embedding.py`
-3. 更新 `python-agent/.env.example`
+2. 替换 `services/python-agent/app/services/embedding.py`
+3. 更新 `services/python-agent/.env.example`
 4. 如果后续换模型，再统一重建向量索引
 
 ---

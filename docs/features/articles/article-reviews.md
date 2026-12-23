@@ -38,7 +38,7 @@
 
 通知页新增“审核”分类，后端按类型/未读过滤后分页。通过通知打开公开文章；驳回通知打开草稿与审核中的对应历史版本及完整意见，作者可基于该版本创建修改草稿。查看旧驳回通知不会覆盖或回退当前版本。
 
-验证：`ArticleRevisionTests`、`NotificationTests`，前端 `notificationTarget.test.mjs`，以及扩展后的 `scripts/article-review-check.py`（真实 HTTP/MySQL/RabbitMQ/SSE、并发只通知一次、权限隔离、长意见与分类分页）。本功能无需数据库迁移。
+验证：`ArticleRevisionTests`、`NotificationTests`，前端 `notificationTarget.test.mjs`，以及扩展后的 `scripts/checks/article-review-check.py`（真实 HTTP/MySQL/RabbitMQ/SSE、并发只通知一次、权限隔离、长意见与分类分页）。本功能无需数据库迁移。
 
 2026-10-05 通知功能验证：Java 全量 123 项、前端全量 61 项通过，前端构建通过；真实审核/通知集成 50/50 项通过，报告 `logs/evaluation/article-review-20261005-213623.json`。浏览器验证了审核分类和驳回通知直达对应版本，隔离样例已清理，预览 `docs/assets/article-review-notifications-preview.jpg`。真实 SSE 检查需与会启动 RabbitMQ 消费者的 Spring 集成测试分开运行；本轮并行预览曾因测试消费者接收了消息而超时，停止测试上下文后独立重跑通过，失败报告保留。
 
@@ -57,12 +57,12 @@
 
 ## 迁移和验证
 
-`python-agent/migrations/012_article_revisions.sql` 添加两个版本指针和两张表。执行现有迁移入口可重复运行，历史文章按需补快照，不批量复制全部正文。
+`services/python-agent/migrations/012_article_revisions.sql` 添加两个版本指针和两张表。执行现有迁移入口可重复运行，历史文章按需补快照，不批量复制全部正文。
 
 ```powershell
 cd python-agent
 .venv\Scripts\python.exe -m app.migrate
-.venv\Scripts\python.exe ..\scripts\article-review-check.py
+.venv\Scripts\python.exe ..\scripts\checks\article-review-check.py
 ```
 
 专项脚本使用本地临时账号、分类和文章，检查权限隔离、首次审核、驳回、撤回、版本恢复、旧版公开、计数、审核轨迹、索引事件、旧文章兼容、校验值、软删除、并发编辑及审核/撤回竞争。结束后清理临时数据，JSON 报告保存在 `logs/evaluation`。`--preview` 需在交互终端运行，用于保留临时账号进行页面验证。

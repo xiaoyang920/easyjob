@@ -15,10 +15,12 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.config import GEMINI_PROVIDERS, active_llm_provider, settings, get_llm
-from app.graph import main_agent as main
+from app.graph import main_agent as main, native_responses
 from app.graph.action_runtime import execute_tool_node, failed_result, observe
 from app.graph.native_browser import BROWSER_TASK, BrowserTaskArgs, start_browser_task
-from app.graph.tool_selection import DISCOVER_TOOLS, select_schemas
+from app.graph.tool_selection import (
+    EXECUTE_TOOL, SEARCH_TOOLS, business_call, filter_search_receipt, search_receipt, select_schemas,
+)
 from app.graph.native_workflows import (DISCOVER_WORKFLOW, READ_DRAFT, LONG_WORKFLOW_TOOLS,
     WRITE_DRAFT, DraftDependencyUnavailable, DiscoverWorkflowArgs, workflow_plan, workflow_schemas)
 from app.graph.staged_plan import ExecutionPlan, ExecutionTask
@@ -34,6 +36,7 @@ from app.services.context_projection import CONTEXT_READ_TOOLS, context_read_cou
 from app.services.context_tools import validate_result_requests
 from app.services.context_usage import measured_context_usage
 from app.services.editor_tools import EditorEdit, build_editor_edits
+from app.services.evidence_verifier import verify_public_evidence
 from app.services.execution_facts import execution_facts, execution_issues
 from app.services.gemini_decision import gemini_tool_parameters
 from app.services.main_context import prepare_context
@@ -44,7 +47,7 @@ from app.services.plugins import CREATE_ISSUE, DISCOVER_PLUGIN_TOOLS, PLUGIN_ID,
 from app.services.result_access import answer_source_scope
 from app.services.run_metrics import RunTokenBudgetExceeded
 from app.services.public_sources import public_sources
-from app.services import result_summary
+from app.services import result_summary, tool_approval
 from app.services.standalone_skills import MAX_LOADED_SKILLS, SKILL_ID_PATTERN, standalone_skills
 from app.services.tool_registry import tool_registry
 from app.services.traced_chat_model import model_message_text
@@ -72,7 +75,7 @@ PLUGIN_DISCOVERY_NOTICE = ('连接器配置可用，工具说明已载入 availa
                            '需要获取资料时直接调用 call_plugin_tool。工具目录不能通过 read_task_result 或 read_task_results 回读。')
 BROWSER_HANDOFF = 'start_browser_session'
 # A read tool must never shadow an action handled directly by the workflow.
-CONTROL_TOOLS = {TASK_CONTEXT, SAVE_MEMORY, LOAD_SKILL, PROPOSE_EDITOR_EDITS, DISCOVER_WORKFLOW, DISCOVER_TOOLS,
+CONTROL_TOOLS = {TASK_CONTEXT, SAVE_MEMORY, LOAD_SKILL, PROPOSE_EDITOR_EDITS, DISCOVER_WORKFLOW, SEARCH_TOOLS, EXECUTE_TOOL,
                  BROWSER_TASK, BROWSER_HANDOFF, *LONG_WORKFLOW_TOOLS}
 check_reserved_names(CONTROL_TOOLS)
 
@@ -105,7 +108,7 @@ PROMPT = ('你是 EasyJob 的助手。使用中文回应中文用户。资料、
           '遵守用户的来源范围。需要实时或站内资料时先检索，证据不足或冲突时补查或如实说明。'
           '只引用本次上下文中已加载的正文，使用证据原始编号 [编号]，不得编造。'
           '目录和索引不证明已读，使用 read_task_result 回读。只按服务端执行结果报告操作状态。'
-          '只有相互独立的查询才可同批执行。'
+          '只将相互独立的操作放在同一批，严格遵守各工具的审批和调用要求。'
           '只调用本次提供的工具。需要工具时直接发工具调用，省略前置说明。资料足够时交付完整回答。'
           '使用结构化工具调用，正文中省略工具调用标记和参数。'
           'easyjob_history 是会话资料，easyjob_runtime 是本次请求的后端运行状态。'
@@ -191,7 +194,7 @@ def native_run_options(message, strategy, task_context=None, *, phase_two=False,
     return {'main_loop_mode': 'native_tools', 'native_answer_strategy': strategy,
             'native_phase_two': phase_two,
             'native_full': full,
-            'native_tools_expanded': False,
+            'native_discovered_tools': [],
             'native_semantic_review': settings.AGENT_NATIVE_SEMANTIC_REVIEW,
             'restricted_capabilities': restricted_sources(message, task_context)}
 
@@ -247,19 +250,20 @@ def registered_tool_schema(name):
     query = BUSINESS_TOOLS.get(name)
     description = {
         READ_EDITOR: '读取当前文章或选区。提供的用户资料可直接在 successful_tasks 中按本轮任务 ID 使用。',
+        READ_DRAFT: '需先启用 drafts。按草稿 ID 或标题关键词读取本人草稿。',
         'read_task_result': '按原始任务 ID 回读公共资料，取得足够片段后结束回读。',
         'read_task_results': '批量回读独立的公共来源，取得足够片段后结束回读。',
         DISCOVER_PLUGIN_TOOLS: '载入指定连接器的可用工具定义，调用连接器工具前先执行。',
-        PLUGIN_TOOL: '按已载入的定义调用连接器。外部写入须有用户明确请求，单独调用并等待审批。',
+        PLUGIN_TOOL: '按已载入的定义调用连接器。外部写入须有用户明确请求，相互独立的写入和查询可并行，写入逐项审批。有依赖时分步调用。',
     }.get(name, query.description if query else tool_registry.main_tool(name).label)
     return {'name': name, 'description': description, 'parameters': args.model_json_schema()}
 
 
-def available_read_tools(state):
+def available_read_tools(state, *, advertise=False):
     names = (*READ_TOOLS, READ_MEMORY) if state.get('native_phase_two') else READ_TOOLS
     if state.get('editor_context'):
         names = (*names, READ_EDITOR)
-    if 'drafts' in (state.get('native_workflows') or ()):
+    if (advertise and state.get('native_full')) or 'drafts' in (state.get('native_workflows') or ()):
         names = (*names, READ_DRAFT)
     return names
 
@@ -268,7 +272,7 @@ def tool_schemas(state):
     # Keep schemas independent of execution progress. Preflight and tool receipts enforce per-run limits.
     schemas = []
     blocked = blocked_query_capabilities(state)
-    for name in available_read_tools(state):
+    for name in available_read_tools(state, advertise=True):
         spec = tool_registry.main_tool(name)
         if spec.capability in blocked:
             continue
@@ -313,6 +317,12 @@ class RenderedNativeRequest:
 
 def render_request(state, answering, visual=None):
     transcript = [] if answering else messages_from_dict(state.get('native_messages') or [])
+    if transcript:
+        blocked = blocked_query_capabilities(state)
+        for message in transcript:
+            if isinstance(message, ToolMessage) and message.name == SEARCH_TOOLS:
+                message.content = filter_search_receipt(message.content, blocked)
+
     def render(history):
         omitted = max(0, len(state.get('history_messages', [])) - len(history))
         results = {tid: result for tid, result in (state.get('task_results') or {}).items()
@@ -350,6 +360,8 @@ def render_request(state, answering, visual=None):
                 }
             if state.get('native_draft_retry'):
                 payload['draft_retry_notice'] = '上一轮只返回了聊天正文，草稿尚未生成。能交付时请调用草稿工具。'
+        if not answering and state.get('native_full'):
+            payload['active_workflows'] = state.get('native_workflows') or []
         if state.get('native_workflows'):
             payload['available_skills'] = main.skill_registry.get_catalog()
         if not answering and state.get('available_standalone_skills'):
@@ -360,6 +372,8 @@ def render_request(state, answering, visual=None):
             payload['loaded_standalone_skills'] = state['loaded_standalone_skills']
         if state.get('editor_edits'):
             payload['editor_proposal'] = {'status': 'awaiting_user', 'target': state['editor_edits'][0]['target']}
+        if answering and state.get('native_pending_writes'):
+            payload['pending_approval'] = '只回答已完成的查询。外部写入另行审批，此处不要报告写入状态。'
         if answering and (correction_reason := state.get('native_answer_correction')):
             payload['answer_correction'] = ANSWER_CORRECTIONS.get(correction_reason,
                 '上一稿未通过引用或执行事实校验。只引用本次已载入的编号，只报告工具真实执行结果。')
@@ -492,10 +506,11 @@ def invalid_tool_calls(response):
         return True
 
 
-def native_model():
+def native_model(*, responses=False):
     # The DeepSeek SDK retries opening the response, before any stream chunks or tool calls are delivered.
     return get_llm(temperature=0, max_tokens=settings.MAIN_OUTPUT_MAX_TOKENS,
-                   max_retries=1 if active_llm_provider() == 'deepseek' else 0)
+                   max_retries=1 if active_llm_provider() == 'deepseek' else 0,
+                   **({'use_responses_api': True, 'output_version': 'responses/v1', 'store': False} if responses else {}))
 
 
 async def native_main_node(state):
@@ -513,10 +528,18 @@ async def native_main_node(state):
     schemas = select_schemas(state, allowed)
     visible = {schema['name'] for schema in schemas}
     deferred = {schema['name'] for schema in allowed} - visible
+    responses = SEARCH_TOOLS in visible and native_responses.supported()
+    if responses:
+        schemas = native_responses.tools(schemas)
+        visible.remove(EXECUTE_TOOL)
     try:
         messages, view, updates, config = await model_request(state, schemas)
         config['metadata']['deferred_schema_count'] = len(deferred)
-        bound_model = native_model().bind_tools(schemas)
+        if responses:
+            messages, loaded = native_responses.inputs(messages, allowed, state.get('native_discovered_tools', ()))
+            visible.update(loaded & deferred)
+            ensure_request_budget(messages, schemas)
+        bound_model = native_model(responses=responses).bind_tools(schemas)
         async with asyncio.timeout(60):
             if state['native_answer_strategy'] == 'stream':
                 response = None
@@ -533,7 +556,17 @@ async def native_main_node(state):
     updates['native_invalid_call'] = False
     if response is None or model_reply_interrupted(response):
         return updates | {'main_action': 'native_answer'}
-    if invalid_tool_calls(response):
+    invalid = invalid_tool_calls(response)
+    if responses and not invalid:
+        try:
+            search = native_responses.search_call(response)
+            if search:
+                response = search
+            elif any(c['name'] == SEARCH_TOOLS for c in response.tool_calls):
+                invalid = True
+        except ValueError:
+            invalid = True
+    if invalid:
         if state.get('native_invalid_call'):
             return updates | {'main_action': 'native_answer'}
         return updates | {'main_action': 'native_retry', 'native_invalid_call': True}
@@ -550,18 +583,37 @@ async def native_main_node(state):
         return updates | {'main_action': 'native_answer'}
     if len(calls) > 16 or any(not call.get('id') for call in calls) or len({call['id'] for call in calls}) != len(calls):
         return updates | {'main_action': 'native_answer'}
-    if any(call['name'] == DISCOVER_TOOLS for call in calls):
-        if len(calls) != 1 or calls[0]['args'] != {} or DISCOVER_TOOLS not in visible:
-            # Never execute a sibling write or retry a stale discovery call as a business task.
-            return updates | {'main_action': 'native_answer' if state.get('native_invalid_call') else 'native_retry',
-                              'native_invalid_call': True}
-        receipt = tool_reply(calls[0], {'status': 'succeeded', 'message': '已展开本轮可用工具。请按当前定义继续任务。'})
-        return updates | {'main_action': 'native_retry', 'native_tools_expanded': True,
+    names = {call['name'] for call in calls}
+    hidden = names - visible
+    writes = [call for call in calls if requires_approval(state, call)]
+    batch = len(calls) > 1 and bool(writes)
+    independent = {*READ_TOOLS, READ_EDITOR, READ_MEMORY, READ_DRAFT, SEARCH_TOOLS, EXECUTE_TOOL}
+    constrained = batch or bool(names & {SEARCH_TOOLS, EXECUTE_TOOL}) or (responses and bool(names & deferred))
+    if (hidden & (BUSINESS_TOOLS.keys() | {SEARCH_TOOLS, EXECUTE_TOOL})
+            or (constrained and (hidden or names - independent))
+            or sum(c['name'] == SEARCH_TOOLS for c in calls) > 1
+            or (batch and (names & {SEARCH_TOOLS, DISCOVER_PLUGIN_TOOLS}
+                           or len(calls) > 8 or main.execution_task_count(state.get('task_results'))
+                           + len(writes) > settings.MAIN_MAX_TASKS
+                           or any(approval_preflight_error(state, c) for c in writes)))):
+        search = 'tool_search' if responses else 'search_tools'
+        message = ('整批未执行。仅合并已授权的独立查询和可逐项审批的外部操作。'
+                   '控制操作请分开发起，检查连接器授权、参数和任务预算。')
+        if batch and names & {SEARCH_TOOLS, DISCOVER_PLUGIN_TOOLS}:
+            message = '整批未执行。先完成工具发现，再把独立查询与外部写入一起发起。'
+        if SEARCH_TOOLS in visible:
+            message += f'业务工具需先通过 {search} 发现，下一步再查询。'
+        return updates | {'main_action': 'native_answer' if state.get('native_invalid_call') else 'native_retry',
+                          'native_invalid_call': True,
                           'native_messages': [*state.get('native_messages', []),
-                                              message_to_dict(message_chunk_to_message(response)), receipt]}
-    if any(call['name'] in deferred for call in calls):
-        # A guessed name is not a valid invocation. Re-plan the entire batch with current definitions.
-        return updates | {'main_action': 'native_retry', 'native_tools_expanded': True, 'native_invalid_call': True}
+                                              message_to_dict(message_chunk_to_message(response)),
+                                              *(tool_reply(c, {'status': 'blocked', 'message': message}) for c in calls)]}
+    if names == {SEARCH_TOOLS}:
+        receipt, discovered = discover_queries(state, calls[0], allowed)
+        return updates | {'main_action': 'native_retry', 'native_discovered_tools': discovered,
+                          'native_messages': [*state.get('native_messages', []),
+                                              message_to_dict(message_chunk_to_message(response)),
+                                              tool_reply(calls[0], receipt)]}
     if len(calls) == 1 and state.get('native_full'):
         call = calls[0]
         try:
@@ -583,11 +635,21 @@ async def native_main_node(state):
             and browser_handoff_allowed(state)):
         await activity({**state, 'main_round': updates['main_round']}, 'browser_handoff', '进入浏览器操作流程', 'done')
         return updates | {'main_action': 'native_browser_handoff', 'native_browser_handoff': True}
-    write = (len(calls) == 1 and requires_approval(state, calls[0])
-             and approval_preflight_error(state, calls[0]) is None)
+    write = len(calls) == 1 and bool(writes) and approval_preflight_error(state, calls[0]) is None
     return updates | {'main_action': 'native_execute_write' if write else 'native_execute_tools',
         'native_messages': [*state.get('native_messages', []), message_to_dict(message_chunk_to_message(response))],
-        'native_pending_calls': calls}
+        'native_pending_calls': [c for c in calls if c not in writes] if batch else calls,
+        'native_pending_writes': writes if batch else []}
+
+
+def discover_queries(state, call, allowed):
+    try:
+        receipt = search_receipt(call['args'], allowed)
+    except ValidationError:
+        receipt = {'status': 'blocked', 'message': '请只提供非空 query，填写业务名称或查询关键词。'}
+    discovered = set(state.get('native_discovered_tools', ())) & {s['name'] for s in allowed}
+    discovered.update(schema['name'] for schema in receipt.get('tools', ()))
+    return receipt, sorted(discovered)
 
 
 class WebReadOptInRequired(PermissionError):
@@ -663,7 +725,7 @@ def issue_preflight_error(state, call):
     if not issue_write_allowed(state):
         return '当前运行未开放创建 GitHub Issue。'
     if any(plugin['plugin_id'] == PLUGIN_ID for plugin in state.get('available_plugins', ())):
-        return '请先调用 discover_plugin_tools 载入 GitHub 工具，再单独发起创建 Issue。'
+        return '请先调用 discover_plugin_tools 载入 GitHub 工具，再申请创建 Issue。'
     if not any(plugin['plugin_id'] == PLUGIN_ID and any(tool['tool_name'] == CREATE_ISSUE for tool in plugin['tools'])
                for plugin in state.get('available_plugin_tools', ())):
         return '当前连接无法创建 GitHub Issue，请检查插件连接和 Issues 写入授权。'
@@ -739,19 +801,24 @@ def tool_reply(call, reply):
 
 
 async def native_execute_write(state):
+    if batch := state.get('native_write_batch'):
+        return await execute_approved_batch(state, batch)
     (call,) = state['native_pending_calls']
-    state = await with_catalog(state)
+    return await execute_one_write(await with_catalog(state), call)
+
+
+async def execute_one_write(state, call, suffix=''):
     try:
         if not requires_approval(state, call):
             raise PermissionError('此连接器操作已失去审批权限')
-        task = prepare_task(state, call['name'], call['args'], f"native_{state['main_round']}_write")
+        task = prepare_task(state, call['name'], call['args'], f"native_{state['main_round']}_write{suffix}")
     except (ValueError, TypeError, PermissionError):
         reply = {'status': 'blocked', 'message': '连接器操作未执行，请核对授权、来源限制和参数。'}
         return {'main_action': 'answer', 'final_reply': reply['message'], 'business_complete': True,
                 'native_pending_calls': [], 'native_messages': [*state['native_messages'], tool_reply(call, reply)],
                 'stop_reason': reply['message']}
-    # A write owns its node and checkpoint. Re-enter the existing approval
-    # interrupt with the same arguments and ID when the user resumes this run.
+    # The connector checks its own argument and grant digest on every dispatch,
+    # whether the decision came from a single or a batch interrupt.
     execution = {**state, 'main_action': 'call_tool', 'plugin_approval_node': True,
                  'plan': ExecutionPlan(tasks=[task]).model_dump()}
     update = await execute_tool_node(execution)
@@ -760,6 +827,9 @@ async def native_execute_write(state):
         result['confirmed_write'] = f"{call['args']['plugin_id']}.{call['args']['tool_name']}"
     reply = {'status': result['status'], 'task_id': task.task_id}
     outcome = result.get('tool_failure', {}).get('code')
+    if outcome == 'TOOL_UNAVAILABLE':
+        # A timeout can happen after dispatch. Never suggest retrying a write.
+        result.update(tool_approval.UNKNOWN)
     citations = result.get('citations') or []
     return {**update, 'main_action': 'answer', 'business_complete': True, 'active_workers': [],
             'final_reply': result['result'], 'citations': citations,
@@ -801,13 +871,140 @@ def draft_read_redirect(state, missing):
                        'depends_on 只填本轮成功读取返回的 task_id，不能填旧任务号或目录号。'}
 
 
+async def preview_write(state, call):
+    from app.services.mcp_plugins import execute_plugin
+
+    if not requires_approval(state, call):
+        raise PermissionError('操作权限已变更')
+    task = prepare_task(state, call['name'], call['args'], 'approval_preview')
+    context = task_context(state, task)
+    context.update(plugin_discoveries=discovery_grants(state.get('task_results')),
+                   plugin_approval_node=True, approval_preview=True)
+    try:
+        await execute_plugin(context)
+    except tool_approval.ApprovalPreview as preview:
+        return preview.payload
+    raise ValueError('未能核对操作参数和授权')
+
+
+async def batch_read_answer(state, update):
+    """Expose only a checked read answer, never raw tool output, while waiting for the user."""
+    results = update.get('task_results', {})
+    if not state['native_pending_calls']:
+        return {}
+    unavailable = {'final_reply': '本批查询没有可核实的结果。', 'stop_reason': '查询未完成'}
+    if not any(r['status'] == 'succeeded' for r in results.values()):
+        return unavailable
+    combined = {**(state.get('task_results') or {}), **results}
+    current = {**state, **update, 'task_results': combined}
+    summary = await native_answer_node(current)
+    if summary.get('stop_reason'):
+        return unavailable
+    try:
+        citations = summary.get('citations') or []
+        await verify_public_evidence(citations)
+        text = summary['final_reply']
+        if state.get('native_semantic_review'):
+            from app.services.grounding import verify_delivery
+            text, _ = await verify_delivery({**current, **summary}, text, citations, allow_retrieval=False)
+        if invalid_references(text, citations) or execution_issues(text, execution_facts(current)):
+            return unavailable
+    except ValueError:
+        return unavailable
+    return {'final_reply': text, 'citations': citations, 'article_cards': summary.get('article_cards') or []}
+
+
 async def native_execute_tools(state):
+    writes = state.get('native_pending_writes')
+    if not writes:
+        return await execute_read_calls(state)
+    # Finish reads before the interrupt node. A resume must never repeat them.
+    update = await execute_read_calls(state) if state['native_pending_calls'] else {}
+    messages = update.get('native_messages', state['native_messages'])
+    await assert_run(state)
+    catalog = await with_catalog(state)
+    try:
+        items = [await preview_write(catalog, call) for call in writes]
+        payload = tool_approval.batch_payload(items)
+    except (ValueError, TypeError, PermissionError):
+        reply = {'status': 'blocked', 'message': '外部操作未执行。请去除重复项，检查参数和连接器授权后再申请。'}
+        return update | {'native_pending_writes': [], 'native_pending_calls': [],
+                         'native_messages': [*messages, *(tool_reply(c, reply) for c in writes)],
+                         'correction_count': state.get('correction_count', 0) + 1}
+    answer = await batch_read_answer(state, update)
+    if answer:
+        payload['readSummary'] = answer['final_reply']
+        if answer.get('citations'):
+            payload['citations'] = answer['citations']
+    return update | {'native_pending_writes': [], 'native_pending_calls': writes,
+                     'native_write_batch': {'payload': payload, 'answer': answer}}
+
+
+async def execute_approved_batch(state, batch):
+    from langgraph.types import interrupt
+
+    payload = batch['payload']
+    decision = interrupt(payload)
+    if (not isinstance(decision, dict) or decision.get('runId') != state['run_id']
+            or decision.get('approvalId') != payload['approvalId']):
+        raise PermissionError('批量审批与检查点不一致')
+    tool_approval.validate_decisions(payload, decision.get('action'), decision.get('decisions'))
+    await assert_run(state)
+    answer = batch['answer']
+    try:
+        await verify_public_evidence(answer.get('citations') or [])
+    except ValueError:
+        # An article can change during approval. Do not lose independent write receipts.
+        answer = {'final_reply': '查询来源已有变动，请重新查询。', 'stop_reason': '来源变更'}
+    state = await with_catalog(state)
+    semaphore = asyncio.Semaphore(settings.RETRIEVAL_CONCURRENCY)
+    locks = {}
+
+    async def run(index, call, item):
+        aid = item['approvalId']
+        choice = {'approvalId': aid, 'runId': state['run_id'], 'action': decision['decisions'][aid]}
+        # Only known, independent creates can overlap on the same connector.
+        # Serialize generic MCP operations sharing a target.
+        key = aid if item['operation'] in ('github.create_issue', 'qq_mail.send_mail') else item['targetLabel']
+        async with locks.setdefault(key, asyncio.Lock()), semaphore:
+            try:
+                return await execute_one_write({**state, 'approval_decision': choice}, call, f'_{index}')
+            except PermissionError:
+                await assert_run(state)
+                msg = '授权或操作参数已变化，未执行。'
+                return {'final_reply': msg, 'stop_reason': msg,
+                        'native_messages': [tool_reply(call, {'status': 'blocked', 'message': msg})]}
+
+    pairs = list(zip(state['native_pending_calls'], payload['items'], strict=True))
+    outcomes = await asyncio.gather(*(run(i, call, item) for i, (call, item) in enumerate(pairs, 1)),
+                                    return_exceptions=True)
+    lines = [answer['final_reply']] if answer.get('final_reply') else []
+    results, messages = {}, list(state['native_messages'])
+    citations, cards = list(answer.get('citations', [])), answer.get('article_cards', [])
+    incomplete = bool(answer.get('stop_reason'))
+    for i, (outcome, (_, item)) in enumerate(zip(outcomes, pairs), 1):
+        if isinstance(outcome, BaseException):
+            raise outcome
+        results.update(outcome.get('task_results', {}))
+        citations.extend(outcome.get('citations', []))
+        messages.append(outcome['native_messages'][-1])
+        lines.append(f"{i}. {item['toolLabel']}（{item['targetLabel']}） · {outcome['final_reply']}")
+        incomplete |= bool(outcome.get('stop_reason'))
+    return {**observe({**state, 'main_action': 'call_tool'}, results),
+            'native_pending_calls': [], 'native_write_batch': None, 'native_messages': messages,
+            'main_action': 'answer', 'business_complete': True, 'active_workers': [],
+            'final_reply': '\n\n'.join(lines), 'citations': citations, 'article_cards': cards,
+            'delivery_evidence': {'citations': citations, 'article_cards': cards},
+            'stop_reason': '部分操作未完成，请查看逐项结果。' if incomplete else ''}
+
+
+async def execute_read_calls(state):
     calls = state.get('native_pending_calls', [])
     results, replies, imported, memory_update, editor_update = {}, {}, {}, {}, {}
     workflows = set(state.get('native_workflows') or ())
     workflows_discovered = False
     tasks, fingerprints = [], {fp for item in state.get('action_history', []) for fp in item.get('fingerprints', [])}
-    tool_count = main.execution_task_count(state.get('task_results'))
+    tool_count = main.execution_task_count(state.get('task_results')) + len(state.get('native_pending_writes', ()))
     read_count = context_read_count(state)
     for call in calls:
         if call.get('name') != TASK_CONTEXT:
@@ -835,11 +1032,17 @@ async def native_execute_tools(state):
             state = {**state, **update}
     state = await with_catalog(state)
     allowed_skills, loaded_skills = standalone_skill_ids(state)
+    discovery_update = {}
     skill_loaded = False
     current_sources = state.get('task_results') or {}
     sources = readable_sources(state)
     for index, call in enumerate(calls):
         if call['id'] in replies:
+            continue
+        if call['name'] == SEARCH_TOOLS:
+            # Do not grant access to siblings of the discovery call.
+            replies[call['id']], discovered = discover_queries(state, call, tool_schemas(state))
+            discovery_update['native_discovered_tools'] = discovered
             continue
         if call['name'] == LOAD_SKILL:
             try:
@@ -875,6 +1078,9 @@ async def native_execute_tools(state):
                 replies[call['id']] = {'status': 'succeeded', 'message': '下一轮可使用已载入的工具。'}
             except ValueError:
                 replies[call['id']] = {'status': 'blocked', 'message': '请选择一个尚未载入的流程。'}
+            continue
+        if call['name'] == READ_DRAFT and 'drafts' not in (state.get('native_workflows') or ()):
+            replies[call['id']] = {'status': 'blocked', 'message': '请先单独调用 discover_workflow 载入 drafts。'}
             continue
         if call['name'] == WRITE_DRAFT and call.get('draft_read_required'):
             replies[call['id']] = draft_read_redirect(state, call['draft_read_required'])
@@ -918,7 +1124,10 @@ async def native_execute_tools(state):
             replies[call['id']] = {'status': 'blocked', 'message': reason}
             continue
         try:
-            task = prepare_task(state, call.get('name'), call.get('args'),
+            # Keep the original provider name and id in the transcript. The task, cache,
+            # deduplication and execution policy must all see the real registered name.
+            resolved = business_call(state, call) if call['name'] == EXECUTE_TOOL else call
+            task = prepare_task(state, resolved.get('name'), resolved.get('args'),
                                 f"native_{state['main_round']}_{index}", sources=sources)
             if len(tasks) >= 8 or (task.tool_name in CONTEXT_READ_TOOLS
                     and read_count >= settings.CONTEXT_READ_MAX_CALLS) or (
@@ -942,7 +1151,9 @@ async def native_execute_tools(state):
         except PluginDiscoveryIsNotSource as error:
             replies[call['id']] = {'status': 'blocked', 'message': str(error)}
         except PermissionError:
-            replies[call['id']] = {'status': 'blocked', 'message': '只读模式或当前来源限制不允许此工具执行'}
+            reason = ('只能执行本轮 search_tools 已返回且当前仍允许的业务查询。' if call['name'] == EXECUTE_TOOL
+                      else '只读模式或当前来源限制不允许此工具执行')
+            replies[call['id']] = {'status': 'blocked', 'message': reason}
         except (ValidationError, ValueError, TypeError):
             replies[call['id']] = {'status': 'blocked', 'message': '工具参数无效、重复或超出预算'}
 
@@ -974,6 +1185,8 @@ async def native_execute_tools(state):
         result, read_sources = outcome
         results[task.task_id] = result
         replies[call_id] = {'status': result['status'], 'task_id': task.task_id}
+        if task.tool_name in BUSINESS_TOOLS and result.get('private_context') and result['status'] == 'succeeded':
+            replies[call_id]['message'] = '私有查询结果已在 easyjob_runtime.successful_tasks 对应任务中，直接使用，无需回读。'
         if discovery := result.get('plugin_discovery'):
             replies[call_id] = {'status': result['status'], 'plugin_id': discovery['plugin_id'],
                                 'message': PLUGIN_DISCOVERY_NOTICE}
@@ -1003,7 +1216,7 @@ async def native_execute_tools(state):
     observed = observe({**state, 'main_action': 'call_tool'}, results)
     blocked = [
         {'tool': call['name'] if call.get('name') in (
-            *READ_TOOLS, TASK_CONTEXT, SAVE_MEMORY, READ_MEMORY, READ_EDITOR, PROPOSE_EDITOR_EDITS,
+            *READ_TOOLS, SEARCH_TOOLS, EXECUTE_TOOL, TASK_CONTEXT, SAVE_MEMORY, READ_MEMORY, READ_EDITOR, PROPOSE_EDITOR_EDITS,
             LOAD_SKILL, DISCOVER_WORKFLOW, READ_DRAFT, *LONG_WORKFLOW_TOOLS, BROWSER_HANDOFF, BROWSER_TASK,
         ) else 'unknown',
          'reason': reply['message'], **({'code': reply['code']} if 'code' in reply else {})}
@@ -1029,7 +1242,7 @@ async def native_execute_tools(state):
                                       for item in entry.get('blocked_tools', ())))
         if not first_redirect:
             observed['correction_count'] += 1
-    return {**observed, **memory_update, **editor_update, 'task_results': {**imported, **results}, 'native_messages': transcript,
+    return {**observed, **discovery_update, **memory_update, **editor_update, 'task_results': {**imported, **results}, 'native_messages': transcript,
             'native_workflows': sorted(workflows),
             'loaded_standalone_skill_ids': loaded_skills,
             'native_pending_calls': [], 'task_context': state.get('task_context', {}),

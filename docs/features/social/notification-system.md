@@ -5,19 +5,16 @@
 ```
 用户操作（评论/回复/点赞/收藏/关注/评论点赞）
     ↓
-业务 Service（NotificationService.send(msg) → 写表 + 发 MQ）
+业务 Service（NotificationService.send(msg) → 写表，事务提交后发 MQ）
     ↓
 RabbitMQ 通知队列（notification.push）
     ↓
 MQ 消费者（NotificationListener）
-    ├── 在线用户 → SSE 实时推送（前端铃铛红点 + 列表刷新）
-    └── 离线用户 → 下次登录通过 /unread 拉取
+    ├── 在线用户 → /ws/chat 推送 notification_update，前端按需刷新
+    └── 离线用户 → 登录或重连时补查未读数，打开通知页后查列表
 ```
 
-**推拉结合**：
-- **推**：在线用户通过 SSE 实时收到通知
-- **拉**：前端首次连接 / 断线重连时，调 `/unread-count` 和 `/unread` 对齐状态
-- 以 `notification` 表作为持久化事实源，"推"只是锦上添花
+站内通知和私信复用 WebSocket。前端收到更新信号后合并刷新 `/unread-count`，通知页打开时同时刷新 `/list`。通知正文和未读状态以 MySQL 的 `notification` 表为准。
 
 ## 二、数据库
 
@@ -49,7 +46,7 @@ CREATE TABLE notification (
 
 ## 三、通知类型枚举
 
-`src/main/java/com/easyjob/enums/NotificationTypeEnum.java`
+`services/blog-service/src/main/java/com/easyjob/enums/NotificationTypeEnum.java`
 
 ```java
 @Getter
@@ -144,23 +141,17 @@ public void send(NotificationMessage msg) {
 ```java
 @RabbitListener(queues = QUEUE_NOTIFICATION)
 public void handleNotification(NotificationMessage msg) {
-    sseEmitterService.sendToUser(msg.getUserId(), msg);
+    ChatWebSocketHandler.sendToUser(msg.getUserId(), Map.of("type", "notification_update"));
 }
 ```
 
-## 八、SSE 推送服务
+## 八、WebSocket 更新信号
 
-`SseEmitterService`：
-- `ConcurrentHashMap<Long, SseEmitter>` 存在线用户连接
-- `connect(userId)`：30 分钟超时；同一用户重连时 complete 旧连接覆盖
-- `sendToUser(userId, msg)`：不在线直接跳过，离线推送靠"拉"
-
-**为什么用 SSE 不用 WebSocket**：单向推送足够；基于 HTTP，复用鉴权/Nginx；浏览器 `EventSource` 原生自动重连；WebSocket 对通知这种场景过度设计。
+`ChatWebSocketHandler` 向接收用户的在线会话发送 `notification_update`，其他实例通过已有的 Redis Pub/Sub 转发。评论和回复事件附带入库时保存的预览，用于在当前可见的站内页面展示卡片。其他类型只发更新信号。前端复用私信的会话鉴权和退避重连，连接恢复后重新读取未读数和已打开的通知列表。
 
 ## 九、Controller
 
 `/api/notification` 下：
-- `GET /stream` SSE 连接
 - `GET /unread` 未读列表（最多 50）
 - `GET /unread-count` 未读数（铃铛红点）
 - `GET /list?page=1&size=20` 全部分页
@@ -237,16 +228,9 @@ private static String truncate(String s, int max) {
 - 有 `article_id` → 文章详情页；有 `target_id` 且 type 是评论类 → 锚定到评论
 - 只有 `target_id`（关注通知）→ 跳 `target_id` 对应用户主页
 
-## 十二、防重复推送（可选）
+## 十二、合并刷新
 
-当前 listener 直推。若后续开并发消费或重试，用 Redis 幂等：
-
-```java
-String key = "notify:pushed:" + msg.getNotificationId();
-if (Boolean.TRUE.equals(redisTemplate.opsForValue().setIfAbsent(key, "1", Duration.ofHours(1)))) {
-    sseEmitterService.sendToUser(msg.getUserId(), msg);
-}
-```
+前端在 200 ms 的窗口内合并更新信号。一次刷新读取服务端的未读总数，并更新当前打开的通知列表，重复事件不会增加未读数。若有未读数请求正在进行，完成后再补查一次。
 
 ## 十三、文件清单
 
@@ -257,7 +241,7 @@ if (Boolean.TRUE.equals(redisTemplate.opsForValue().setIfAbsent(key, "1", Durati
 | ✅ | `mapper/NotificationMapper.java` | |
 | ✅ | `service/NotificationService.java` | `extends IService<Notification>` |
 | ✅ | `service/impl/NotificationServiceImpl.java` | `send(NotificationMessage)` 单参签名 |
-| ✅ | `service/impl/SseEmitterService.java` | 含超时/断线/重连覆盖 |
+| ✅ | `config/ChatWebSocketHandler.java` | 定向发送更新信号，复用跨实例转发 |
 | ✅ | `listener/NotificationListener.java` | |
 | ✅ | `controller/NotificationController.java` | 含 `unread-count` |
 | ✅ | `enums/NotificationTypeEnum.java` | 5 个枚举值 |

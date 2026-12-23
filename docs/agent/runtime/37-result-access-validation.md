@@ -64,10 +64,10 @@ read_task_result 新增字面关键词和引用定位，保留旧字符范围参
 ```powershell
 $env:PYTHONPATH='python-agent'
 $env:PYTHONUTF8='1'
-.\python-agent\.venv\Scripts\python.exe -m evaluation.context_live --phase access --output temp/access-new
-.\python-agent\.venv\Scripts\python.exe -m evaluation.result_checkpoint_live --phase seed --output temp/checkpoint-new
-.\python-agent\.venv\Scripts\python.exe -m evaluation.result_checkpoint_live --phase resume --output temp/checkpoint-new
-.\python-agent\.venv\Scripts\python.exe -m evaluation.context_http_live --result-recovery --output temp/http-access-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.context_live --phase access --output temp/access-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.result_checkpoint_live --phase seed --output temp/checkpoint-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.result_checkpoint_live --phase resume --output temp/checkpoint-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.context_http_live --result-recovery --output temp/http-access-new
 ```
 
 输出目录必须尚不存在，resume 使用 seed 的同一个目录。模型对照会调用真实供应商；网站测试创建并清理专用账号。关闭 AGENT_CONTEXT_RESULT_ACCESS_ENABLED 并重启可恢复原自适应策略，不删除结果；关闭 AGENT_CONTEXT_TOOL_ADAPTIVE_INLINE 可再退回固定 32K 投影。回退策略不会移除新增可选读取接口。

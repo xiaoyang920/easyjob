@@ -24,6 +24,6 @@ Python 的 `/health` 恢复不代表 Java 中缓存的 Dubbo Reference 已经恢
 
 - `RpcPeerPoolTests` 包含相同地址的失效连接替换、在途调用排空和迟到错误回调，合计 7 项测试。
 - `tests/test_restart_guard.py` 覆盖新请求与重启竞争的两个顺序、准备／排队租约、缺失控制行、异常／取消释放和父进程结束。
-- `scripts/rpc-restart-http-smoke.py --restart-agent` 使用临时账号实际重启空闲 Python Agent，检查网关到 Java 到 Agent 的只读调用恢复，再用真实 MySQL 中的失败运行记录验证“继续”的请求准备。测试不调用 LLM，结束后清理自己的账号和会话。
+- `scripts/checks/rpc-restart-http-smoke.py --restart-agent` 使用临时账号实际重启空闲 Python Agent，检查网关到 Java 到 Agent 的只读调用恢复，再用真实 MySQL 中的失败运行记录验证“继续”的请求准备。测试不调用 LLM，结束后清理自己的账号和会话。
 - 结果记录在 `logs/rpc-restart-http-smoke.json`。后台重启器的输出写到文件，避免 Windows 子进程继承输出管道导致验收脚本无法退出。
 - 冒烟脚本现在要求重启完成后的第一个网关请求直接成功，不再通过重试隐藏首次 502；`--output` 可为每次实测保留独立报告。

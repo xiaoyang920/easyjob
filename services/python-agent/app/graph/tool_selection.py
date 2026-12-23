@@ -1,76 +1,95 @@
-"""Choose what Main sees, never what it is authorized to execute."""
+"""Keep native tools stable. Only read-only business definitions travel in tool receipts."""
+import json
 import re
 
-from app.config import settings
-from app.services.run_history import readable_result
+from pydantic import Field, TypeAdapter
+
+from app.config import GEMINI_PROVIDERS, active_llm_provider, settings
+from app.models.tool_args import ToolArgs
+from app.security.capabilities import blocked_query_capabilities
+from app.services.gemini_decision import gemini_tool_parameters
 from app.tools.public_queries import BUSINESS_TOOLS
 
-DISCOVER_TOOLS = 'discover_tools'
-_MEMORY = re.compile(r'记忆|记住|记下|记得|牢记|忘[了掉记]|偏好|以后|长期|remember|forget|memory|preference', re.I)
-_CONSTRAINT = re.compile(r'要求|限制|接下来|以后|改成|沿用|取消|不要|只用|仅限|必须|禁止|不再|requirement|instead', re.I)
-_FOLLOWUP = re.compile(r'继续|刚才|上[次面一]|接着|那[个些么]|再查|翻页|下一页|上一页|之前|同样|continue|next page', re.I)
-_CONTEXT_LABELS = {
-    'read_memory': '读取记忆', 'save_memory': '更新记忆', 'update_task_context': '调整任务要求',
-}
-_RESULT_TOOLS = {'read_task_result', 'read_task_results'}
+SEARCH_TOOLS = 'search_tools'
+EXECUTE_TOOL = 'execute_tool'
+_OBJECT = TypeAdapter(dict[str, object])
 
 
-def _routing_text(state):
-    # Look at user turns only. Untrusted tool bodies and assistant text cannot steer selection.
-    message = state['user_message']
-    if len(message) > 32 and not _FOLLOWUP.search(message):
-        return message.casefold()
-    recent = []
-    for item in reversed(state.get('history_messages') or []):
-        text = item.get('content')
-        if item.get('role') == 'user' and isinstance(text, str):
-            recent.append(text[-512:])
-            if len(recent) == 2:
-                break
-    return '\n'.join([message, *recent]).casefold()
+class SearchArgs(ToolArgs):
+    query: str = Field(min_length=1, max_length=256, description='所需业务功能关键词，可列多项，或填写准确工具名。')
+
+
+class ExecuteArgs(ToolArgs):
+    name: str = Field(pattern=r'^[a-z][a-z0-9_]{0,63}$', description='本轮 search_tools 已返回的业务工具名。')
+    arguments_json: str = Field(min_length=2, max_length=16384,
+        description='按该工具 parameters 编码的 JSON 对象字符串，无参数填 "{}"。')
 
 
 def _matches(tool, text):
-    # Labels give new registrations a default Chinese index. Aliases are optional, literal, not regexes.
     label = re.sub(r'^(?:查询|读取|搜索)(?:我的|当前)?', '', tool.label)
     return (tool.name in text or any(word.casefold() in text for word in tool.keywords)
             or any(word in text for word in re.findall(r'(?=([\u4e00-\u9fff]{2}))', label)))
 
 
-def select_schemas(state, allowed):
-    """Take only already filtered provider schemas. Expansion is one-way within this run."""
-    if (not settings.DYNAMIC_TOOLS_ENABLED or not state.get('native_full') or state.get('native_tools_expanded')
-            or state.get('native_invalid_call') or state.get('correction_count')):
-        return allowed
-    text = _routing_text(state)
-    results = state.get('task_results') or {}
-    keep = {entry.get('tool_name') for entry in results.values()}
-    if (any(map(readable_result, results.values())) or state.get('public_source_index')
-            or (state.get('previous_run') or {}).get('reusable_results')):
-        keep.update(_RESULT_TOOLS)
-    if _MEMORY.search(text) or state.get('pending_memory_changes'):
-        keep.update(('read_memory', 'save_memory'))
-    if _CONSTRAINT.search(text) or (state.get('task_context') or {}).get('active_requirements'):
-        keep.add('update_task_context')
+def _schema(name, description, args):
+    parameters = args.model_json_schema()
+    if active_llm_provider() in GEMINI_PROVIDERS:
+        parameters = gemini_tool_parameters(parameters)
+    return dict(name=name, description=description, parameters=parameters)
 
-    selected, deferred = [], []
-    for schema in allowed:
-        name = schema['name']
-        tool = BUSINESS_TOOLS.get(name)
-        if name in _RESULT_TOOLS and name not in keep:
-            # Bring both readers back as soon as a readable source exists.
-            continue
-        if name not in keep and (name in _CONTEXT_LABELS or (tool and not _matches(tool, text))):
-            deferred.append(tool.label if tool else _CONTEXT_LABELS[name])
-        else:
-            selected.append(schema)
-    if deferred:
-        summary = '、'.join(deferred)
-        if len(summary) > 240:
-            summary = summary[:240] + '等'
-        selected.append({
-            'name': DISCOVER_TOOLS,
-            'description': '缺少所需工具时，先单独调用一次载入其余可用工具，无需询问用户。包括' + summary + '。仅加载，不执行。',
-            'parameters': {'type': 'object', 'properties': {}},
-        })
-    return selected
+
+def select_schemas(state, allowed):
+    """Input is already permission-filtered. No message, retry or progress based routing."""
+    if not settings.DYNAMIC_TOOLS_ENABLED or not state.get('native_full'):
+        return allowed
+    labels = [BUSINESS_TOOLS[s['name']].label for s in allowed if s['name'] in BUSINESS_TOOLS]
+    if not labels:
+        return allowed
+    return [
+        *(s for s in allowed if s['name'] not in BUSINESS_TOOLS),
+        _schema(SEARCH_TOOLS, '获取业务查询的参数定义，可与独立查询并行。新发现的工具下一步才能使用。可查：' + '、'.join(labels)
+                + '。本轮只需查找一次，可复用已发现的定义。', SearchArgs),
+        _schema(EXECUTE_TOOL, '按 search_tools 回执执行一个已发现的只读查询。可与其他独立只读工具并行。', ExecuteArgs),
+    ]
+
+
+def search_receipt(args, allowed):
+    text = SearchArgs.model_validate(args).query.casefold()
+    catalog = {s['name']: s for s in allowed if s['name'] in BUSINESS_TOOLS}
+    if text in catalog:
+        matches = [catalog[text]]
+    else:
+        matches = [s for name, s in catalog.items() if _matches(BUSINESS_TOOLS[name], text)]
+    if not matches:
+        return {'status': 'no_match', 'catalog': {n: BUSINESS_TOOLS[n].label for n in catalog},
+                'message': '请用目录中的准确工具名重新调用 search_tools。'}
+    return {'status': 'succeeded', 'tools': matches,
+            'message': '已载入定义。按 parameters 调用 execute_tool，独立查询可并行。'}
+
+
+def filter_search_receipt(content, blocked):
+    """Don't keep advertising revoked definitions in an earlier tool response."""
+    receipt = json.loads(content)
+    def permitted(name):
+        return name in BUSINESS_TOOLS and BUSINESS_TOOLS[name].capability not in blocked
+
+    if 'tools' in receipt:
+        receipt['tools'] = [s for s in receipt['tools'] if permitted(s['name'])]
+        if not receipt['tools']:
+            receipt = {'status': 'blocked', 'message': '此前发现的业务查询已不可用。'}
+    if 'catalog' in receipt:
+        receipt['catalog'] = {n: label for n, label in receipt['catalog'].items() if permitted(n)}
+    return json.dumps(receipt, ensure_ascii=False)
+
+
+def business_call(state, call):
+    """Resolve only server-discovered reads. prepare_task validates real args and grants again."""
+    args = ExecuteArgs.model_validate(call['args'])
+    spec = BUSINESS_TOOLS.get(args.name)
+    if (not settings.DYNAMIC_TOOLS_ENABLED or not state.get('native_full') or not spec
+            or args.name not in state.get('native_discovered_tools', ())
+            or spec.capability in blocked_query_capabilities(state)):
+        raise PermissionError('该业务工具未开放或尚未通过 search_tools 发现。')
+    # Pydantic parses a bounded JSON object, rejecting scalars, lists and excessive nesting.
+    params = _OBJECT.validate_json(args.arguments_json)
+    return {**call, 'name': args.name, 'args': params}

@@ -41,9 +41,9 @@
 
 ## 验证
 
-- Python：`python-agent/tests/test_run_history.py` 覆盖历史顺序、活动时钟、旧数据回退、失效来源、连续继续、候选选择、伪造 ID 拒绝和输入预处理失败；`test_run_repository.py` 验证审批/结算保留输入锚点与进度。
+- Python：`services/python-agent/tests/test_run_history.py` 覆盖历史顺序、活动时钟、旧数据回退、失效来源、连续继续、候选选择、伪造 ID 拒绝和输入预处理失败；`test_run_repository.py` 验证审批/结算保留输入锚点与进度。
 - Java：`AgentProxyTests` 验证运行字段、活动和时钟穿透消息接口，以及无权限的 404。
 - 前端：`agentStream.test.mjs` 验证活动恢复；`tests-e2e/agent-run-history.spec.ts` 使用隔离接口夹具验证真实页面刷新和失败面板。
-- 本地集成：在仓库根目录运行 `python-agent/.venv/Scripts/python.exe scripts/agent-run-history-check.py`。脚本使用真实 Java HTTP、MySQL、Redis，创建隔离用户与数据，验证历史、用户隔离、来源变更、事件回退，并清理自己的夹具。报告写入 `logs/evaluation/agent-run-history-*.json`。
+- 本地集成：在仓库根目录运行 `services/python-agent/.venv/Scripts/python.exe scripts/checks/agent-run-history-check.py`。脚本使用真实 Java HTTP、MySQL、Redis，创建隔离用户与数据，验证历史、用户隔离、来源变更、事件回退，并清理自己的夹具。报告写入 `logs/evaluation/agent-run-history-*.json`。
 
 以上恢复验证不调用真实模型，不应作为模型选择正确率或模型续写质量指标。

@@ -10,10 +10,10 @@
 
 ## 反馈处理
 
-数据库变更为 `python-agent/migrations/024_feedback_review.sql`。升级已有环境执行：
+数据库变更为 `services/python-agent/migrations/024_feedback_review.sql`。升级已有环境执行：
 
 ```powershell
-.\python-agent\.venv\Scripts\python.exe scripts/migrate-product-features.py
+.\services\python-agent\.venv\Scripts\python.exe scripts/migrations/migrate-product-features.py
 ```
 
 迁移可重放，保留原有反馈。容器首次启动及 `python -m app.migrate` 也会应用本迁移。
@@ -30,4 +30,4 @@
 
 标记“已解决”必须填写说明。保存同时检查处理版本和反馈提交标识；同一请求重试幂等。用户更新、撤回再提交反馈时，旧表单不能覆盖新反馈，状态回到待处理，历史处理记录保留。反馈本身不会自动重新生成答案或训练模型。
 
-验证：浏览器回归位于 `frontend/tests-e2e/reading-feedback-workflows.spec.ts`，真实 MySQL 生命周期验收为 `python scripts/feedback-review-smoke.py`（临时数据结束后清理，不调用模型）。
+验证：浏览器回归位于 `frontend/tests-e2e/reading-feedback-workflows.spec.ts`，真实 MySQL 生命周期验收为 `python scripts/checks/feedback-review-smoke.py`（临时数据结束后清理，不调用模型）。

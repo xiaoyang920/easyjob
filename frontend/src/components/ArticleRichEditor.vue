@@ -31,6 +31,7 @@
 </template>
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { groupEdits } from '@/editor/transactions'
 import { ElMessage } from 'element-plus'
 import ElFocusTrap from 'element-plus/es/components/focus-trap/index.mjs'
 import '@/utils/editorHighlighting'
@@ -171,37 +172,26 @@ function applyProposal(proposal: EditorProposal, snapshotId: string): EditOutcom
   } else return { ok: false, message: '正文编辑器不处理标题修改' }
   // Roll back to the current document, which may contain unrelated user edits.
   const beforeHtml = editor.getHtml()
-  const originalApply = editor.apply
   const history = (editor as IDomEditor & { history: { undos: Operation[][]; redos: Operation[][] } }).history
   const previousUndos = history.undos.map(batch => [...batch]), previousRedos = history.redos.map(batch => [...batch])
-  const operations: Operation[] = []
-  // wangEditor bundles its own Slate history module. Group the actual editor's
-  // operations, retaining every earlier undo entry, into one explicit batch.
-  editor.apply = operation => {
-    if (operation.type !== 'set_selection') operations.push(operation)
-    originalApply(operation)
-  }
-  const groupHistory = () => { history.undos = operations.length ? [...previousUndos, operations].slice(-100) : previousUndos; history.redos = operations.length ? [] : previousRedos }
   try {
-    if (proposal.target === 'selection') {
-      SlateTransforms.select(editor, targetRange!)
-      SlateEditor.withoutNormalizing(editor, () => SlateTransforms.insertText(editor, proposal.after))
-    } else if (proposal.target === 'body') {
-      editor.setHtml(editorReplacementHtml(proposal.after, proposal.citations))
-    } else return { ok: false, message: '正文编辑器不处理标题修改' }
+    const operations = groupEdits(editor, 'ai', () => {
+      if (targetRange) {
+        SlateTransforms.select(editor, targetRange)
+        SlateEditor.withoutNormalizing(editor, () => SlateTransforms.insertText(editor, proposal.after))
+      } else editor.setHtml(editorReplacementHtml(proposal.after, proposal.citations))
+    })
     selectedRange = null
-    groupHistory()
     undoRecords.set(proposal.id, { version: contentVersion, batch: operations })
     if (undoRecords.size > 8) undoRecords.delete(undoRecords.keys().next().value!)
     emit('update:modelValue', editor.getHtml())
     return { ok: true, message: '已应用到正文，可用撤销恢复' }
   } catch {
-    editor.apply = originalApply
     editor.setHtml(beforeHtml)
     history.undos = previousUndos
     history.redos = previousRedos
     return { ok: false, message: '未能应用修改，已保留原文，请重新生成' }
-  } finally { editor.apply = originalApply }
+  }
 }
 function undoProposal(proposalId: string): EditOutcome {
   const editor = editorRef.value
@@ -281,32 +271,29 @@ function executeSlash(type: string) {
     const block = SlateEditor.node(editor, path)[0]
     if (SlateEditor.string(editor, range) !== '/' + slashQuery.value || !isCommandParagraph(block) || SlateEditor.string(editor, path) !== '/' + slashQuery.value) { slashOpen.value = false; return }
   } catch { slashOpen.value = false; return }
-  const history = (editor as IDomEditor & {history:{undos:Operation[][];redos:Operation[][]}}).history
-  const previous = history.undos.map(batch => [...batch]), operations: Operation[] = [], apply = editor.apply
-  editor.apply = operation => { if (operation.type !== 'set_selection') operations.push(operation); apply(operation) }
   try {
-    editor.focus()
-    SlateTransforms.select(editor, range)
-    SlateEditor.withoutNormalizing(editor, () => {
-      SlateTransforms.delete(editor)
-      if (type === 'pre' || type === 'divider') {
-        SlateTransforms.removeNodes(editor, {at:path})
-        const node = type === 'pre' ? {type:'pre',children:[{type:'code',language:'',children:[{text:''}]}]} : {type:'divider',children:[{text:''}]}
-        SlateTransforms.insertNodes(editor, node, {at:path})
-        if (type === 'divider') {
-          const after = [path[0]! + 1]
-          const paragraph = { type: 'paragraph', children: [{ text: '' }] }
-          SlateTransforms.insertNodes(editor, paragraph, {at:after})
-          SlateTransforms.select(editor, SlateEditor.start(editor, after))
-        } else SlateTransforms.select(editor, SlateEditor.start(editor, path))
-      } else {
-        SlateTransforms.setNodes(editor, {type: ['bullet','ordered'].includes(type) ? 'list-item' : type, ordered:type === 'ordered' ? true : type === 'bullet' ? false : undefined, level: ['bullet','ordered'].includes(type) ? 0 : undefined, checked:type === 'todo' ? false : undefined} as any, {at:path})
-        SlateTransforms.select(editor, SlateEditor.start(editor, path))
-      }
+    groupEdits(editor, 'slash', () => {
+      editor.focus()
+      SlateTransforms.select(editor, range)
+      SlateEditor.withoutNormalizing(editor, () => {
+        SlateTransforms.delete(editor)
+        if (type === 'pre' || type === 'divider') {
+          SlateTransforms.removeNodes(editor, {at:path})
+          const node = type === 'pre' ? {type:'pre',children:[{type:'code',language:'',children:[{text:''}]}]} : {type:'divider',children:[{text:''}]}
+          SlateTransforms.insertNodes(editor, node, {at:path})
+          if (type === 'divider') {
+            const after = [path[0]! + 1]
+            const paragraph = { type: 'paragraph', children: [{ text: '' }] }
+            SlateTransforms.insertNodes(editor, paragraph, {at:after})
+            SlateTransforms.select(editor, SlateEditor.start(editor, after))
+          } else SlateTransforms.select(editor, SlateEditor.start(editor, path))
+        } else {
+          SlateTransforms.setNodes(editor, {type: ['bullet','ordered'].includes(type) ? 'list-item' : type, ordered:type === 'ordered' ? true : type === 'bullet' ? false : undefined, level: ['bullet','ordered'].includes(type) ? 0 : undefined, checked:type === 'todo' ? false : undefined} as any, {at:path})
+          SlateTransforms.select(editor, SlateEditor.start(editor, path))
+        }
+      })
     })
-    history.undos = [...previous, operations].slice(-100)
-    history.redos = []
-  } finally { editor.apply = apply; slashOpen.value = false; slashRange = null }
+  } finally { slashOpen.value = false; slashRange = null }
 }
 function clearTypingMarks(editor: IDomEditor) {
   const entry = SlateEditor.above(editor, { match: node => SlateElement.isElement(node) && SlateEditor.isBlock(editor, node) })

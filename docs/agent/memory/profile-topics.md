@@ -6,4 +6,4 @@
 
 旧检查点的画像在构造 Main 上下文、比较并发修改前也会统一转换。画像编辑版本基于合并后的内容计算，旧页面提交旧字段会被拒绝，应刷新后编辑；不会静默覆盖新画像。沿用原来的用户隔离、事务与并发冲突检测。模型新增领域需携带已有列表，仅用户明确删除或替换时移除。
 
-验证：`test_structured_memory.py`、`test_memory_management.py`覆盖合并、保存、清空、防止旧标签复活、学习背景保留与并发版本冲突。`scripts/profile-topics-model-check.py`使用真实 Main 提示词检查明确关注、领域限定的新手背景、一次性问答以及追加关注领域，不写入数据库。
+验证：`test_structured_memory.py`、`test_memory_management.py`覆盖合并、保存、清空、防止旧标签复活、学习背景保留与并发版本冲突。`scripts/checks/profile-topics-model-check.py`使用真实 Main 提示词检查明确关注、领域限定的新手背景、一次性问答以及追加关注领域，不写入数据库。

@@ -1,5 +1,5 @@
 <template>
-  <div class="article-editor-page" :class="{ 'with-writing-assistant': showWritingAssistant }" :style="{ '--writing-ai-width': `${writingAssistantWidth}px` }">
+  <div class="article-editor-page" :class="{ 'with-writing-assistant': showWritingAssistant, 'tiptap-document': tiptapEnabled }" :style="{ '--writing-ai-width': `${writingAssistantWidth}px` }">
       <div class="editor-action-bar">
         <button type="button" class="autosave-status save-status-button" @click="completeSaveRequirements" role="status">{{ autosaveMessage }}</button>
         <button type="button" class="writing-ai-trigger" data-writing-ai-trigger
@@ -8,6 +8,7 @@
         </button>
         <button class="btn btn-cancel" @click="goBack">取消</button>
         <button class="btn btn-draft" :disabled="!articleReady || saving || isPending" @click="saveDraft">{{ isPublished ? "保存修改草稿" : "保存草稿" }}</button>
+        <button v-if="collabEnabled && !isPublished && !isPending" class="btn btn-draft" :disabled="!articleReady || saving || publishing || !!recoveryPending || autosaveConflict" @click="startCollab">多人协作</button>
         <button class="btn btn-publish" :disabled="!articleReady || saving || isPending" @click="publishArticle">{{ isPending ? '审核中' : '提交审核' }}</button>
       </div>
 
@@ -28,7 +29,7 @@
           type="text"
           class="title-input"
           @keydown.enter="focusBodyFromTitle"
-          placeholder="请输入文章标题..."
+          :placeholder="tiptapEnabled ? '请输入标题' : '请输入文章标题...'"
           maxlength="100"
         >
         
@@ -45,7 +46,7 @@
         ></textarea>
         
         <!-- 富文本编辑器 -->
-        <ArticleRichEditor ref="richEditor" v-model="valueHtml" layout="document" ai-reference :side-panel-open="showWritingAssistant" :side-panel-width="writingAssistantWidth" @fullscreen-change="editorFullscreen = $event" @quote-selection="referenceEditorSelection">
+        <component :is="articleEditor" ref="richEditor" @unsupported="fallbackEditor" :model-value="valueHtml" @update:model-value="onBodyInput" @ready="onEditorReady" layout="document" ai-reference :side-panel-open="showWritingAssistant" :side-panel-width="writingAssistantWidth" @fullscreen-change="editorFullscreen = $event" @quote-selection="referenceEditorSelection">
           <template #fullscreen-actions>
             <button type="button" class="writing-ai-trigger" data-writing-ai-trigger
               aria-controls="writing-ai-panel" :aria-expanded="showWritingAssistant" @click="toggleWritingAssistant">✦ 问 AI</button>
@@ -56,10 +57,10 @@
               :conversation-scope="writingConversationScope"
               :get-draft="getWritingDraft" :get-editor-context="readWritingContext" :apply-edit="applyWritingEdit" :undo-edit="undoWritingEdit"
               :selection-request="selectionReference" @selection-attached="finishSelectionReference"
-              @reference-attached="(id, text) => richEditor?.markReference(id, text)" @references-changed="ids => richEditor?.syncReferenceMarkers(ids)"
+              @reference-attached="(id: string, text: string) => richEditor?.markReference(id, text)" @references-changed="(ids: string[]) => richEditor?.syncReferenceMarkers(ids)"
               @close="closeWritingAssistant" @login-required="handleAuthExpired" />
           </template>
-        </ArticleRichEditor>
+        </component>
         
         <div class="editor-hint">
           <svg class="hint-icon" viewBox="0 0 24 24" fill="currentColor">
@@ -239,7 +240,30 @@ const router = useRouter()
 const coverInput = ref<HTMLInputElement | null>(null)
 const coverUploading = ref(false)
 const coverProgress = ref(0)
-const richEditor = ref<InstanceType<typeof ArticleRichEditor>>()
+// Keep the existing build and all non-article surfaces on wangEditor by default.
+const tiptapEnabled = ref(import.meta.env.VITE_EDITOR_ENGINE === 'tiptap'
+  || (import.meta.env.DEV && route.query.engine === 'tiptap'))
+const TiptapEditor = defineAsyncComponent(() => import('@/components/editor/TiptapRichEditor.vue'))
+const articleEditor = computed(() => tiptapEnabled.value ? TiptapEditor : ArticleRichEditor)
+// A late fallback mount can normalize HTML after markSaved(). Ignore the
+// initial echo and selection-only changes until the user edits the body.
+let fallbackBaseline: { original: string; rendered?: string } | undefined
+function onEditorReady(html: string) {
+  if (fallbackBaseline) fallbackBaseline.rendered = html
+}
+function onBodyInput(html: string) {
+  if (fallbackBaseline) {
+    if (valueHtml.value === fallbackBaseline.original && (fallbackBaseline.rendered === undefined || fallbackBaseline.rendered === html)) return
+    fallbackBaseline = undefined
+  }
+  valueHtml.value = html
+}
+function fallbackEditor() {
+  fallbackBaseline = { original: valueHtml.value }
+  tiptapEnabled.value = false
+  ElMessage.info('这篇文章包含新编辑器暂不支持的格式，已切回原编辑器')
+}
+const richEditor = ref<InstanceType<typeof ArticleRichEditor> | InstanceType<typeof TiptapEditor>>()
 const { read: readWritingContext, apply: applyWritingEdit, undo: undoWritingEdit, reset: resetWritingEdits } = createEditorProposalController({
   getEditor: () => richEditor.value,
   getFields: () => article.value,
@@ -369,7 +393,7 @@ function offerRecovery(){
 let localSaveSucceeded = false
 function persistLocal(){if(recoveryPending.value || !articleReady.value || isPending.value || localStorage.getItem('userId')!==recoveryOwner || editorSignature()===savedSignature.value)return;const ok=saveRecovery(localStorage,cacheKey(),{updatedAt:Date.now(),signature:editorSignature(),article:{...article.value},content:valueHtml.value,tags:[...tagList.value]});localSaveSucceeded=ok;if(!ok)autosaveMessage.value='本机暂存失败，请手动保存或复制正文'}
 function discardRecovery(){localStorage.removeItem(cacheKey());recoveryPending.value=null;scheduleAutosave()}
-function restoreLocalDraft(){const snapshot=recoveryPending.value;if(!snapshot)return;const metadata={articleId:article.value.articleId,revisionId:article.value.revisionId,expectedRevisionId:article.value.expectedRevisionId,expectedLockVersion:article.value.expectedLockVersion,lockVersion:article.value.lockVersion,revisionState:article.value.revisionState,status:article.value.status};autosaveConflict.value=!!metadata.articleId && snapshot.article.expectedLockVersion!==metadata.expectedLockVersion;article.value={...article.value,...snapshot.article,...(serverLoaded?metadata:{})};valueHtml.value=snapshot.content;tagList.value=[...snapshot.tags];articleReady.value=true;recoveryPending.value=null;autosaveMessage.value='已恢复本机内容';scheduleAutosave()}
+function restoreLocalDraft(){const snapshot=recoveryPending.value;if(!snapshot)return;fallbackBaseline=undefined;const metadata={articleId:article.value.articleId,revisionId:article.value.revisionId,expectedRevisionId:article.value.expectedRevisionId,expectedLockVersion:article.value.expectedLockVersion,lockVersion:article.value.lockVersion,revisionState:article.value.revisionState,status:article.value.status};autosaveConflict.value=!!metadata.articleId && snapshot.article.expectedLockVersion!==metadata.expectedLockVersion;article.value={...article.value,...snapshot.article,...(serverLoaded?metadata:{})};valueHtml.value=snapshot.content;tagList.value=[...snapshot.tags];articleReady.value=true;recoveryPending.value=null;autosaveMessage.value='已恢复本机内容';scheduleAutosave()}
 function scheduleAutosave(delay=5000){clearTimeout(autosaveTimer);if(!articleReady.value || isPending.value || recoveryPending.value || autosaveConflict.value || disposed || localStorage.getItem('userId')!==recoveryOwner)return;autosaveTimer=setTimeout(()=>void persistDraft(true),delay)}
 function onEditorChange(){if(!articleReady.value || editorSignature()===savedSignature.value || recoveryPending.value)return;autosaveRetries=0;clearTimeout(localTimer);localTimer=setTimeout(persistLocal,250);autosaveMessage.value='有修改，等待自动保存';scheduleAutosave()}
 function beforeUnload(event:BeforeUnloadEvent){if(articleReady.value && editorSignature()!==savedSignature.value){persistLocal();event.preventDefault();event.returnValue=''}}
@@ -464,6 +488,7 @@ function addHotTag(tagName: string) {
 async function fetchArticle() {
   const articleId = route.query.id as string
   if(articleId && articleId===skipFetchId){skipFetchId='';return}
+  fallbackBaseline = undefined
   clearTimeout(autosaveTimer);clearTimeout(localTimer);autosaveConflict.value=false;serverLoaded=!articleId
   articleReady.value = !articleId
   if (!articleId) { await nextTick();richEditor.value?.resetHistory();markSaved();offerRecovery();return }
@@ -471,6 +496,11 @@ async function fetchArticle() {
   try {
     const res = await request.get(`/article/${articleId}/edit`)
     if (res.code === 200 && res.data) {
+      if (res.data.collabSessionId) {
+        if (!disposed && articleId === route.query.id)
+          await router.replace({ name:'CollabDraft', params:{session:res.data.collabSessionId} })
+        return
+      }
       const status = editableArticleStatus(res.data.status)
       article.value = {
         ...article.value,
@@ -497,7 +527,7 @@ async function fetchArticle() {
       // server HTML. Its removal of unsupported HTML attributes is not a user edit.
       await nextTick()
       const normalized = richEditor.value?.readDocument().html
-      if (normalized !== undefined) valueHtml.value = normalized
+      if (normalized !== undefined && !fallbackBaseline) valueHtml.value = normalized
       richEditor.value?.resetHistory()
       articleReady.value = true
       serverLoaded=true
@@ -509,6 +539,28 @@ async function fetchArticle() {
     recoveryPending.value=readRecovery(localStorage,cacheKey())
     ElMessage.error(error.message || '获取文章失败，请刷新后重试')
   }
+}
+
+const collabEnabled = import.meta.env.VITE_COLLAB_ENABLED === 'true'
+async function startCollab() {
+  if (saving.value || !articleReady.value || isPublished.value || isPending.value || recoveryPending.value || autosaveConflict.value) return
+  if (!article.value.articleId || editorSignature() !== savedSignature.value) await persistDraft(false)
+  if (!article.value.articleId || disposed || saving.value || autosaveConflict.value || editorSignature() !== savedSignature.value) return
+  const {articleId,revisionId,lockVersion}=article.value
+  clearTimeout(autosaveTimer)
+  saving.value=true
+  try {
+    const result=await request.post('/collab',{articleId,revisionId,lockVersion})
+    if(disposed || articleId!==article.value.articleId)return
+    if(editorSignature()!==savedSignature.value){
+      persistLocal()
+      autosaveConflict.value=true
+      ElMessage.warning('协同已开启，新修改仅留在本页，请先复制再重新打开')
+      return
+    }
+    await router.push({name:'CollabDraft',params:{session:result.data.session}})
+  }catch(error:any){ElMessage.error(error.message || '无法开启协同')}
+  finally{saving.value=false}
 }
 
 // 保存草稿
@@ -586,7 +638,7 @@ async function publishArticle() {
     return
   }
   
-  if (!valueHtml.value.trim() || valueHtml.value === '<p><br></p>') {
+  if (!valueHtml.value.trim() || valueHtml.value === '<p><br></p>' || valueHtml.value === '<p></p>') {
     ElMessage.warning('请输入文章内容')
     return
   }
@@ -1514,4 +1566,12 @@ onBeforeUnmount(() => {
 @media(max-width:767px){.editor-container{padding:12px!important}}
 
 .editor-sidebar{scroll-margin-top:200px}
+
+:global(#app .tiptap-document .title-input){font-size:clamp(26px,3vw,34px);padding-left:52px}
+.tiptap-document .title-input::placeholder{color:var(--ej-muted)}
+.tiptap-document .summary-toggle{margin-left:52px}
+.tiptap-document :deep(.tiptap-editor){border:0;border-radius:0}
+.tiptap-document :deep(.tiptap-editor .toolbar){border-radius:0;border-top:1px solid var(--ej-line);padding-left:42px}
+.tiptap-document :deep(.tiptap-editor .ProseMirror p){margin-bottom:8px;line-height:1.8}
+@media(max-width:767px){:global(#app .tiptap-document .title-input){padding-left:35px}.tiptap-document .summary-toggle{margin-left:35px}.tiptap-document :deep(.tiptap-editor .toolbar){padding-left:6px}}
 </style>

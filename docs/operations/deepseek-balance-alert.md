@@ -4,7 +4,7 @@ Java 后端启动完成后，独立线程定期读取 DeepSeek 官方 `GET https
 
 ## 本地启用
 
-在 `python-agent/.env.runtime.local` 配置以下键（已为本次需求启用）：
+在 `services/python-agent/.env.runtime.local` 配置以下键（已为本次需求启用）：
 
 ```dotenv
 DEEPSEEK_BALANCE_ALERT_ENABLED=true
@@ -16,7 +16,7 @@ DEEPSEEK_BALANCE_ALERT_INTERVAL_SECONDS=600
 
 `scripts/prepare-local.py` 将这些配置写入 `temp/application-runtime.yml` 的 `deepseek.balance-alert`。修改配置后重新生成本地配置并重启 Java。源码示例默认关闭，未配置收件人时不可启用。SMTP 复用 `spring.mail` 账户；API 密钥和邮件授权码不能写入代码或日志。
 
-启用前应用迁移 `python-agent/migrations/028_provider_balance_monitor.sql`，通过 `app.migrate.apply_product_features` 记录版本和校验和。已有数据库只需应用此新增迁移，无须重建表。
+启用前应用迁移 `services/python-agent/migrations/028_provider_balance_monitor.sql`，通过 `app.migrate.apply_product_features` 记录版本和校验和。已有数据库只需应用此新增迁移，无须重建表。
 
 ## 判断与重试
 

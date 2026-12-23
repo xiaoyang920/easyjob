@@ -37,7 +37,7 @@ ES 写入异常、文本块更新超时、部分失败或版本冲突都会使�
 使用项目 Python 环境运行：
 
 ```powershell
-python-agent/.venv/Scripts/python.exe scripts/test-article-interactions.py --mysql
+services/python-agent/.venv/Scripts/python.exe scripts/checks/test-article-interactions.py --mysql
 ```
 
 脚本读取本地环境中的 MySQL 连接信息，密钥只通过进程环境传递。

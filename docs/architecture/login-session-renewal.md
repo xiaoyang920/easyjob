@@ -25,7 +25,7 @@
 
 ```powershell
 # 仓库根目录，服务运行后：只创建和清理独立临时用户，不记录凭据
-python-agent/.venv/Scripts/python.exe scripts/auth-renewal-smoke.py
+services/python-agent/.venv/Scripts/python.exe scripts/checks/auth-renewal-smoke.py
 # 前端并发、网络故障、退出/切换账号竞态
 cd frontend
 npm run test:auth

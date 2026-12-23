@@ -4,7 +4,7 @@
 
 ### 1.1 Planner 降级分支缺少 required_skills
 
-**文件**：`python-agent/app/graph/nodes/planner.py`
+**文件**：`services/python-agent/app/graph/nodes/planner.py`
 
 **问题**：`except` 块返回的 dict 没有 `required_skills`，state 里会缺这个 key。
 
@@ -21,7 +21,7 @@ except Exception as e:
 
 ### 1.2 非流式 chat() 接口缺少 user_id
 
-**文件**：`python-agent/app/main.py`
+**文件**：`services/python-agent/app/main.py`
 
 **问题**：`chat_stream` 里有 `"user_id": request.user_id`，但 `chat()` 接口的 `initial_state` 没传。
 
@@ -36,13 +36,13 @@ initial_state: AgentState = {
 
 ### 1.3 创建 Skill 示例文件
 
-**目录**：`python-agent/app/skills/definitions/`
+**目录**：`services/python-agent/app/skills/definitions/`
 
 需要创建目录和至少 2 个示例 Skill md 文件（spring_boot.md、interview_prep.md），否则 SkillRegistry 启动时扫描不到任何 Skill。
 
 ### 1.4 实现 create_draft_article Tool
 
-**文件**：`python-agent/app/tools/article_tool.py`
+**文件**：`services/python-agent/app/tools/article_tool.py`
 
 设计文档已有（`docs/agent/tools/new-tools-design.md`），需要：
 - 实现 Tool 函数，调用 Java 后端 API
@@ -51,7 +51,7 @@ initial_state: AgentState = {
 
 ### 1.5 清理 CostTracker 死代码
 
-**文件**：`python-agent/app/services/observability.py`
+**文件**：`services/python-agent/app/services/observability.py`
 
 删除 `CostTracker` 类，没有任何地方调用。
 
@@ -70,7 +70,7 @@ initial_state: AgentState = {
 
 **缓存 key**：`py_ctx:{conversation_id}`，TTL 2 小时
 
-**改动文件**：`python-agent/app/services/conversation.py`
+**改动文件**：`services/python-agent/app/services/conversation.py`
 
 ```python
 # get_context_for_llm 加缓存
@@ -124,7 +124,7 @@ def _context_cache_key(self, conversation_id: int) -> str:
 
 **方案**：在每个 Worker 的核心调用外包一层 `asyncio.wait_for`。
 
-**改动文件**：`python-agent/app/graph/tool_executor.py`
+**改动文件**：`services/python-agent/app/graph/tool_executor.py`
 
 ```python
 import asyncio
@@ -156,7 +156,7 @@ async def run_tool_agent(
 - 缓存 Planner 的输出（active_workers + task_descriptions + required_skills）
 - TTL 5 分钟，同一个会话内相似问题直接复用
 
-**改动文件**：`python-agent/app/graph/nodes/planner.py`
+**改动文件**：`services/python-agent/app/graph/nodes/planner.py`
 
 ```python
 import hashlib
@@ -189,7 +189,7 @@ async def planner_node(state: AgentState) -> dict:
 
 **方案**：在 `run_tool_agent` 的 Tool 执行环节加缓存层。
 
-**改动文件**：`python-agent/app/graph/tool_executor.py`
+**改动文件**：`services/python-agent/app/graph/tool_executor.py`
 
 ```python
 TOOL_CACHE_TTL = 120  # 2 分钟

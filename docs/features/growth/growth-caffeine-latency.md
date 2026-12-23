@@ -42,8 +42,8 @@
 按第四轮验收文档准备测试类和依赖 classpath 后：
 
 ```powershell
-.\python-agent\.venv\Scripts\python.exe scripts\growth-seckill-lab.py --latency-only
-.\python-agent\.venv\Scripts\python.exe scripts\growth-seckill-lab.py --latency-only --profile 3000:256
+.\services\python-agent\.venv\Scripts\python.exe scripts\benchmarks\growth-seckill-lab.py --latency-only
+.\services\python-agent\.venv\Scripts\python.exe scripts\benchmarks\growth-seckill-lab.py --latency-only --profile 3000:256
 ```
 
 `--latency-only` 不执行进程崩溃和中间件重启矩阵；未提供此参数时仍执行完整验收。所有环境均独立创建并按归属清理，正式服务限流配置没有调整。

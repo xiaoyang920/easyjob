@@ -64,4 +64,4 @@ Main 整体 96K 触发评估、24K 近期软预算、4K 摘要上限与无收益
 
 日志：`logs/optimization-python-second.log`、`logs/optimization-java-final.log`、`logs/optimization-durability-live.json`、`logs/optimization-service-smoke.json`、`logs/optimization-rag-benchmark.json`。
 
-可重跑：项目根目录执行 `python-agent/.venv/Scripts/python.exe scripts/verify-durable-jobs.py` 或 `scripts/benchmark-retrieval.py`。前者需要已经初始化的专用 RAG 评测用户，仅使用可回滚事务；后者会调用实际 embedding 与 ES 服务。
+可重跑：项目根目录执行 `services/python-agent/.venv/Scripts/python.exe scripts/checks/verify-durable-jobs.py` 或 `scripts/benchmarks/benchmark-retrieval.py`。前者需要已经初始化的专用 RAG 评测用户，仅使用可回滚事务；后者会调用实际 embedding 与 ES 服务。

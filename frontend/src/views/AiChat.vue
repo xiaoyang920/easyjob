@@ -170,6 +170,14 @@
                 :connected="browserLink.state !== 'disconnected' && browserLink.id === msg.interruptPayload.browserSessionId"
                 :busy="loading || resuming || browserCardBusy"
                 @focus="focusPausedBrowser(msg)" @resume="resumePausedBrowser(msg)" @end="endPausedBrowser(msg)" />
+              <BatchToolApproval v-else-if="msg.interrupted && msg.interruptPayload?.kind === 'tool_approval' && msg.interruptPayload.items?.length"
+                :key="msg.interruptPayload.approvalId" :items="msg.interruptPayload.items"
+                :summary="msg.interruptPayload.readSummary" :busy="resuming || loading"
+                @submit="handleResume('decide', msg, $event)">
+                <template v-if="msg.interruptPayload.readSummary" #summary>
+                  <CodeContent :html="renderMarkdown(msg.interruptPayload.readSummary, msg.interruptPayload.citations || msg.citations || [])" @expand="openCodeViewer" />
+                </template>
+              </BatchToolApproval>
               <div v-else-if="msg.interrupted && msg.interruptPayload?.kind === 'tool_approval'" class="interrupt-actions tool-approval">
                 <span class="tool-approval-kicker">待你确认的操作</span>
                 <h3>{{ msg.interruptPayload.toolLabel }}</h3>
@@ -412,6 +420,7 @@ import { historyPage, questionPreviews } from '@/utils/historyPaging'
 import { aiConversationStatus, aiRunItems, isAiRunRead, markAiRunRead, setViewedAiConversation, trackAiRun, refreshAiRuns } from '@/utils/aiRuns'
 import { createChatSession, bindConversationId, beginChatOperation, finishChatOperation, releaseChatSessions, type ChatSession } from '@/utils/chatSessions'
 import * as agentApi from '@/services/agent'
+import BatchToolApproval from '@/components/BatchToolApproval.vue'
 import { approvalRecovery } from '@/utils/approvalRecovery'
 import { adoptCheckpointTurn, isContinuationCommand } from '@/utils/checkpointContinuation'
 import AiDraftEditor from '@/components/AiDraftEditor.vue'

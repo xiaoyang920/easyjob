@@ -37,5 +37,5 @@
 `tests/test_grounding_contract_repair.py` 覆盖缺依据后的修复、二次失败、伪造编号、修正后的再次核验、计数、超时、权限、取消和章节裁剪。全量离线验证：
 
 ```powershell
-python-agent/.venv/Scripts/python.exe scripts/run-agent-offline-tests.py
+services/python-agent/.venv/Scripts/python.exe scripts/run-agent-offline-tests.py
 ```

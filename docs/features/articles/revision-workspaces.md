@@ -40,7 +40,7 @@ AI “确认保存草稿”不等于文章“审核发布”。agent_run 的保�
 
 ## 迁移 020
 
-先停止 Java/Agent 写入，再执行 `scripts/apply-revision-workspace-migration.py`。
+先停止 Java/Agent 写入，再执行 `scripts/migrations/apply-revision-workspace-migration.py`。
 迁移添加工作区字段、唯一索引，补全旧 AI 草稿缺少的 revision，并保留所有原 info 行、正文和标签关联。
 脚本验证迁移前后的原文及关联摘要一致，并验证重跑不新增版本。
 旧未发布 info 行暂作兼容记录；新的草稿不会再创建这种记录。
@@ -48,9 +48,9 @@ AI “确认保存草稿”不等于文章“审核发布”。agent_run 的保�
 
 ## 验证
 
-- `mvn '-Dtest=!EasyjobApplicationTests' test`（不包含依赖外部环境的 Spring 全上下文测试）
-- `python scripts/article-review-check.py`：本地 HTTP/MySQL、隔离用户和文章，审核/撤回竞态、工作稿复用、版本校验、计数及通知。
-- `python scripts/agent-draft-workspace-check.py`：真实内部服务接口、隔离 Agent run，无 LLM 调用；确认重试、私有读取、锁冲突、元数据保留及删除保护。
+- `mvn -pl services/blog-service -am -Dsurefire.failIfNoSpecifiedTests=false '-Dtest=!EasyjobApplicationTests' test`（不包含依赖外部环境的 Spring 全上下文测试）
+- `python scripts/checks/article-review-check.py`：本地 HTTP/MySQL、隔离用户和文章，审核/撤回竞态、工作稿复用、版本校验、计数及通知。
+- `python scripts/checks/agent-draft-workspace-check.py`：真实内部服务接口、隔离 Agent run，无 LLM 调用；确认重试、私有读取、锁冲突、元数据保留及删除保护。
 - `python -m unittest discover -s tests -p test_private_drafts.py`：生产写作图的 Checkpoint 恢复和网关锁参数传递。
 # 数据访问分层
 

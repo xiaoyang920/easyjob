@@ -18,8 +18,8 @@ Main 的一次结构化输出可同时包含业务 action 和 memory_changes。�
 
 ## 验证
 
-- python-agent/tests/test_background_memory.py：入队无副作用、重放、租约失效、正常结束后保存、取消、并发修改、事务回滚及本轮工具约束。
+- services/python-agent/tests/test_background_memory.py：入队无副作用、重放、租约失效、正常结束后保存、取消、并发修改、事务回滚及本轮工具约束。
 - test_structured_memory.py：同一次 Main 调用附带变更，不额外调用模型，保存故障不阻断业务，提前成功声明被修正。
-- scripts/background-memory-check.py：隔离的本地 MySQL、真实后台 worker 与 Java HTTP。决策 ES 阶段使用模拟适配器，避免调用付费嵌入服务；不代表新增的 ES 性能或模型质量测评。
+- scripts/checks/background-memory-check.py：隔离的本地 MySQL、真实后台 worker 与 Java HTTP。决策 ES 阶段使用模拟适配器，避免调用付费嵌入服务；不代表新增的 ES 性能或模型质量测评。
 
 无需新增记忆表或新服务，复用现有后台任务表和 FastAPI 生命周期中的 worker。

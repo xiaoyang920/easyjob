@@ -30,7 +30,7 @@ Main 使用 `retrieve.target=knowledge`、`urls=[...]`、`allow_web=true` 读取
 
 ## 验证
 
-- `python-agent/tests/test_editor_tools.py`：真实状态图调度、快照绑定、权限、读取预算、内容核验失败、网页读取及回放。
+- `services/python-agent/tests/test_editor_tools.py`：真实状态图调度、快照绑定、权限、读取预算、内容核验失败、网页读取及回放。
 - `frontend/tests-e2e/editor-tools.spec.ts`：重复文本选区定位、修改预览、确认应用、整体撤销、原文冲突和取消关联。
 - `RpcInteropTests`：实际 Java Dubbo Triple 与 Python grpcio 双向互通，验证编辑快照字段传输；不连接业务数据库或模型。
 

@@ -100,7 +100,7 @@ Worker 带反馈重新执行
 ### 3.3 实现
 
 ```python
-# 新增文件：python-agent/app/services/review.py
+# 新增文件：services/python-agent/app/services/review.py
 
 REVIEW_PROMPT = """评估以下回答的质量。
 

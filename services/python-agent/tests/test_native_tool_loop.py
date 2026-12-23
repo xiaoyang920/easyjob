@@ -39,7 +39,7 @@ class StreamingModel(FakeListChatModel):
     requests: list[list[BaseMessage]] = Field(default_factory=list)
 
     def bind_tools(self, tools, **kwargs):
-        assert 'ready_to_answer' not in {tool['name'] for tool in tools}
+        assert 'ready_to_answer' not in {tool.get('name', tool.get('type')) for tool in tools}
         return self.bind(tools=tools, **kwargs)
 
     async def _astream(self, messages, **kwargs):
@@ -50,7 +50,12 @@ class StreamingModel(FakeListChatModel):
 
 
 def runtime_payload(messages):
-    return json.loads(next(message.content for message in messages if message.name == 'easyjob_runtime'))
+    for message in messages:
+        if message.name == 'easyjob_runtime':
+            return json.loads(message.content)
+        if isinstance(message.content, str) and message.content.startswith('easyjob_runtime\n'):
+            return json.loads(message.content.split('\n', 1)[1])
+    raise AssertionError('Missing runtime message')
 
 
 def tool_receipts(messages):

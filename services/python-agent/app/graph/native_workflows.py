@@ -14,7 +14,6 @@ READ_DRAFT = 'read_draft'
 WRITE_DRAFT = 'create_article_draft'
 DELEGATE = 'delegate_tasks'
 LONG_WORKFLOW_TOOLS = frozenset({WRITE_DRAFT, DELEGATE})
-WORKFLOW_NAMES = ('drafts', 'delegation')
 CREATE_DRAFT_REQUEST = re.compile(
     r'^(?:你\s*)?(?:(?:请|麻烦|帮我)\s*)*(?:把(?:刚才|上面|这)(?:的|篇|段|个|份)?(?:文章|内容|回答)\s*)?'
     r'(?:(?:写|整理|改)(?:成|为)(?:平台|站内)?草稿|(?:保存|存)(?:成|为|入|到)?草稿(?:箱)?|'
@@ -79,23 +78,16 @@ class CreateDraftArgs(BaseModel):
 def workflow_schemas(state):
     if not state.get('native_full'):
         return []
-    enabled = set(state.get('native_workflows') or ())
-    tools = []
-    missing = [name for name in WORKFLOW_NAMES if name not in enabled]
-    if missing:
-        discovery = DiscoverWorkflowArgs.model_json_schema()
-        discovery['properties']['workflow']['enum'] = missing
-        if 'drafts' in enabled:
-            discovery['properties']['workflow']['description'] = '仅用于复杂任务委派。草稿流程已经载入。'
-        tools.append({'name': DISCOVER_WORKFLOW, 'description': '按需载入尚未启用的流程工具', 'parameters': discovery})
-    if 'drafts' in enabled:
-        tools.append({'name': WRITE_DRAFT,
-                      'description': '用户要求草稿且已有足够主题、提纲或资料时单独调用。生成或更新一篇草稿，核验后等待用户确认保存。',
-                      'parameters': CreateDraftArgs.model_json_schema()})
-    if 'delegation' in enabled:
-        tools.append({'name': DELEGATE, 'description': '单独调用以委派有依赖的检索和分析任务，使用任务 ID 连接结果',
-                      'parameters': DependencyPlan.model_json_schema()})
-    return tools
+    # Activation is enforced by workflow_plan, not by changing the provider's tool prefix.
+    return [
+        {'name': DISCOVER_WORKFLOW, 'description': '载入尚未在 active_workflows 中启用的流程。',
+         'parameters': DiscoverWorkflowArgs.model_json_schema()},
+        {'name': WRITE_DRAFT,
+         'description': '需启用 drafts。用户要求草稿且已有足够主题、提纲或资料时单独调用。生成或更新一篇草稿，核验后等待用户确认保存。',
+         'parameters': CreateDraftArgs.model_json_schema()},
+        {'name': DELEGATE, 'description': '需启用 delegation。单独调用以委派有依赖的检索和分析任务，使用任务 ID 连接结果。',
+         'parameters': DependencyPlan.model_json_schema()},
+    ]
 
 
 class DraftDependencyUnavailable(ValueError):

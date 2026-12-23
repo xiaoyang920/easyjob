@@ -13,7 +13,7 @@ public final class SocketCredentials {
     private SocketCredentials() {}
 
     public static boolean blogSocket(String path) {
-        return "/ws/article".equals(path) || "/ws/chat".equals(path);
+        return "/ws/draft".equals(path) || "/ws/article".equals(path) || "/ws/chat".equals(path);
     }
 
     public static String bearer(List<String> protocols) {

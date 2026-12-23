@@ -242,7 +242,7 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
             conversation_id=11, native_workflows=['drafts'], editor_context=snapshot(),
             public_source_index={source_id: directory})
         discovery = next(schema for schema in native.tool_schemas(state) if schema['name'] == 'discover_workflow')
-        self.assertEqual(['delegation'], discovery['parameters']['properties']['workflow']['enum'])
+        self.assertEqual(['drafts', 'delegation'], discovery['parameters']['properties']['workflow']['enum'])
         model = StreamingModel(responses=[
             response('discover_workflow', 'duplicate', {'workflow': 'drafts'}),
             response('read_task_result', 'empty', {'source_task_id': source_id, 'queries': ['上线验收']}),
@@ -287,8 +287,12 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
                 steps.append(response('create_article_draft', 'draft', args))
                 state = workflow_state('生成或更新项目周报草稿', run_id=RUN_ID, execution_token='first')
                 initial_tools = {schema['name'] for schema in native.tool_schemas(state)}
-                self.assertNotIn('read_draft', initial_tools)
-                self.assertNotIn('create_article_draft', initial_tools)
+                self.assertTrue({'read_draft', 'create_article_draft'} <= initial_tools)
+                self.assertEqual(native.tool_schemas(state), native.tool_schemas(state | {'native_workflows': ['drafts']}))
+                with self.assertRaises(ValueError):
+                    native.prepare_task(state, 'read_draft', {'article_id': 42}, 'read')
+                with self.assertRaises(ValueError):
+                    native.workflow_plan(state, tool('create_article_draft', 'draft', args), 1, {})
                 state_read = {'status': 'succeeded', 'result': doc['content'], 'draft_document': doc,
                               'citations': [], 'article_cards': []}
                 config = {'configurable': {'thread_id': f'draft-{decision}', 'execution_token': 'first'},

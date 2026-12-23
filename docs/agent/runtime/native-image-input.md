@@ -30,6 +30,6 @@
 
 Python 的 `.env.example` 已提供 `DEEPSEEK_MODEL=deepseek-flash`。Java 的 Spring AI 对话模型选择为 DeepSeek，保留智谱 Embedding；文章和查询向量化不在本次识图切换范围内。
 
-`python-agent/tests/test_native_multimodal.py` 使用本地生成的测试图片和 HTTP MockTransport，验证真实 SDK 序列化、用户隔离、历史图片、请求大小和 Token 预算，全程不发送真实用户图片或调用付费模型。
+`services/python-agent/tests/test_native_multimodal.py` 使用本地生成的测试图片和 HTTP MockTransport，验证真实 SDK 序列化、用户隔离、历史图片、请求大小和 Token 预算，全程不发送真实用户图片或调用付费模型。
 
-可选真实验收使用 `scripts/native-vision-smoke.py`：仅发送脚本临时生成的四色图，同时检查原生图片、流式返回和结构化工具调用，会消耗少量模型额度。结果保存到 `logs/native-vision-live.json`；它是连通性和协议验收，不是识图准确率评测。
+可选真实验收使用 `scripts/checks/native-vision-smoke.py`：仅发送脚本临时生成的四色图，同时检查原生图片、流式返回和结构化工具调用，会消耗少量模型额度。结果保存到 `logs/native-vision-live.json`；它是连通性和协议验收，不是识图准确率评测。

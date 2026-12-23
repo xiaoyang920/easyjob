@@ -21,6 +21,12 @@ test('real chat component switches, receives parallel replies, resumes and cance
   const source = fileURLToPath(new URL('../src/views/AiChat.vue', import.meta.url))
   const { descriptor } = parse(await readFile(source, 'utf8'))
   let script = compileScript(descriptor, { id:'chat-session-qa', inlineTemplate:true }).content
+  const batchPath = fileURLToPath(new URL(`.batch-qa-${process.pid}.mjs`, import.meta.url))
+  const batchSource = parse(await readFile(new URL('../src/components/BatchToolApproval.vue', import.meta.url), 'utf8')).descriptor
+  const batchScript = compileScript(batchSource, { id: 'batch-qa', inlineTemplate: true }).content
+  await writeFile(batchPath, ts.transpileModule(batchScript, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  }).outputText)
   const editorPath = fileURLToPath(new URL(`.draft-editor-qa-${process.pid}.mjs`,import.meta.url))
   const editorSource = parse(await readFile(new URL('../src/components/AiDraftEditor.vue',import.meta.url),'utf8')).descriptor
   let editorScript = compileScript(editorSource,{id:'draft-editor-qa',inlineTemplate:true}).content
@@ -132,6 +138,7 @@ test('real chat component switches, receives parallel replies, resumes and cance
   }
   script = script.replace(/^import .* from ['"]([^'"]+\.vue)['"]\s*$/gm, line => {
     const name=line.match(/^import (\w+)/)[1]
+    if(name==='BatchToolApproval') return `const BatchToolApproval=(await import('${pathToFileURL(batchPath).href}')).default`
     if(name==='BrowserControl') return 'const BrowserControl={methods:{getPresence:async()=>undefined},render:()=>null}'
     if(name==='AiConversationSidebar') return `const AiConversationSidebar=(await import('${pathToFileURL(sidebarPath).href}')).default`
     if(name==='CodeContent') return `const {h:codeRoot}=await import('vue');const CodeContent={props:['html'],setup:props=>()=>codeRoot('div',{innerHTML:props.html})}`
@@ -297,11 +304,32 @@ test('real chat component switches, receives parallel replies, resumes and cance
     await select('会话 B')
     assert.equal(streams[6].signal.aborted,false)
     assert.equal(input().disabled,false)
+    await send('查余额，并创建两条 Issue')
+    await settle(() => streams.length === 8)
+    const batch = { kind: 'tool_approval', runId: 'batch-run', approvalId: 'batch-id', readSummary: '余额 137',
+      items: ['one', 'two'].map(id => ({ approvalId: id, toolLabel: '创建 Issue', operation: 'github.create_issue',
+        targetLabel: 'team/project', arguments: { title: id, body: '<strong>保持纯文本</strong>' } })) }
+    streams[7].emit('__INTERRUPTED__:' + JSON.stringify(batch))
+    streams[7].finish()
+    await settle(() => button('确认提交') && !button('全部允许').disabled)
+    assert.ok(document.querySelector('.approval-batch').textContent.includes('余额 137'))
+    assert.equal(document.querySelector('.approval-batch .field strong'), null)
+    assert.equal(button('确认提交').disabled, true)
+    await click(button('全部允许'))
+    await click(document.querySelectorAll('.approval-batch article')[1].querySelectorAll('button')[1])
+    assert.equal(streams.length, 8)
+    await click(button('确认提交'))
+    await settle(() => streams.length === 9)
+    assert.deepEqual(streams[8].body, { conversationId: '102', runId: 'batch-run', approvalId: 'batch-id',
+      action: 'decide', decisions: { one: 'approve', two: 'reject' } })
+    reply(streams[8], '已创建一条 Issue')
+    await tick()
     app.unmount(); app=null
     assert.equal(streams[6].signal.aborted,true,'unmount releases all readers')
   } finally {
     app?.unmount()
     await unlink(modulePath)
+    await unlink(batchPath)
     await unlink(editorPath)
     await unlink(sidebarPath)
     await Promise.all([...generated.values()].map(url => unlink(fileURLToPath(url))))

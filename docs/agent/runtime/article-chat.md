@@ -43,10 +43,10 @@ Main 仍按 answer/retrieve/delegate/write_draft 决策。RetrievalRequest.artic
 可在已运行的本地开发服务上复验。脚本依赖已有 RAG 评测样例，只创建专用临时账号和文章，通过本地配置签发测试令牌，不打印令牌。
 
 ```powershell
-.\python-agent\.venv\Scripts\python.exe scripts/article-chat-smoke.py setup
-.\python-agent\.venv\Scripts\python.exe scripts/article-chat-smoke.py api
-.\python-agent\.venv\Scripts\python.exe scripts/article-chat-smoke.py inspect
-.\python-agent\.venv\Scripts\python.exe scripts/article-chat-smoke.py cleanup
+.\services\python-agent\.venv\Scripts\python.exe scripts/checks/article-chat-smoke.py setup
+.\services\python-agent\.venv\Scripts\python.exe scripts/checks/article-chat-smoke.py api
+.\services\python-agent\.venv\Scripts\python.exe scripts/checks/article-chat-smoke.py inspect
+.\services\python-agent\.venv\Scripts\python.exe scripts/checks/article-chat-smoke.py cleanup
 ```
 
 测试清单保存在 temp/article-chat-fixtures.json；出现中途失败时保留它，按该清单 cleanup，避免修改现有用户的数据。

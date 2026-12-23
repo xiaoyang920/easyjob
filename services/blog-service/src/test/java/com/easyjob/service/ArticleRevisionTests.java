@@ -28,6 +28,24 @@ class ArticleRevisionTests {
         when(store.findRevisionArticle(5L)).thenReturn(List.of(Map.of("article_id",42L)));
     }
     Map<String,Object> article(){return new HashMap<>(Map.of("article_id",42L,"user_id",7L,"status",1,"latest_revision_id",5L,"published_revision_id",3L));}
+    @Test void activeCollaborationBlocksLegacyWritersEvenWithLatestLock() {
+        Map<String,Object> head=Map.of("article_id",42L,"author_id",7L,"revision_id",5L,"state",0,
+                "collab_session_id","active","lock_version",1L,"payload","{}");
+        when(store.lockCurrentRevision(42L)).thenReturn(List.of(head));
+        when(store.lockRevision(5L)).thenReturn(List.of(head));
+        ArticleCreateDTO dto=new ArticleCreateDTO();
+        dto.setExpectedRevisionId("5");dto.setExpectedLockVersion(1L);
+        List<org.junit.jupiter.api.function.Executable> writes=List.of(
+                ()->service.save(7L,42L,dto),()->service.submit(7L,42L,"5",1L),
+                ()->service.discard(7L,42L,5L),()->service.delete(7L,42L),
+                ()->service.updateAgentDraft(7L,42L,"5",1L,"标题","","<p>新内容</p>"));
+        for(var action:writes){
+            var error=assertThrows(BusinessException.class,action);
+            assertEquals(409,error.getCode());
+            assertTrue(error.getMessage().contains("协同"));
+        }
+        verify(store,never()).saveWorkingRevision(anyString(),anyString(),anyInt(),anyInt(),anyLong());
+    }
     @Test void repeatedFirstSaveReusesIdentityAndDoesNotCreateAnotherVersion() throws Exception {
         ArticleCreateDTO dto=new ArticleCreateDTO();dto.setClientRequestId("d2bd1b6e-e431-43c7-810b-9f01750a29c7");dto.setTitle("同一草稿");dto.setContent("<p>正文</p>");dto.setStatus(0);
         Map<String,Object> payload=org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,"payload",dto,false);

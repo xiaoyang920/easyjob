@@ -89,6 +89,8 @@ async def node_activity(state, node, status):
         "prepare_draft": "准备草稿资料", "collect_draft": "完成草稿处理",
         "browser_authorization": "确认浏览器访问", "browser_pause": "等待你处理网页",
         "browser_reobserve": "重新读取任务页", "final_gate": "核对引用与来源"}
+    if node == 'native_execute_tools' and state.get('native_pending_writes'):
+        labels[node] = '整理查询和待确认操作' if state.get('native_pending_calls') else '核对待确认操作'
     if node not in labels:
         return
     if node == 'final_gate':

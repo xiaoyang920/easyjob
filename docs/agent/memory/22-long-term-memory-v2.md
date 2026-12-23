@@ -3,7 +3,7 @@
 > 文档状态：**历史目标方案，当前实现已部分落地，以下内容不能整体视为已实现**  
 > 最后更新：2026-08-21  
 > 适用范围：EasyJob Python Agent 的跨会话长期记忆  
-> 当前实现基线：`python-agent/app/services/memory.py`  
+> 当前实现基线：`services/python-agent/app/services/memory.py`  
 > 架构依赖：`21-main-agent-subagent-staged-architecture.md`
 
 > 当前补充（2026-10-01）：动态 Main 已实现独立画像/有效约束启动上下文、按需事件/决策召回、明确用户要求的结构化变更、用户/会话范围、active/inactive状态、run幂等回执及索引重试。博客业务不引入项目实体。当前准确实现见 [结构化记忆运行说明](23-structured-memory-runtime.md)；本文 goal、有效期、全量分类、增量提取水位及旧 PlannedTask/阶段规划等仍是历史目标设计，不等于已实现。

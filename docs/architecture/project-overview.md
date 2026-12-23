@@ -139,7 +139,7 @@ Agent 检索支持完整查询跳过额外改写、容量及过期受控的查�
 
 回归入口：`frontend/tests-e2e/product-features.spec.ts`、`scripts/checks/product-features-smoke.py`。真实接口脚本只操作本机临时夹具，不调用模型或发送邮件，结束后清理。
 
-多标签页同步只消费其他页面写入的 Agent 状态缓存，不会再次拉取并回写，避免请求循环。通知 SSE 每个标签页独立持有连接，失败采用退避重连；网关把后台状态轮询、通知重连和用户操作的限流预算分开。Playwright 使用独立的3100端口（可设置 `E2E_PORT`），不会启动或关闭用户正在使用的3000端口服务。回归见 `frontend/tests-e2e/multi-tab-monitor.spec.ts` 和只读的 `scripts/checks/notification-multitab-smoke.py`。
+多标签页同步只消费其他页面写入的 Agent 状态缓存，不会再次拉取并回写，避免请求循环。通知和私信共用每个标签页内的 WebSocket，连接失败后退避重连，并补查通知未读数和已打开的列表。网关为后台状态轮询和用户操作分配独立的限流预算。Playwright 使用独立的3100端口（可设置 `E2E_PORT`），不会启动或关闭用户正在使用的3000端口服务。回归见 `frontend/tests-e2e/multi-tab-monitor.spec.ts` 和只读的 `scripts/checks/notification-multitab-smoke.py`。
 
 ## 后台角色、运行指标与推荐反馈
 

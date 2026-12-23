@@ -109,14 +109,14 @@ COMMENT 'HITL 产生的草稿 article_id（引用 article_info.article_id），N
 
 ## 4. 后端流程改造
 
-### 4.1 Python Agent（`python-agent/`）
+### 4.1 Python Agent（`services/python-agent/`）
 
 #### 4.1.1 `writing_worker_node`：结构化产出 DraftOutput
 
 把 `generate_draft` 的输出从"一整段 markdown"改成"结构化对象"，一次 LLM 调用同时拿到 **title / summary / content / tags**，避免二次解析、避免"草稿箱列表空摘要"。
 
 ```python
-# python-agent/app/graph/nodes/writing_worker.py（伪代码，仅示意改动点）
+# services/python-agent/app/graph/nodes/writing_worker.py（伪代码，仅示意改动点）
 from pydantic import BaseModel, Field
 
 
@@ -202,7 +202,7 @@ if user_decision == "approve":
 按 §3.4 的字段填充策略，一次把所有"自动可算"的字段补齐：
 
 ```python
-# python-agent/app/services/draft_service.py（新建）
+# services/python-agent/app/services/draft_service.py（新建）
 import re
 from datetime import datetime
 

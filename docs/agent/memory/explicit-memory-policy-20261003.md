@@ -19,6 +19,6 @@ ES 查询只选 decision，MySQL 回查只接受当前用户、当前适用范�
 - 本地真实 MySQL/Java API 专项：8 项通过，验证默认分页排除旧事件、归档独立分页、拒绝重新启用、可删除、旧候选经数据库回查被排除及退役入口不创建任务。该专项模拟了过期 ES 候选，不调用付费模型或 embedding；ES 类型过滤由单元回归验证。
 - 评测账号及专项夹具均已清理，用户原有记录未删除。
 
-可复现入口：`python -m evaluation.scenarios live --categories memory --concurrency 2 --allow-writes --fail-on-contract --output <新目录>`（在 python-agent 目录运行），及 `python-agent/.venv/Scripts/python.exe scripts/explicit-memory-check.py`（仓库根目录运行）。前者需要运行中的本地服务并调用真实模型。
+可复现入口：`python -m evaluation.scenarios live --categories memory --concurrency 2 --allow-writes --fail-on-contract --output <新目录>`（在 python-agent 目录运行），及 `services/python-agent/.venv/Scripts/python.exe scripts/checks/explicit-memory-check.py`（仓库根目录运行）。前者需要运行中的本地服务并调用真实模型。
 
 本次报告：`logs/evaluation/explicit-memory-20261003/summary.json`、`logs/explicit-memory-storage.txt`；单元结果见 `logs/explicit-memory-tests.txt`、`logs/explicit-memory-java-tests.txt` 和 `logs/explicit-memory-frontend-tests.txt`。

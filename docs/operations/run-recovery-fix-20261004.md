@@ -22,8 +22,8 @@
 - Python 373 项回归：首次运行只有取消测试仍假设“最后一条 SQL 必为状态更新”失败；实现现在还会释放并发名额，修正断言后相关仓库测试重新全部通过。其余 372 项首次通过，包括新心跳、权限、状态恢复与超时测试。
 - Java 91 项业务测试通过，包括会话运行代理身份和无运行返回值验证。
 - 前端 47 项测试通过；TypeScript/Vite 构建通过。
-- `scripts/run-recovery-check.py` 的 18 项真实本地 SQL/Java HTTP 检查通过：无 runId 查询、关闭订阅仍保持执行、无读者心跳续租、审批保留、失联回收、并发名额释放、旧代次不能续租/提交、同会话唯一运行及其他用户拒绝访问。测试不调用模型，生成的用户/会话/运行等临时数据已清理。
+- `scripts/checks/run-recovery-check.py` 的 18 项真实本地 SQL/Java HTTP 检查通过：无 runId 查询、关闭订阅仍保持执行、无读者心跳续租、审批保留、失联回收、并发名额释放、旧代次不能续租/提交、同会话唯一运行及其他用户拒绝访问。测试不调用模型，生成的用户/会话/运行等临时数据已清理。
 
 报告：`logs/evaluation/run-recovery-20261004-233454.json`。
-数据库迁移：`python-agent/migrations/009_executor_heartbeat.sql`，已应用本地数据库。
+数据库迁移：`services/python-agent/migrations/009_executor_heartbeat.sql`，已应用本地数据库。
 本次没有在已登录浏览器中执行完整 UI 关闭/重开场景；验证以真实接口、执行器与前端测试为依据。

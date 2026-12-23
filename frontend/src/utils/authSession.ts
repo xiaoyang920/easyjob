@@ -60,7 +60,7 @@ export async function recoverAccessToken(rejected: string | null, user: string |
   return ensureAccessToken(true)
 }
 
-export function openAuthenticatedSocket(path: '/ws/article' | '/ws/chat', token: string) {
+export function openAuthenticatedSocket(path: '/ws/article' | '/ws/chat' | '/ws/draft', token: string) {
   const url = new URL(path, window.location.href)
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   const credential = btoa(token).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')

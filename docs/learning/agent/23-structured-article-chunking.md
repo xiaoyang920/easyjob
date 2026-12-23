@@ -650,8 +650,8 @@ p50/p95 检索延迟
 
 - `docs/learning/agent/20-rag-optimization.md`：RAG Query Rewrite、Filter、RRF、Rerank、Citation 总路线。
 - `docs/learning/agent/21-main-agent-subagent-staged-architecture.md`：Search Subagent 与权限上下文。
-- `src/main/java/com/easyjob/agent/component/DocumentChunkService.java`：当前固定 Token 分片实现。
-- `src/main/java/com/easyjob/listener/ArticleVectorListener.java`：当前向量消息消费入口。
-- `src/main/java/com/easyjob/agent/component/EsVectorStore.java`：当前 Embedding 与 ES 写入。
+- `services/blog-service/src/main/java/com/easyjob/agent/component/DocumentChunkService.java`：当前固定 Token 分片实现。
+- `services/blog-service/src/main/java/com/easyjob/listener/ArticleVectorListener.java`：当前向量消息消费入口。
+- `services/blog-service/src/main/java/com/easyjob/agent/component/EsVectorStore.java`：当前 Embedding 与 ES 写入。
 - `frontend/src/views/CreateArticle.vue`：当前 wangEditor HTML 来源。
 - `frontend/src/views/ArticleDetail.vue`：当前 HTML 展示入口。

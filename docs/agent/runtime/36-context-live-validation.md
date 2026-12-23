@@ -64,9 +64,9 @@
 ```powershell
 $env:PYTHONPATH='python-agent'
 $env:PYTHONUTF8='1'
-.\python-agent\.venv\Scripts\python.exe -m evaluation.context_live --phase standard --output temp/context-live-new-standard
-.\python-agent\.venv\Scripts\python.exe -m evaluation.context_live --phase long --output temp/context-live-new-long
-.\python-agent\.venv\Scripts\python.exe -m evaluation.context_http_live --output temp/context-http-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.context_live --phase standard --output temp/context-live-new-standard
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.context_live --phase long --output temp/context-live-new-long
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.context_http_live --output temp/context-http-new
 ```
 
 前两项会产生真实模型费用但不写业务数据；第三项需要本地完整服务链，创建并清理独立账号。报告只证明上述场景；大规模并发、多模态长对话、文章写作及跨进程压缩落库仍需分别验证。
@@ -99,5 +99,5 @@ $env:PYTHONUTF8='1'
 ```powershell
 $env:PYTHONPATH='python-agent'
 $env:PYTHONUTF8='1'
-.\python-agent\.venv\Scripts\python.exe -m evaluation.context_live --phase results --output temp/context-results-new
+.\services\python-agent\.venv\Scripts\python.exe -m evaluation.context_live --phase results --output temp/context-results-new
 ```

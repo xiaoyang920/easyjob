@@ -45,8 +45,8 @@ END、多待执行节点、审批 interrupt、State 内 cancelled 标记、已�
 
 ## 离线验证
 
-专项用例位于 `python-agent/tests/test_checkpoint_recovery.py`，使用真实 StateGraph 和 LatestRunRedisSaver wrapper，底层是 InMemorySaver/fake，不连接 Redis/MySQL 或模型。覆盖 None 恢复保留已完成检索、父子 namespace、旧写入 fencing、双击认领、活动重连、超时释放、审批/草稿/取消拒绝，以及权限和网页时效。
+专项用例位于 `services/python-agent/tests/test_checkpoint_recovery.py`，使用真实 StateGraph 和 LatestRunRedisSaver wrapper，底层是 InMemorySaver/fake，不连接 Redis/MySQL 或模型。覆盖 None 恢复保留已完成检索、父子 namespace、旧写入 fencing、双击认领、活动重连、超时释放、审批/草稿/取消拒绝，以及权限和网页时效。
 
-全套运行入口：`python-agent/.venv/Scripts/python.exe scripts/run-agent-offline-tests.py`。该脚本先安装不可移除的 socket/DNS audit guard；仅放行 Windows asyncio 自身的本地 socketpair。真实 Redis Stack、MySQL 行锁和生产模型不在此轮离线验证范围。
+全套运行入口：`services/python-agent/.venv/Scripts/python.exe scripts/run-agent-offline-tests.py`。该脚本先安装不可移除的 socket/DNS audit guard；仅放行 Windows asyncio 自身的本地 socketpair。真实 Redis Stack、MySQL 行锁和生产模型不在此轮离线验证范围。
 
 2026-10-21 本轮验证记录：补充纯“继续”路由、手动停止恢复及执行代次隔离测试后，Python 全套 938 条：929 条通过、9 条跳过，0 失败/错误，网络拦截审计记录为空。日志为 `checkpoint-continuation-offline-tests.log`。前端构建成功，agent-stream 29 条通过，新增恢复交互单元测试 5 条通过。未重启服务，未调用真实模型；真实 Redis/MySQL 集成验证仍不在本轮范围内。

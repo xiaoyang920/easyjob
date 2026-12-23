@@ -58,7 +58,7 @@
       <div class="content-left">
         <!-- 标签页 -->
         <div class="tabs">
-          <div
+          <div 
             :class="['tab-item', { active: currentTab === 'article' }]"
             @click="switchTab('article')"
           >
@@ -66,14 +66,14 @@
             文章
             <span class="tab-badge">{{ userInfo.articleCount || 0 }}</span>
           </div>
-          <div
+          <div 
             :class="['tab-item', { active: currentTab === 'collect' }]"
             @click="switchTab('collect')"
           >
             <SpaceIcon :pack="iconPack" name="collect"><svg viewBox="0 0 1059 1024"><path d="M253.488042 1024c-16.9 0-33.2875-5.1125-47.6125-15.3625-26.625-18.425-39.425-49.6625-34.3125-81.925l40.9625-251.9c1.5375-10.2375-1.5375-20.475-8.7-27.65L28.213042 466.4375c-22.0125-22.525-29.1875-55.3-19.45-84.9875 9.725-29.7 35.325-51.2 66.05-55.8125l237.575-36.35c10.75-1.5375 19.4625-8.1875 24.0625-17.925L441.388042 48.125c13.825-29.7 42.5-48.125 75.2625-48.125s61.4375 18.4375 75.2625 48.125l104.45 223.2375c4.6125 9.725 13.825 16.375 24.0625 17.925L958.000542 325.625a82.355 82.355 0 0 1 66.05 55.8125c10.2375 29.7 2.5625 62.4625-19.45 84.9875l-175.625 180.7375c-7.1625 7.175-10.2375 17.925-8.7 27.65l40.9625 251.9c5.125 31.75-8.1875 63.4875-34.3 81.925-26.1125 18.4375-59.9 20.4875-88.0625 4.6125l-206.85-114.6875c-9.725-5.1125-20.9875-5.1125-30.7125 0l-207.3625 115.2c-12.8125 6.65-26.6375 10.2375-40.4625 10.2375zM516.650542 51.2c-12.8 0-23.55 7.1625-29.1875 18.4375L383.525542 292.875c-11.775 25.0875-35.325 43.0125-62.975 47.1l-237.575 36.35c-12.2875 2.05-21.5 9.7375-25.6 21.5-4.1 11.775-1.025 24.0625 7.675 32.775L240.688042 611.325c18.4375 18.95 26.625 45.5625 22.525 71.675L222.250542 934.9125c-2.05 12.8 3.075 24.575 13.3125 31.7375 10.2375 7.175 23.0375 7.6875 33.7875 1.5375l207.3625-115.2c25.0875-13.825 55.3-13.825 80.3875 0l207.3625 115.2c10.75 6.1375 23.55 5.625 33.8-1.5375 10.2375-7.1625 15.3625-18.95 13.3125-31.7375L770.625542 683.0125c-4.1-26.1125 4.1-52.7375 22.525-71.675l175.625-180.7375c8.7-8.7 11.2625-20.9875 7.675-32.775-4.0875-11.775-13.3125-19.9625-25.6-21.5l-237.5625-36.35c-27.65-4.0875-51.2-22.0125-62.975-47.1L545.838042 69.6375c-5.625-11.2625-16.375-18.4375-29.1875-18.4375z m0 0" fill="currentColor"/></svg></SpaceIcon>
             收藏
           </div>
-          <div
+          <div 
             :class="['tab-item', { active: currentTab === 'like' }]"
             @click="switchTab('like')"
           >
@@ -89,8 +89,8 @@
 
         <!-- 过滤器 -->
         <div class="filter-bar">
-          <button
-            v-for="filter in filters"
+          <button 
+            v-for="filter in filters" 
             :key="filter.value"
             :class="['filter-btn', { active: currentOrder === filter.value }]"
             @click="changeOrder(filter.value)"
@@ -107,7 +107,7 @@
         <ContentState v-else-if="articleError" kind="error" title="内容暂时无法加载" :description="articleError" @retry="fetchArticles()" />
         <ContentState v-else-if="articles.length === 0" kind="empty" title="暂无内容" />
         <div v-else class="article-grid">
-          <div
+          <div 
             v-for="(article, articleIndex) in articles"
             :key="article.articleId"
             class="article-card"
@@ -121,13 +121,13 @@
             @click="viewArticle(article.articleId)"
           >
             <div class="cover-wrapper">
-              <img
+              <img 
                 v-if="articleCoverUrl(article.coverImage)"
                 v-lazyload="{
                   src: getThumbUrl(articleCoverUrl(article.coverImage)) || articleCoverUrl(article.coverImage),
                   fallback: articleCoverUrl(article.coverImage)
                 }"
-                :alt="article.title"
+                :alt="article.title" 
                 class="article-cover"
                 @error="handleCoverError($event, article.coverImage)"
               >
@@ -148,16 +148,16 @@
 
         <!-- 分页 -->
         <div v-if="!loading && !articleError && articles.length > 0" class="pagination">
-          <button
-            class="page-btn"
+          <button 
+            class="page-btn" 
             :disabled="currentPage === 1"
             @click="changePage(currentPage - 1)"
           >
             上一页
           </button>
           <span class="page-info">{{ currentPage }} / {{ totalPages || 1 }}</span>
-          <button
-            class="page-btn"
+          <button 
+            class="page-btn" 
             :disabled="currentPage >= totalPages"
             @click="changePage(currentPage + 1)"
           >
@@ -176,7 +176,7 @@
             {{ userInfo.noticeInfo || '暂无公告' }}
           </div>
         </div>
-
+        
         <!-- 硬币信息 -->
         <div v-if="isOwner" class="sidebar-card">
           <div class="card-title">硬币余额</div>
@@ -191,7 +191,7 @@
             </div>
           </div>
         </div>
-
+        
         <!-- 个人信息 -->
         <div class="sidebar-card">
           <div class="card-title">个人信息</div>
@@ -347,7 +347,7 @@ async function fetchFollowStatus() {
   isFollowing.value = false
   if (isOwner.value || !localStorage.getItem('token') || !userId.value) return
   const viewedId = userId.value
-
+  
   try {
     const res = await request.get(`/user/${userId.value}/follow-status`)
     if (viewedId === userId.value && res.code === 200 && res.data) {
@@ -364,7 +364,7 @@ async function fetchArticles(reset = false) {
   if (reset) {
     currentPage.value = 1
   }
-
+  
   articleError.value = ''
   if (tabNeedsLogin.value) {
     articles.value = []
@@ -374,7 +374,7 @@ async function fetchArticles(reset = false) {
     return
   }
   loading.value = true
-
+  
   try {
     if (!userId.value) throw new Error('请先登录或选择要查看的用户')
     let url = ''
@@ -385,10 +385,10 @@ async function fetchArticles(reset = false) {
     } else if (currentTab.value === 'like') {
       url = `/action/user/${userId.value}/like?page=${currentPage.value}&size=12&order=${currentOrder.value}`
     }
-
+    
     const res = await request.get(url, { signal: ticket.signal })
     if (!ticket.isCurrent()) return
-
+    
     if (res.code === 200 && res.data) {
       articles.value = res.data.records || []
       totalPages.value = res.data.pages || 0
@@ -441,14 +441,14 @@ async function startChat() {
     openAuthDialog()
     return
   }
-
+  
   chatBusy.value = true
   try {
     // 创建或获取聊天会话，传递对方用户ID
     await request.post('/chat/conversation/create', {
       targetUserId: userId.value
     })
-
+    
     // 跳转到聊天页面
     router.push('/chat')
   } catch (error: any) {
@@ -465,13 +465,13 @@ async function startChat() {
 function handleCoverError(e: Event, originalCoverImage?: string) {
   const target = e.target as HTMLImageElement
   const currentSrc = target.src
-
+  
   // 如果当前是缩略图加载失败，回退到原图
   if (currentSrc.includes('/thumbnails/') && originalCoverImage) {
     target.src = articleCoverUrl(originalCoverImage)
     return
   }
-
+  
   // 原图也加载失败，隐藏图片显示渐变背景
   target.style.display = 'none'
 }
@@ -1252,127 +1252,127 @@ onUnmounted(() => {
     padding: 0 12px;
     height: 55px;
   }
-
+  
   .logo {
     font-size: 18px;
     flex-shrink: 0;
   }
-
+  
   .search-box {
     flex: 1;
     margin: 0 10px;
     min-width: 0;
   }
-
+  
   .search-box input {
     height: 34px;
     font-size: 12px;
   }
-
+  
   .nav-right {
     display: flex;
     gap: 8px;
     flex-shrink: 0;
   }
-
+  
   .nav-btn {
     padding: 6px 10px;
     font-size: 12px;
     white-space: nowrap;
     border-radius: 15px;
   }
-
+  
   .space-header {
     margin-top: 60px;
     height: auto;
     min-height: 200px;
     padding: 25px 15px;
   }
-
+  
   .header-content {
     flex-direction: column;
     align-items: center;
     text-align: center;
     gap: 15px;
   }
-
+  
   .user-avatar {
     width: 80px;
     height: 80px;
   }
-
+  
   .user-info {
     margin-left: 0;
   }
-
+  
   .username {
     font-size: 20px;
     justify-content: center;
   }
-
+  
   .user-bio {
     font-size: 13px;
   }
-
+  
   .user-stats {
     justify-content: center;
     gap: 25px;
     flex-wrap: wrap;
   }
-
+  
   .stat-item {
     text-align: center;
   }
-
+  
   .stat-value {
     font-size: 18px;
   }
-
+  
   .header-actions {
     margin-top: 15px;
     justify-content: center;
     flex-wrap: wrap;
     gap: 10px;
   }
-
+  
   .main-content {
     padding: 15px;
     flex-direction: column;
   }
-
+  
   .content-left {
     width: 100%;
   }
-
+  
   .tab-header {
     padding: 10px 12px;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
   }
-
+  
   .tab-btn {
     padding: 8px 14px;
     font-size: 13px;
     white-space: nowrap;
   }
-
+  
   .articles-list {
     padding: 12px;
   }
-
+  
   .article-card {
     padding: 12px;
   }
-
+  
   .article-info h3 {
     font-size: 14px;
   }
-
+  
   .article-summary {
     font-size: 12px;
     -webkit-line-clamp: 2;
   }
-
+  
   .article-cover {
     width: 90px;
     height: 60px;
@@ -1386,122 +1386,122 @@ onUnmounted(() => {
     padding: 0 8px;
     height: 50px;
   }
-
+  
   .logo {
     font-size: 16px;
     flex-shrink: 0;
   }
-
+  
   .logo-icon {
     width: 28px;
     height: 28px;
   }
-
+  
   .logo-text {
     display: none;
   }
-
+  
   .search-box {
     display: none;
   }
-
+  
   .nav-right {
     gap: 5px;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
   }
-
+  
   .nav-btn {
     padding: 5px 8px;
     font-size: 11px;
     white-space: nowrap;
   }
-
+  
   .space-header {
     margin-top: 55px;
     min-height: 180px;
     padding: 20px 12px;
   }
-
+  
   .user-avatar {
     width: 70px;
     height: 70px;
   }
-
+  
   .username {
     font-size: 18px;
   }
-
+  
   .user-bio {
     font-size: 12px;
   }
-
+  
   .user-stats {
     gap: 15px;
   }
-
+  
   .stat-value {
     font-size: 16px;
   }
-
+  
   .stat-label {
     font-size: 11px;
   }
-
+  
   .header-actions {
     gap: 8px;
   }
-
+  
   .action-btn {
     padding: 8px 14px;
     font-size: 12px;
   }
-
+  
   .main-content {
     padding: 12px 10px;
   }
-
+  
   .tab-header {
     padding: 8px 10px;
   }
-
+  
   .tab-btn {
     padding: 6px 10px;
     font-size: 12px;
   }
-
+  
   .articles-list {
     padding: 10px;
   }
-
+  
   .article-card {
     padding: 10px;
     flex-direction: column-reverse;
     gap: 10px;
   }
-
+  
   .article-info {
     width: 100%;
   }
-
+  
   .article-info h3 {
     font-size: 14px;
   }
-
+  
   .article-summary {
     font-size: 11px;
   }
-
+  
   .article-cover {
     width: 100%;
     height: 130px;
     border-radius: 8px;
   }
-
+  
   .article-meta {
     font-size: 11px;
   }
-
+  
 }
 
 </style>

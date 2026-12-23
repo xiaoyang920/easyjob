@@ -353,9 +353,18 @@ class RunService:
         edited = getattr(request, 'edited_draft', None)
         if payload.get('kind') == 'tool_approval':
             matches = approval_id and not request.draft_hash and payload.get('approvalId') == approval_id
-            if request.action not in ('approve', 'reject') or edited is not None:
+            decisions = getattr(request, 'decisions', None)
+            if 'items' in payload and edited is None:
+                from app.services.tool_approval import validate_decisions
+                try:
+                    validate_decisions(payload, request.action, decisions)
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
+            elif request.action not in ('approve', 'reject') or edited is not None or decisions is not None:
                 raise HTTPException(422, '工具审批只支持确认或拒绝')
         else:
+            if getattr(request, 'decisions', None) is not None:
+                raise HTTPException(422, '草稿不接受批量审批')
             matches = not approval_id and request.draft_hash and payload.get('draftHash') == request.draft_hash
         if not matches:
             raise await self.approval_conflict(str(request.run_id), "审批内容与检查点版本不一致")

@@ -30,7 +30,7 @@
 
 ## 数据库与接口
 
-先运行 `cd python-agent; .\.venv\Scripts\python.exe -m app.migrate`。新增 `007_delivery_and_admission.sql` 创建 admission 控制行/租约表、SSE 帧表，并增加私信幂等字段与唯一索引。迁移已经在本地执行；迁移器校验已执行文件的 checksum。
+先运行 `cd services/python-agent; .\.venv\Scripts\python.exe -m app.migrate`。新增 `007_delivery_and_admission.sql` 创建 admission 控制行/租约表、SSE 帧表，并增加私信幂等字段与唯一索引。迁移已经在本地执行；迁移器校验已执行文件的 checksum。
 
 - `GET /health`：轻量存活检查。
 - `GET /health/ready`：MySQL、普通 Redis、Checkpoint Redis JSON/Search 索引、Elasticsearch 检查；失败为 503，结果缓存 5 秒，单依赖超时 2 秒。
@@ -66,14 +66,14 @@ HTTP 断线后后台继续执行。已完成运行即使事件被回收，也能
 
 ```
 # Python
-cd python-agent
+cd services/python-agent
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 .\.venv\Scripts\python.exe -m evaluation.scenarios live --include-web --concurrency 4 --allow-writes --fail-on-contract --output ../logs/evaluation/scenarios-optimized-final-20261003
 
 # 真实基础设施专项；先确保没有其他 Agent 运行
 cd ..
-.\python-agent\.venv\Scripts\python.exe scripts/runtime-fault-check.py
-.\python-agent\.venv\Scripts\python.exe scripts/message-delivery-check.py
+.\services\python-agent\.venv\Scripts\python.exe scripts/checks/runtime-fault-check.py
+.\services\python-agent\.venv\Scripts\python.exe scripts/checks/message-delivery-check.py
 ```
 
 评测数据是预先编写的合成场景，答案事实质量、每条引用是否支持结论等仍需人工审阅。第三方联网结果和模型输出会随时间变化，应保留原始输出、版本与失败分母。

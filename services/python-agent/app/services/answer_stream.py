@@ -24,6 +24,8 @@ def has_tool_markup(text):
 
 def model_reply_interrupted(message):
     metadata = getattr(message, 'response_metadata', None) or {}
+    if metadata.get('status') in ('incomplete', 'failed', 'cancelled'):
+        return True
     reason = metadata.get('normalized_finish_reason') or metadata.get('finish_reason')
     return str(getattr(reason, 'value', reason)).lower() in {
         'length', 'max_tokens', 'content_filter', 'safety', 'recitation',
@@ -166,6 +168,9 @@ class DirectAnswerStream:
 
     @staticmethod
     def native_tool_output(message):
+        content = getattr(message, 'content', None)
+        if isinstance(content, list) and any(isinstance(b, dict) and b.get('type') == 'tool_search_call' for b in content):
+            return True
         return any(getattr(message, field, None) for field in ('tool_call_chunks', 'tool_calls', 'invalid_tool_calls'))
 
     def discard_native(self, key=None):

@@ -18,9 +18,9 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
-import type { IDomEditor } from '@wangeditor/editor'
+type ChangeSource = { on: (name: 'change', listener: () => void) => void; off: (name: 'change', listener: () => void) => void }
 
-const props = defineProps<{ editor: IDomEditor; root?: HTMLElement; documentLayout: boolean; fullscreen: boolean; sidePanelOpen?: boolean }>()
+const props = defineProps<{ editor: ChangeSource; root?: HTMLElement; documentLayout: boolean; fullscreen: boolean; sidePanelOpen?: boolean }>()
 const emit = defineEmits<{ headingsChange: [count: number] }>()
 type Entry = { key: number; text: string; level: number; element: HTMLElement }
 const entries = shallowRef<Entry[]>([]), active = ref<number>(), open = ref(false), stickyTop = ref(0)
@@ -34,7 +34,7 @@ let nextKey = 0, frame = 0, scanNeeded = true, disposed = false, observer: Resiz
 
 function refresh() {
   frame = 0
-  const root = props.root, body = root?.querySelector('[data-slate-editor]')
+  const root = props.root, body = root?.querySelector('[data-slate-editor], [data-tiptap-body]')
   if (!root || !body || disposed) return
   if (scanNeeded) {
     scanNeeded = false
@@ -72,7 +72,7 @@ function navigate(entry: Entry) {
   const target = entry.element.getBoundingClientRect()
   const toolbar = root.querySelector('.toolbar')!.getBoundingClientRect()
   if (props.fullscreen) {
-    const scroll = root.querySelector<HTMLElement>('.w-e-scroll')!
+    const scroll = root.querySelector<HTMLElement>('.w-e-scroll, [data-tiptap-scroll]')!
     scroll.scrollTo({ top: scroll.scrollTop + target.top - scroll.getBoundingClientRect().top - 16, behavior: 'instant' })
   } else {
     const stickyTop = parseFloat(getComputedStyle(root.querySelector('.toolbar')!).top) || 0
@@ -104,7 +104,7 @@ onMounted(() => {
   document.addEventListener('focusin', outside)
   observer = new ResizeObserver(schedule)
   if (props.root) observer.observe(props.root)
-  const toolbar = props.root?.querySelector('.toolbar'), body = props.root?.querySelector('[data-slate-editor]')
+  const toolbar = props.root?.querySelector('.toolbar'), body = props.root?.querySelector('[data-slate-editor], [data-tiptap-body]')
   if (toolbar) observer.observe(toolbar)
   if (body) observer.observe(body)
   schedule()

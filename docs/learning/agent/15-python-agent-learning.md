@@ -527,21 +527,21 @@ def chat(request: ChatRequest):
 
 | Java 文件 | Python 文件 |
 |-----------|-------------|
-| `agent/service/AgentService.java` | `python-agent/app/main.py` |
-| `agent/graph/config/AgentGraphConfiguration.java` | `python-agent/app/graph/builder.py` |
-| `agent/graph/state/AgentStateFactory.java` | `python-agent/app/graph/state.py` |
-| `agent/graph/node/PlannerNode.java` | `python-agent/app/graph/nodes/planner.py` |
-| `agent/graph/node/DispatcherNode.java` | `python-agent/app/graph/nodes/dispatcher.py` |
-| `agent/graph/node/SearchWorkerNode.java` | `python-agent/app/graph/nodes/search_worker.py` |
-| `agent/graph/node/ChatWorkerNode.java` | `python-agent/app/graph/nodes/chat_worker.py` |
-| `agent/graph/node/SynthesizerNode.java` | `python-agent/app/graph/nodes/synthesizer.py` |
-| `agent/service/QueryRewriteService.java` | `python-agent/app/services/query_rewrite.py` |
-| `agent/service/RerankerService.java` | `python-agent/app/services/reranker.py` |
-| `agent/service/ZhipuEmbeddingService.java` | `python-agent/app/services/embedding.py` |
-| `agent/component/EsVectorStore.java` + `component/EsComponent.java` | `python-agent/app/clients/es_client.py` |
-| `component/RedisComponent.java` | `python-agent/app/clients/redis_client.py` |
-| `agent/tool/ArticleTool.java` | `python-agent/app/tools/article_tool.py` |
-| `agent/tool/BochaSearchTool.java` | `python-agent/app/tools/web_search.py` |
+| `agent/service/AgentService.java` | `services/python-agent/app/main.py` |
+| `agent/graph/config/AgentGraphConfiguration.java` | `services/python-agent/app/graph/builder.py` |
+| `agent/graph/state/AgentStateFactory.java` | `services/python-agent/app/graph/state.py` |
+| `agent/graph/node/PlannerNode.java` | `services/python-agent/app/graph/nodes/planner.py` |
+| `agent/graph/node/DispatcherNode.java` | `services/python-agent/app/graph/nodes/dispatcher.py` |
+| `agent/graph/node/SearchWorkerNode.java` | `services/python-agent/app/graph/nodes/search_worker.py` |
+| `agent/graph/node/ChatWorkerNode.java` | `services/python-agent/app/graph/nodes/chat_worker.py` |
+| `agent/graph/node/SynthesizerNode.java` | `services/python-agent/app/graph/nodes/synthesizer.py` |
+| `agent/service/QueryRewriteService.java` | `services/python-agent/app/services/query_rewrite.py` |
+| `agent/service/RerankerService.java` | `services/python-agent/app/services/reranker.py` |
+| `agent/service/ZhipuEmbeddingService.java` | `services/python-agent/app/services/embedding.py` |
+| `agent/component/EsVectorStore.java` + `component/EsComponent.java` | `services/python-agent/app/clients/es_client.py` |
+| `component/RedisComponent.java` | `services/python-agent/app/clients/redis_client.py` |
+| `agent/tool/ArticleTool.java` | `services/python-agent/app/tools/article_tool.py` |
+| `agent/tool/BochaSearchTool.java` | `services/python-agent/app/tools/web_search.py` |
 
 ### 8.2 已生成目录结构
 

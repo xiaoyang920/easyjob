@@ -68,13 +68,17 @@ class ResumeInput(Input):
     run_id: UUID
     draft_hash: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     approval_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+    decisions: dict[str, Literal['approve', 'reject']] | None = Field(default=None, min_length=1, max_length=8)
     edited_draft: EditedDraft | None = None
 
     @model_validator(mode='after')
     def validate_approval(self):
         if bool(self.draft_hash) == bool(self.approval_id):
             raise ValueError('请指定一项待确认的审批')
-        if self.approval_id and (self.action not in ('approve', 'reject') or self.edited_draft is not None):
+        if self.decisions is not None:
+            if not self.approval_id or self.action != 'decide' or self.edited_draft is not None:
+                raise ValueError('批量决定只能用于工具审批')
+        elif self.approval_id and (self.action not in ('approve', 'reject') or self.edited_draft is not None):
             raise ValueError('工具审批只支持确认或拒绝')
         return self
 

@@ -26,7 +26,9 @@ export function useChatInterrupts(options: {
   const browserCardBusy = ref(false)
   const ensureAgent = (msg: ChatMessage) => msg.agent ||= createAgentState()
 
-  async function handleResume(action: string, msg: ChatMessage) {
+  type Decisions = Record<string, 'approve' | 'reject'>
+
+  async function handleResume(action: string, msg: ChatMessage, decisions?: Decisions) {
     const session = currentSession()
     if (!session.conversationId || session.resuming || session.loading || session.cancelling) return
     if (!session.messages.includes(msg)) return
@@ -57,7 +59,7 @@ export function useChatInterrupts(options: {
     if (currentSession() === session) scrollToBottom(true)
 
     try {
-      await streamResume(action, msg, session)
+      await streamResume(action, msg, session, decisions)
     } catch (error: any) {
       if (error.name === 'AbortError' || !active()) return
       Object.assign(msg, preview)
@@ -102,7 +104,7 @@ export function useChatInterrupts(options: {
   }
 
   // SSE 流式 resume
-  async function streamResume(action: string, msg: ChatMessage, session: Session) {
+  async function streamResume(action: string, msg: ChatMessage, session: Session, decisions?: Decisions) {
     session.abortController = new AbortController()
 
     const response = await agentApi.resumeChatStream({
@@ -111,6 +113,7 @@ export function useChatInterrupts(options: {
       runId: msg.interruptPayload?.runId,
       draftHash: msg.interruptPayload?.draftHash,
       approvalId: msg.interruptPayload?.approvalId,
+      decisions,
       editedDraft: action === 'reject' ? undefined : msg.editedDraft,
     }, session.abortController.signal)
 

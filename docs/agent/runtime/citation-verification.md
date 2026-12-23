@@ -10,6 +10,6 @@
 
 审计保存原文位置、正文 citation IDs、核验 evidence citation IDs、复核阶段与结果。`citation_rechecks` 最多保存64项，每组引用最多16个、每个ID最多256字符；不保存被拒绝的正文、摘录或模型自由评语。旧审计未记录这些字段，无法据此恢复历史请求的具体错引编号。
 
-验证入口：`tests/test_grounding_citation_recheck.py` 覆盖原引用正确、确实缺少支持、反复错源、超时、未知证据、越界单元、修正后复核、取消/权限和诊断范围。`scripts/grounding-citation-smoke.py` 注入首次错误选源后，使用真实模型复核两组纯合成资料；不写用户会话或数据库。该检查不代表真实模型在所有资料上的准确率。
+验证入口：`tests/test_grounding_citation_recheck.py` 覆盖原引用正确、确实缺少支持、反复错源、超时、未知证据、越界单元、修正后复核、取消/权限和诊断范围。`scripts/checks/grounding-citation-smoke.py` 注入首次错误选源后，使用真实模型复核两组纯合成资料；不写用户会话或数据库。该检查不代表真实模型在所有资料上的准确率。
 
 2026-10-29：133项核验回归测试、18项前端流状态测试、类型检查和生产构建通过。真实模型复核2次，分别得到原引用支持/缺少支持的预期结果。Agent 已通过空闲保护重启，HTTP及 Java→Agent RPC 检查通过。

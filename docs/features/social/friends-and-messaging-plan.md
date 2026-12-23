@@ -144,7 +144,7 @@ WebSocket 增加关系/请求/偏好变化通知，事件携带版本或更新�
 
 ## 6. 旧数据和接入
 
-- 新迁移沿用仓库已有的 `python-agent/migrations/` 编号机制，实施时取下一个空闲编号；同步 `deploy/mysql/schema.sql` 与集成测试 schema。
+- 新迁移沿用仓库已有的 `services/python-agent/migrations/` 编号机制，实施时取下一个空闲编号；同步 `deploy/mysql/schema.sql` 与集成测试 schema。
 - 迁移前检查重复关注、重复单聊及计数差异。存在重复单聊时先给出不丢消息的归并与旧 ID 兼容方案，不直接依赖建唯一索引失败后重试；历史记录不静默删除。
 - 已有实际消息的旧会话记为正常会话，保留原交流能力；仅创建但没有消息的空会话不自动获得准入。此兼容规则意味着新请求规则主要约束此前没有聊天历史的用户对。
 - 迁移和初始化可重跑，记录完成状态，避免再次回填时给新会话错误授予旧会话许可。
@@ -190,10 +190,10 @@ WebSocket 增加关系/请求/偏好变化通知，事件携带版本或更新�
 
 ## 9. 接入运行环境
 
-先完成数据库备份，停止所有写入该库的后端实例。Python 使用项目现有依赖和数据库设置：`python-agent/.env.runtime.local` 优先于 `.env`，显式进程环境变量优先级最高。确认该连接与将要启动的 Java 后端指向同一个数据库，再从仓库根目录执行：
+先完成数据库备份，停止所有写入该库的后端实例。Python 使用项目现有依赖和数据库设置：`services/python-agent/.env.runtime.local` 优先于 `.env`，显式进程环境变量优先级最高。确认该连接与将要启动的 Java 后端指向同一个数据库，再从仓库根目录执行：
 
 ```powershell
-python scripts/migrate-social.py
+python scripts/migrations/migrate-social.py
 ```
 
 只执行 SQL 文件不足以升级旧库，必须使用该脚本完成历史归并、计数重算、索引和版本标记。发现非双人旧单聊、旧类型 3 消息或校验和不一致时，脚本会停止并提示核对，不能通过删除版本标记强行绕过。
@@ -211,7 +211,7 @@ easyjob:
 
 部署至其他环境后，用测试账号验证回关、一次招呼、接受、免打扰和文章分享。本机已在用户明确授权“迁移重启”后完成下面的接入记录；其他环境不会自动执行迁移。
 
-需要重跑隔离后端验收时，从仓库根目录执行 `python scripts/test-social.py`；它只接受本机 MySQL，创建严格命名的临时库，在 `finally` 中删除该库。前端验收为 `npm test`、`npm run build` 和 `npm run test:browser -- social-messaging.spec.ts`（工作目录 `frontend`，使用独立测试端口）。
+需要重跑隔离后端验收时，从仓库根目录执行 `python scripts/checks/test-social.py`；它只接受本机 MySQL，创建严格命名的临时库，在 `finally` 中删除该库。前端验收为 `npm test`、`npm run build` 和 `npm run test:browser -- social-messaging.spec.ts`（工作目录 `frontend`，使用独立测试端口）。
 
 ## 10. 本机接入记录（2026-10-22）
 

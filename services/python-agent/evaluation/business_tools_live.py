@@ -63,12 +63,13 @@ class OutsideFixture(Exception):
     pass
 
 
-async def trial(case, narrow=False, *, dynamic=False, discovery=False):
+async def trial(case, narrow=False, *, dynamic=False, discovery=False, history=()):
     case_id, message, expected, facts = case
     row = dict(case=case_id, mode='dynamic' if dynamic else 'six' if narrow else 'normal',
-               message=message, expected=expected, schema_rounds=[], discovery_rounds=[], requested=[], executed=[],
+               message=message, expected=expected, schema_rounds=[], discovery_rounds=[], discovered=[], requested=[], executed=[],
                tool_batches=[], first_delta_ms=None, resets=0, reply='')
     state = create_initial_state(7, message, []) | {'conversation_id': 17}
+    state['history_messages'] = list(history)
     state.update(native.native_run_options(message, 'stream', phase_two=True, full=True))
     original_tools = native.tool_schemas
     original_select = native.select_schemas
@@ -80,19 +81,27 @@ async def trial(case, narrow=False, *, dynamic=False, discovery=False):
         tools = original_tools(current)
         return [item for item in tools if item['name'] in ALLOWED] if narrow else tools
 
+    def wire(selected):
+        if native.native_responses.supported() and any(s['name'] == native.SEARCH_TOOLS for s in selected):
+            return native.native_responses.tools(selected)
+        return selected
+
     def select(current, allowed):
         selected = original_select(current, allowed) if dynamic else allowed
-        row['schema_rounds'].append([s['name'] for s in selected])
+        row['stable_tools'] = row.get('stable_tools', True) and json.dumps(wire(selected)) == initial_tools
+        row['schema_rounds'].append([s.get('name', s.get('type')) for s in wire(selected)])
         return selected
 
     async def decide(current):
         update = await original_main(current)
-        # Only a successful discovery receipt counts. A guessed name also expands the menu.
-        if update.get('native_tools_expanded') and update.get('native_messages'):
+        if 'native_discovered_tools' in update:
             receipt = native.messages_from_dict(update['native_messages'][-1:])[0]
-            if receipt.name == native.DISCOVER_TOOLS and json.loads(receipt.content)['status'] == 'succeeded':
+            if receipt.name == native.SEARCH_TOOLS and json.loads(receipt.content)['status'] == 'succeeded':
                 row['discovery_rounds'].append(update['main_round'])
-        calls = update.get('native_pending_calls', [])
+                row['discovered'] = update['native_discovered_tools']
+        # Apply the fixture allowlist to the actual target before the graph executes it.
+        calls = [native.business_call(current, c) if c['name'] == native.EXECUTE_TOOL else c
+                 for c in update.get('native_pending_calls', [])]
         if calls:
             row['tool_batches'].append([c['name'] for c in calls])
             row['requested'].extend({'name': c['name'], 'args': c['args']} for c in calls)
@@ -107,15 +116,19 @@ async def trial(case, narrow=False, *, dynamic=False, discovery=False):
                                for result in (update.get('task_results') or {}).values())
         return update
 
-    def measured_model():
+    def measured_model(*, responses=False):
+        if responses:
+            return original_model(responses=True)
         # Request API token counters even with a custom OpenAI-compatible base URL.
         return original_model().model_copy(update={'stream_usage': True})
 
     selected = original_select(state, schemas(state)) if dynamic else schemas(state)
-    if discovery and (native.DISCOVER_TOOLS not in {s['name'] for s in selected}
+    initial_tools = json.dumps(wire(selected))
+    row.update(protocol='responses' if wire(selected) != selected else 'chat', usage=[], first_tool_ms=None)
+    if discovery and (native.SEARCH_TOOLS not in {s['name'] for s in selected}
                       or any(s['name'] in expected for s in selected)):
-        raise AssertionError('Expected an initial keyword miss with discovery available: ' + case_id)
-    row.update(schema_count=len(selected), schema_tokens_estimate=request_tokens([], selected) - request_tokens([]))
+        raise AssertionError('Expected business tools behind search_tools: ' + case_id)
+    row.update(schema_count=len(wire(selected)), schema_tokens_estimate=request_tokens([], wire(selected)) - request_tokens([]))
     preview = DirectAnswerStream(min_interval=settings.STREAM_COALESCE_MS / 1000)
     token = live_answer_controls.set(preview.controls)
     metrics = RunMetrics()
@@ -129,6 +142,18 @@ async def trial(case, narrow=False, *, dynamic=False, discovery=False):
             async with asyncio.timeout(75), aclosing(graph.astream_events(
                     state, config={'callbacks': [metrics], 'recursion_limit': 14}, version='v2')) as stream:
                 async for event in stream:
+                    if event['event'] == 'on_chat_model_stream' and row['first_tool_ms'] is None:
+                        if preview.native_tool_output(event['data']['chunk']):
+                            row['first_tool_ms'] = round(1000 * (perf_counter() - start))
+                    if event['event'] == 'on_chat_model_end':
+                        out = event['data']['output']
+                        usage = out.usage_metadata or {}
+                        tokens = usage.get('input_tokens')
+                        hit = usage.get('input_token_details', {}).get('cache_read')
+                        if hit is None:
+                            hit = out.response_metadata.get('token_usage', {}).get('prompt_cache_hit_tokens')
+                        row['usage'].append({'input': tokens, 'hit': hit,
+                            'miss': tokens - hit if tokens is not None and hit is not None else None})
                     for frame in preview.consume(event):
                         if frame['type'] == 'reset':
                             row['first_delta_ms'] = None
@@ -149,9 +174,11 @@ async def trial(case, narrow=False, *, dynamic=False, discovery=False):
     row['route_ok'] = set(requested) == set(expected)
     if discovery:
         row['discovery_ok'] = (row['discovery_rounds'] == [1] and len(row['schema_rounds']) >= 2
-                               and set(expected) <= set(row['schema_rounds'][1])
+                               and set(expected) <= set(row['discovered'])
                                and row['tool_batches'] == [expected])
         row['route_ok'] &= row['discovery_ok']
+    if dynamic:
+        row['route_ok'] &= row.get('stable_tools', False)
     row['duplicates'] = len(requested) - len({json.dumps(call, sort_keys=True) for call in row['requested']})
     row['facts_ok'] = all(re.search(pattern, row['reply'], re.I) for pattern in facts) and '853' not in row['reply']
     row['passed'] = (row['route_ok'] and row['facts_ok'] and Counter(succeeded) == Counter(expected)
