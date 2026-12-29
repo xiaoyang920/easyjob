@@ -22,7 +22,7 @@
           <table>
             <thead><tr><th>媒体编号 / 上传时间</th><th>原文件</th><th>存储占用</th><th>状态</th><th>处理记录</th><th>操作</th></tr></thead>
             <tbody><tr v-for="item in report.tasks" :key="item.id">
-              <td><code :title="item.id">{{ item.id.slice(0, 12) }}</code><small>{{ new Date(item.created * 1000).toLocaleString() }}</small></td>
+              <td><code :title="item.id">{{ item.id.slice(0, 12) }}</code><small>{{ item.created ? new Date(item.created).toLocaleString() : '—' }}</small></td>
               <td>{{ size(item.size) }}</td><td>{{ size(item.storedBytes) }}</td>
               <td><b :class="item.status">{{ labels[item.status] }}</b>
                 <template v-if="['uploading','processing'].includes(item.status)">
@@ -30,7 +30,7 @@
                 </template>
               </td>
               <td class="reason">{{ item.error || (item.hls ? 'HLS + MP4' : item.kind === 'audio' ? 'AAC' : '—') }}
-                <small v-if="item.attempts">已处理 {{ item.attempts }} 次<span v-if="item.retryAt"> · {{ new Date(item.retryAt * 1000).toLocaleTimeString() }} 重试</span></small>
+                <small v-if="item.attempts">已处理 {{ item.attempts }} 次<span v-if="item.retryAt"> · {{ new Date(item.retryAt).toLocaleTimeString() }} 重试</span></small>
               </td>
               <td><button v-if="item.retryable" :disabled="!!retrying" @click="retry(item)">重新入队</button><span v-else>—</span></td>
             </tr></tbody>

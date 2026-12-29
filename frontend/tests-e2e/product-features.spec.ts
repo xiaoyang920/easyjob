@@ -192,7 +192,7 @@ test('account page lists devices and revokes other sessions with confirmation',a
 test('revision comparison marks changed text without creating snapshots',async({page},info)=>{
  await identity(page)
  await page.route('**/api/**',async r=>{const p=new URL(r.request().url()).pathname;let data:any=[]
-  if(p.endsWith('/article/work'))data={records:[{articleId:'42',title:'对比测试',revisionId:'11',revisionState:0,lockVersion:0,articleStatus:1,updateTime:'2026-10-14T00:00:00'}],total:1}
+  if(p.endsWith('/creations')||p.endsWith('/article/work'))data={records:[{type:'article',id:'42',title:'对比测试',revisionId:'11',state:0,editVersion:0,hasPublishedVersion:1,updatedAt:Date.parse('2026-10-14T00:00:00Z')}],total:1,pages:1}
   else if(p.endsWith('/article/42/revisions'))data=[{revisionId:'11',version:2,state:0},{revisionId:'10',version:1,state:2}]
   else if(p.endsWith('/revisions/11'))data={revisionId:'11',version:2,state:0,payload:{title:'新标题',content:'<p>保留内容</p><p>新增内容</p>',contentType:1}}
   else if(p.endsWith('/revisions/10'))data={revisionId:'10',version:1,state:2,payload:{title:'旧标题',content:'<p>保留内容</p><p>旧段落</p>',contentType:1}}

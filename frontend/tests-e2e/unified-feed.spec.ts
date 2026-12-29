@@ -321,3 +321,51 @@ test('signed-in user submits video negative feedback and restores both video and
   await expect(page.locator('.bili-video-item')).toHaveCount(1)
   expect(feedFetchCount).toBe(3)
 })
+
+test('global AppHeader is transparent at top on non-Home pages and reveals liquid glass on scroll', async ({
+  page,
+}) => {
+  await page.route('**/api/**', (route) => {
+    const { pathname } = new URL(route.request().url())
+    if (pathname.endsWith('/content/cover')) {
+      return route.fulfill({ contentType: 'image/png', body: png })
+    }
+    if (pathname === `/api/media/videos/${videoA.id}`) {
+      return route.fulfill({ json: { code: 200, data: videoA } })
+    }
+    if (pathname === `/api/media/videos/${videoA.id}/analysis`) {
+      return route.fulfill({ json: { code: 200, data: { status: 'disabled', duration: 95 } } })
+    }
+    if (pathname === `/api/videos/${videoA.id}/danmaku`) {
+      return route.fulfill({ json: { code: 200, data: { items: [], hasMore: false } } })
+    }
+    if (pathname === `/api/videos/${videoA.id}/comments`) {
+      return route.fulfill({ json: { code: 200, data: { items: [], total: 0, page: 1, size: 20 } } })
+    }
+    if (pathname === `/api/user/space/${videoA.authorId}`) {
+      return route.fulfill({ json: { code: 200, data: { userId: videoA.authorId, nickName: '视频UP主', followerCount: 1 } } })
+    }
+    if (pathname === '/api/media/videos') {
+      return route.fulfill({ json: { code: 200, data: { items: [videoB], more: false, total: 1 } } })
+    }
+    if (pathname === '/api/article/list') {
+      return route.fulfill({ json: { code: 200, data: { records: [], pages: 1 } } })
+    }
+    return route.fulfill({ json: { code: 200, data: [] } })
+  })
+
+  await page.goto(`/video/${videoA.id}`)
+  const header = page.locator('header.app-header')
+  const glass = header.locator('.header-glass')
+  await expect(header).toHaveClass(/is-at-top/)
+  await expect(header).not.toHaveClass(/is-over-banner/)
+  await expect(glass).toHaveCSS('opacity', '0')
+
+  await page.evaluate(() => window.scrollTo(0, 120))
+  await expect(header).not.toHaveClass(/is-at-top/)
+  await expect(glass).toHaveCSS('opacity', '1')
+
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await expect(header).toHaveClass(/is-at-top/)
+  await expect(glass).toHaveCSS('opacity', '0')
+})

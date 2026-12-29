@@ -43,6 +43,6 @@ test('private library resumes a validated prefix and sends only the tail', async
   await expect(page.getByText('已上传部分与所选文件不同', { exact: false })).toBeVisible()
   expect(puts).toBe(0)
   await upload(buffer)
-  await expect(page.getByText(/等待处理/)).toBeVisible()
+  await expect(page.locator('.status-badge.queued')).toHaveText('等待处理')
   expect(puts).toBe(1)
 })

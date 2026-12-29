@@ -1,5 +1,9 @@
 <template>
-  <header class="navbar app-header" aria-label="站点导航">
+  <header
+    class="navbar app-header"
+    :class="{ 'is-over-banner': overHomeBanner, 'is-at-top': transparentAtTop }"
+    aria-label="站点导航"
+  >
     <svg v-if="lens" class="header-glass-filter" width="0" height="0" aria-hidden="true" focusable="false">
       <defs>
         <!-- 只负责位移。模糊、遮罩都交给 CSS：同样的效果写成一条 SVG 滤镜时，滚动每帧要多花几毫秒 -->
@@ -16,7 +20,7 @@
     </div>
     <HomeBrand />
     <span v-if="title" class="page-title app-header-title">{{ title }}</span>
-    <button v-if="searchable" class="header-search-toggle" aria-label="搜索文章" :aria-expanded="mobileSearch" @click="mobileSearch = !mobileSearch"><Search /></button>
+    <button v-if="searchable" class="header-search-toggle" aria-label="搜索文章、视频、作者" :aria-expanded="mobileSearch" @click="mobileSearch = !mobileSearch"><Search /></button>
     <SearchBox v-if="searchable" v-model="keyword" :class="{ 'mobile-search-open':mobileSearch }" @search="search" />
     <div class="app-header-right">
       <div class="app-header-tools" :class="{ open: toolsOpen }">
@@ -40,6 +44,12 @@ const route = useRoute(), router = useRouter()
 const keyword = ref(''), toolsOpen = ref(false), actions = ref<HTMLElement>(), hasActions = ref(false)
 const mobileSearch = ref(false)
 const glassSurface = ref<HTMLElement>()
+const scrollY = ref(0)
+const overHomeBanner = computed(() => route.name === 'Home' && scrollY.value < 105)
+const transparentAtTop = computed(
+  () => route.name !== 'Home' && scrollY.value < 16 && !mobileSearch.value && !toolsOpen.value,
+)
+function onWindowScroll() { scrollY.value = window.scrollY || 0 }
 type Lens = { map: string; scale: number; rimMask: string; coreMask: string }
 const lens = shallowRef<Lens>()
 const lensStyle = computed(() => lens.value ? { '--glass-rim-mask': `url("${lens.value.rimMask}")`, '--glass-core-mask': `url("${lens.value.coreMask}")` } : undefined)
@@ -95,11 +105,21 @@ function updateLens(width: number, height: number) {
   const encode = (image: ImageData) => { context.putImageData(image, 0, 0); return canvas.toDataURL() }
   lens.value = { map: encode(map), scale, rimMask: encode(rimMask), coreMask: encode(coreMask) }
 }
-const titles: Record<string,string> = { AiChat:'智能助手', Chat:'私信', Notifications:'消息通知', DraftBox:'草稿与审核', CreateArticle:'写文章', EditArticle:'编辑文章', EditProfile:'编辑资料', SpaceCustomization:'空间装扮', FollowersFollowing:'粉丝与关注', MemoryManagement:'长期记忆', AiPlugins:'AI 插件', AiPluginCallback:'AI 插件', AccountSecurity:'账号安全', PasswordReset:'找回密码', AdminConsole:'管理后台', ArticleDetail:'文章' }
+const titles: Record<string,string> = { AiChat:'智能助手', Chat:'私信', Notifications:'消息通知', DraftBox:'草稿与审核', CreateArticle:'写文章', EditArticle:'编辑文章', SubmitVideo:'投稿视频', EditProfile:'编辑资料', SpaceCustomization:'空间装扮', FollowersFollowing:'粉丝与关注', MemoryManagement:'长期记忆', AiPlugins:'AI 插件', AiPluginCallback:'AI 插件', AccountSecurity:'账号安全', PasswordReset:'找回密码', AdminConsole:'管理后台', ArticleDetail:'文章', VideoDetail:'视频', MyMedia:'我的媒体' }
 const title = computed(() => route.name === 'GrowthShop' ? '硬币商城' : titles[String(route.name)] || '')
-const searchable = computed(() => ['Home','Search','UserSpace'].includes(String(route.name)))
-function search(value: string) { void router.push({ path:'/search', query:{ keyword:value } }) }
-watch(() => route.fullPath, () => { keyword.value = String(route.query.keyword || ''); toolsOpen.value = false; mobileSearch.value = false }, { immediate:true })
+const searchable = computed(() => ['Home', 'Search', 'UserSpace'].includes(String(route.name)))
+function search(value: string) {
+  const query: Record<string, string> = { keyword: value }
+  if (route.name === 'Home' && route.query.tab === 'videos') query.type = 'video'
+  else if (route.name === 'Search' && route.query.type) query.type = String(route.query.type)
+  void router.push({ path: '/search', query })
+}
+watch(() => route.fullPath, () => {
+  keyword.value = String(route.query.keyword || '')
+  toolsOpen.value = false
+  mobileSearch.value = false
+  requestAnimationFrame(onWindowScroll)
+}, { immediate: true })
 function outside(event: PointerEvent) { if (!(event.target as HTMLElement).closest('.app-header-tools')) toolsOpen.value = false }
 let observer: MutationObserver | undefined
 let glassObserver: ResizeObserver | undefined
@@ -114,8 +134,10 @@ onMounted(() => {
     glassObserver.observe(glassSurface.value)
   }
   document.addEventListener('pointerdown', outside)
+  onWindowScroll()
+  window.addEventListener('scroll', onWindowScroll, { passive: true })
 })
-onUnmounted(() => { observer?.disconnect(); glassObserver?.disconnect(); document.removeEventListener('pointerdown', outside) })
+onUnmounted(() => { observer?.disconnect(); glassObserver?.disconnect(); document.removeEventListener('pointerdown', outside); window.removeEventListener('scroll', onWindowScroll) })
 </script>
 <style>
 #app .navbar.app-header {
@@ -204,6 +226,53 @@ onUnmounted(() => { observer?.disconnect(); glassObserver?.disconnect(); documen
 }
 /* 页头里的描边按钮带一层浅色底，压在深色内容上时文字依然清楚；悬停仍用主题的青柠色 */
 #app .app-header .nav-btn:not(.primary):not(:hover) { background: rgb(255 253 247 / .6); }
+#app .app-header .header-glass {
+  transition:
+    opacity 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+/* 全站通用：页面顶部时顶栏保持通透无胶囊框，开始下拉后平滑浮现液态玻璃顶栏 */
+#app .navbar.app-header.is-at-top .header-glass {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.992);
+}
+#app .navbar.app-header.is-at-top .nav-btn:not(.primary):not(:hover),
+html.dark #app .navbar.app-header.is-at-top .nav-btn:not(.primary):not(:hover) {
+  background: transparent;
+}
+/* 首页顶部位于视差插画头图之上时，切换为 B 站式透明沉浸顶栏，滚过头图后无缝恢复液态玻璃顶栏 */
+#app .navbar.app-header.is-over-banner .header-glass {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.992);
+}
+@media (prefers-reduced-motion: reduce) {
+  #app .app-header .header-glass { transition: none; }
+  #app .navbar.app-header:is(.is-at-top, .is-over-banner) .header-glass { transform: none; }
+}
+#app .navbar.app-header.is-over-banner .home-brand { color: #ffffff; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45); }
+#app .navbar.app-header.is-over-banner .home-brand::before { background: rgba(255, 255, 255, 0.94); color: #18191c; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); }
+#app .navbar.app-header.is-over-banner .home-brand .logo-home { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.36); color: #ffffff; backdrop-filter: blur(8px); }
+#app .navbar.app-header.is-over-banner .home-brand:hover .logo-home { background: var(--studio-lime); color: var(--ej-on-color); border-color: var(--studio-lime); }
+#app .navbar.app-header.is-over-banner > .search-box { background: rgba(255, 255, 255, 0.88); border-color: rgba(255, 255, 255, 0.72); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16); backdrop-filter: blur(10px); }
+#app .navbar.app-header.is-over-banner > .search-box:focus-within { background: #ffffff; border-color: #ffffff; }
+#app .navbar.app-header.is-over-banner > .search-box input { color: #18191c; }
+#app .navbar.app-header.is-over-banner > .search-box input::placeholder { color: #61666d; }
+#app .navbar.app-header.is-over-banner > .search-box .search-btn { color: #18191c; }
+html.dark #app .navbar.app-header.is-over-banner > .search-box { background: rgba(24, 27, 36, 0.76); border-color: rgba(255, 255, 255, 0.22); }
+html.dark #app .navbar.app-header.is-over-banner > .search-box:focus-within { background: rgba(24, 27, 36, 0.94); border-color: rgba(255, 255, 255, 0.42); }
+html.dark #app .navbar.app-header.is-over-banner > .search-box input { color: #f5f6f8; }
+html.dark #app .navbar.app-header.is-over-banner > .search-box input::placeholder { color: rgba(241, 242, 245, 0.68); }
+html.dark #app .navbar.app-header.is-over-banner > .search-box .search-btn { color: #f5f6f8; }
+#app .navbar.app-header.is-over-banner .app-nav-link { color: #ffffff; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.48); }
+#app .navbar.app-header.is-over-banner .app-nav-link:hover { background: rgba(255, 255, 255, 0.18); color: #ffffff; }
+#app .navbar.app-header.is-over-banner .app-nav-avatar-visual { border-color: rgba(255, 255, 255, 0.85); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28); }
+#app .navbar.app-header.is-over-banner .theme-mode summary { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.38); color: #ffffff; backdrop-filter: blur(8px); }
+#app .navbar.app-header.is-over-banner .theme-mode summary:hover { background: var(--studio-lime); border-color: var(--studio-lime); color: var(--ej-on-color); }
+#app .navbar.app-header.is-over-banner .nav-btn:not(.primary):not(:hover) { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.45); color: #ffffff; backdrop-filter: blur(8px); }
+#app .navbar.app-header.is-over-banner .nav-btn.primary:not(:hover) { background: rgba(255, 255, 255, 0.95); border-color: transparent; color: #18191c; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.22); }
+#app .navbar.app-header.is-over-banner .header-search-toggle,
+#app .navbar.app-header.is-over-banner .app-nav-toggle { background: rgba(255, 255, 255, 0.2); border-color: rgba(255, 255, 255, 0.42); color: #ffffff; backdrop-filter: blur(8px); }
 #app .app-header > .search-box { width:clamp(180px,28vw,440px); margin-inline:auto; }
 #app .app-header-right { margin-left:auto; display:flex; align-items:center; gap:20px; }
 #app .page-header-actions, #app .page-header-actions > .nav-right { display:flex; align-items:center; gap:8px; }

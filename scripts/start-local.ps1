@@ -337,7 +337,7 @@ try {
         Invoke-Logged 'database-migration' $python @('-m','app.migrate') (Join-Path $root 'services/python-agent')
         if (Test-Path -LiteralPath (Join-Path $root 'temp\auth-database-users.json') -PathType Leaf) {
             Write-Step 'Refreshing local runtime permissions for space customization, Excel, favorites and account actions.'
-            Invoke-Logged 'blog-db-grants' $python @('scripts\provision-auth-database.py','--refresh-space-grants','--refresh-excel-grants','--refresh-favorite-grants','--refresh-action-grants') $root
+            Invoke-Logged 'blog-db-grants' $python @('scripts\provision-auth-database.py','--refresh-space-grants','--refresh-excel-grants','--refresh-favorite-grants','--refresh-action-grants','--refresh-video-grants') $root
         }
     }
     if ($startExcel) {

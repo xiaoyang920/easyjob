@@ -413,46 +413,43 @@ html:root { --code-bg: #17171a; --code-text: #e8e4da; --code-muted: #8f8a80; --c
 #app .hot-tag-item { border-radius: 999px; }
 #app .hot-tag-item:hover { background: var(--studio-lime); color: var(--ej-on-color); }
 
-/* Profile and home share paper, ink borders and the same restrained card motion. */
-#app .space-header { margin-top: 104px; background: transparent; height: auto; border: 0; overflow: visible; padding: 0 28px; }
-#app .space-header .header-content { max-width: 1160px; height: auto; padding: 32px; align-items: center; background: var(--ej-surface); border: 1.5px solid var(--ej-ink); border-radius: 22px; box-shadow: 0 6px 0 #11110f14; }
-#app .space-header .space-kicker { font-size: 10px; letter-spacing: .12em; color: var(--ej-muted); margin-bottom: 12px; }
-#app .space-header .user-avatar { width: 96px; height: 96px; box-shadow: var(--ej-shadow); border: 2px solid var(--ej-ink); }
-#app .space-header .username { color: var(--ej-ink); font-size: 27px; font-weight: 850; letter-spacing: -.045em; }
-#app .space-header .user-intro { color: var(--ej-body); font-size: 13px; }
-#app .space-header :is(.stat-value, .stat-label) { color: var(--ej-ink); }
-#app .space-header .stat-value { font-weight: 800; }
-#app .space-header .user-badge { color: var(--ej-on-color); background: var(--studio-lime); border: 1px solid var(--ej-ink); border-radius: 999px; font-size: 10px; font-weight: 800; }
-#app .user-space-page .tabs { background: transparent; border: 0; border-radius: 0; box-shadow: none; gap: 8px; padding: 0; }
-#app .user-space-page .tab-item { padding: 9px 18px; font-size: 14px; }
-#app .user-space-page .tab-badge { margin-left: 2px; color: var(--ej-muted); background: transparent; font-size: 12px; font-weight: 700; }
-#app .user-space-page .tab-item.active .tab-badge { color: var(--ej-ink); }
-#app .user-space-page :is(.notice-content, .live-status) { background: var(--ej-canvas); border: 1px solid var(--ej-hairline); border-radius: 12px; color: var(--ej-body); }
-#app .user-space-page .live-btn { background: transparent; color: var(--ej-ink); border: 1px solid var(--ej-ink); border-radius: 999px; transition: background 200ms, transform 350ms var(--studio-spring); }
-#app .user-space-page .live-btn:hover { background: var(--studio-lime); color: var(--ej-on-color); transform: translateY(-2px); }
-#app .user-space-page .sidebar-card .card-title { border-bottom-color: var(--ej-hairline); }
-#app .user-space-page .filter-bar { background: transparent; padding: 14px 0; border: 0; border-radius: 0; box-shadow: none; }
-#app .user-space-page .filter-btn { padding: 7px 15px; margin-right: 6px; font-size: 12px; }
-/* Same card language as the home feed: cream paper, color only in the cover band, kicker dot and placeholder. */
-#app .user-space-page .article-card { --card-paper: #f3a093; padding: 0; background: var(--ej-surface); border: 1.5px solid var(--ej-ink); border-radius: 22px; overflow: hidden; box-shadow: 0 6px 0 #11110f14; transform: perspective(900px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)); transition: transform 300ms ease, box-shadow 350ms ease; }
-#app .user-space-page .article-card:nth-child(3n+2) { --card-paper: #b4a7ff; }
-#app .user-space-page .article-card:nth-child(3n+3) { --card-paper: #d3f795; }
-#app .user-space-page .article-card:hover { transform: perspective(900px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(-3px); box-shadow: 0 9px 0 #11110f1c, 0 18px 32px #11110f12; }
-#app .user-space-page .article-card:focus-visible { outline: 2px solid var(--ej-ink); outline-offset: 5px; }
-#app .user-space-page .article-cover { transition: opacity 300ms, transform 400ms ease; }
-#app .user-space-page .article-card:hover .article-cover { transform: scale(1.045); }
-#app .user-space-page .article-info { padding: 17px 22px 20px; }
-#app .user-space-page .space-card-index { display: flex; justify-content: space-between; align-items: center; color: var(--ej-ink); font-size: 10px; font-weight: 800; letter-spacing: .12em; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--ej-hairline); }
-#app .user-space-page .space-card-kicker { display: inline-flex; align-items: center; gap: 8px; }
-#app .user-space-page .card-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--card-paper); border: 1px solid var(--ej-ink); }
-#app .user-space-page .space-card-index > span:last-child { font-size: 21px; line-height: 1; transition: transform 400ms var(--studio-spring); }
-#app .user-space-page .article-card:hover .space-card-index > span:last-child { transform: rotate(45deg); }
-#app .user-space-page .cover-wrapper { position: relative; border-bottom: 1.5px solid var(--ej-ink); border-radius: 0; background: var(--card-paper); }
-#app .user-space-page .cover-wrapper::after { content: ''; position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: 7px; background: var(--card-paper); border-top: 1.5px solid var(--ej-ink); pointer-events: none; }
-#app .user-space-page .no-cover-placeholder { --cover-glyph-size: 104px; padding: 0; }
-#app .user-space-page .article-card:hover .cover-glyph-char { transform: translate(-4px, -6px) rotate(-4deg); }
-#app .user-space-page .card-title { color: var(--ej-ink); font-size: 14px; font-weight: 750; }
-#app .user-space-page .article-meta { color: var(--ej-body); }
+/* UserSpace uses the clean Bilibili-inspired borderless feed while preserving warm paper canvas and all decoration hooks. */
+#app .space-header { margin-top: calc(var(--ej-header-height, 72px) + 22px); background: transparent; height: auto; border: 0; overflow: visible; padding: 0 24px; }
+#app .space-header .header-content { max-width: 1240px; height: auto; padding: 18px 28px 22px; align-items: flex-start; background: transparent; border: 0; border-radius: 0; box-shadow: none; }
+#app .space-header .space-kicker { display: none; }
+#app .space-header .user-avatar { width: 112px; height: 112px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1); border: 3px solid var(--ej-surface); }
+#app .space-header .username { color: var(--ej-ink); font-size: 22px; font-weight: 700; letter-spacing: -.02em; }
+#app .space-header .user-intro { color: var(--ej-muted); font-size: 13.5px; }
+#app .space-header .stat-value { color: var(--ej-ink); font-weight: 700; }
+#app .space-header .stat-label { color: var(--ej-muted); }
+#app .space-header .user-badge { color: var(--ej-body); background: var(--ej-soft); border: 0; border-radius: 999px; font-size: 11.5px; font-weight: 500; text-shadow: none; }
+#app .space-header .user-badge.admin { background: rgba(251, 114, 153, 0.14); color: #fb7299; }
+#app .user-space-page .tabs { background: transparent; border: 0; border-bottom: 1px solid var(--ej-hairline); border-radius: 0; box-shadow: none; gap: 26px; padding: 0; }
+#app .user-space-page .tab-item { padding: 12px 2px; font-size: 15px; border-bottom: 2.5px solid transparent; border-radius: 0; background: transparent; color: var(--ej-body); }
+#app .user-space-page .tab-item:hover { color: #00aeec; }
+#app .user-space-page .tab-item.active { background: transparent; color: #00aeec; border-bottom-color: #00aeec; font-weight: 600; }
+#app .user-space-page .tab-badge { margin-left: 2px; color: var(--ej-muted); background: transparent; font-size: 12.5px; font-weight: 500; }
+#app .user-space-page .tab-item.active .tab-badge { color: #00aeec; }
+#app .user-space-page :is(.notice-content, .live-status) { background: var(--ej-canvas); border: 0; border-radius: 8px; color: var(--ej-body); }
+#app .user-space-page .live-btn { background: transparent; color: #00aeec; border: 1px solid #00aeec; border-radius: 6px; transition: background 150ms ease, color 150ms ease; }
+#app .user-space-page .live-btn:hover { background: #00aeec; color: #fff; }
+#app .user-space-page .sidebar-card { background: var(--ej-surface); border: 1px solid var(--ej-hairline); border-radius: 10px; box-shadow: none; }
+#app .user-space-page .sidebar-card .card-title { border-bottom-color: var(--ej-hairline); color: var(--ej-ink); font-size: 14.5px; font-weight: 600; }
+#app .user-space-page .filter-bar { background: transparent; padding: 0; border: 0; border-radius: 0; box-shadow: none; gap: 8px; }
+#app .user-space-page .filter-btn { padding: 5px 14px; margin: 0; border: 0; border-radius: 6px; background: var(--ej-soft); color: var(--ej-body); font-size: 12.5px; font-weight: 500; }
+#app .user-space-page .filter-btn.active { background: rgba(0, 174, 236, 0.12); color: #00aeec; font-weight: 600; }
+#app .user-space-page .article-card { padding: 0; background: transparent; border: 0; border-radius: 0; overflow: visible; box-shadow: none; transform: none; transition: none; }
+#app .user-space-page .article-card:hover { transform: none; box-shadow: none; }
+#app .user-space-page .article-card:focus-visible .cover-wrapper { outline: 2px solid #00aeec; outline-offset: 2px; }
+#app .user-space-page .article-cover { transition: opacity 280ms ease, transform 280ms ease; }
+#app .user-space-page .article-card:hover .article-cover { transform: scale(1.04); }
+#app .user-space-page .article-info { padding: 9px 1px 0; }
+#app .user-space-page .space-card-index { display: inline-flex; align-items: center; justify-content: center; color: var(--ej-muted); font-size: 14px; line-height: 1; }
+#app .user-space-page .article-card:hover .space-card-index { color: #00aeec; }
+#app .user-space-page .cover-wrapper { position: relative; border: 1px solid color-mix(in srgb, var(--ej-ink) 7%, transparent); border-radius: 6px; background: var(--ej-soft); overflow: hidden; }
+#app .user-space-page .cover-wrapper::after { content: none; }
+#app .user-space-page .no-cover-placeholder { --cover-glyph-size: 68px; padding: 0; }
+#app .user-space-page .article-meta { color: var(--ej-muted); }
 
 /* Lists: drafts, search results, notifications, follows */
 #app .draft-card .draft-title, #app .result-card .article-title { color: var(--ej-ink); font-weight: 750; }
@@ -592,13 +589,13 @@ html .modern-dialog .el-tabs__item.is-active { color: var(--ej-ink); font-weight
   :is(#app .article-detail-page .article-content, .article-rich-editor .w-e-text-container [data-slate-editor]) h2 { font-size: calc(20px * var(--article-reading-scale, 1)); }
   :is(#app .article-detail-page .article-content, .article-rich-editor .w-e-text-container [data-slate-editor]) h3 { font-size: calc(17px * var(--article-reading-scale, 1)); }
   :is(#app .article-detail-page .article-content, .article-rich-editor .w-e-text-container [data-slate-editor]) h4 { font-size: calc(15px * var(--article-reading-scale, 1)); }
-  #app .space-header { margin-top: 82px; height: auto; min-height: 0; padding: 0 16px; }
-  #app .space-header .header-content { padding: 24px 20px; flex-wrap: wrap; gap: 15px; }
-  #app .space-header .user-avatar { width: 76px; height: 76px; }
-  #app .space-header .username { font-size: 22px; }
-  #app .user-space-page .main-content { padding: 0 16px; }
+  #app .space-header { margin-top: 76px; height: auto; min-height: 0; padding: 0 14px; }
+  #app .space-header .header-content { padding: 14px 16px 18px; flex-wrap: wrap; gap: 12px; }
+  #app .space-header .user-avatar { width: 80px; height: 80px; }
+  #app .space-header .username { font-size: 19px; }
+  #app .user-space-page .main-content { padding: 0 14px; }
   #app .user-space-page .filter-bar { gap: 6px; flex-wrap: wrap; }
-  #app .user-space-page .filter-btn { padding: 7px 10px; margin: 0; white-space: nowrap; }
+  #app .user-space-page .filter-btn { padding: 5px 12px; margin: 0; white-space: nowrap; }
   #app .notify-page .toolbar { gap: 12px; align-items: flex-end; }
   #app .notify-page .tabs { width: 100%; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
   #app .notify-page .tabs::-webkit-scrollbar { display: none; }

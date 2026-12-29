@@ -46,6 +46,8 @@ test('a worn icon pack follows the account across pages while a visited space sh
     else if (path.endsWith('/artworks/' + spaceIconsSlot)) {
       worn = route.request().method() === 'PUT' ? second : undefined
       data = appearance()
+    } else if (path.endsWith('/recommendation/feed')) {
+      data = { page: 1, size: 12, more: false, sources: { article: 'mysql' }, items: [{ kind: 'article', id: article.articleId, reason: '近期发布', item: article }] }
     } else if (path.endsWith('/article/recommend') || path.endsWith('/article/user/9')) data = { records: [article], pages: 1 }
     else if (path.endsWith('/article/detail/42')) data = article
     else if (path.startsWith('/api/reading/')) data = { sessionId: 'read-qa', sessionToken: 'read-qa', level: 0, totalSeconds: 0, nextLevel: 1, secondsToNext: 1800, rules: [] }

@@ -22,6 +22,7 @@
             <section class="admin-panel admin-quick-start"><h2>内容管理</h2><p>在文章列表设置阅读门槛，或下架与恢复已发布内容。</p><button v-if="can('articles.read')" class="admin-button primary" @click="changeSection('articles')">管理文章 <ArrowRight /></button><div class="admin-policy"><strong>下架与草稿分开</strong><p>下架内容不会进入作者草稿箱。恢复后保留原发布时间与阅读等级。</p></div><div class="admin-policy"><strong>用户资料与成长管理</strong><p>编辑资料、角色与账号状态，按需校正阅读时长。每次修改均保留原因与操作记录。</p></div></section>
           </div>
         </template>
+        <CreationReviewPanel v-else-if="section==='reviews' && isFullAdmin" ref="reviewPanel" @changed="loadOverview" />
         <ArticleReviewPanel v-else-if="section==='reviews'" ref="reviewPanel" @changed="loadOverview" />
         <SpaceBannerReviewPanel v-else-if="section==='spaceBanners'" ref="bannerReviewPanel" :can-manage="can('reviews.manage')" />
         <AdminOperationsPanel v-else-if="section==='operations'" ref="operationsPanel" />
@@ -30,6 +31,7 @@
         <AdminAgentMetricsPanel v-else-if="section==='agentMetrics'" ref="agentMetricsPanel" :permissions="operator?.permissions" />
         <AdminGrowthPanel v-else-if="section==='growth'" ref="growthPanel" />
         <AdminMediaPanel v-else-if="section==='media'" ref="mediaPanel" />
+        <AdminVideoReportsPanel v-else-if="section==='videoReports'" ref="videoReportsPanel" />
         <AdminSpaceProductsPanel v-else-if="section==='spaceProducts'" ref="spaceProductsPanel" />
         <AdminExcelTemplatesPanel v-else-if="section==='excelTemplates'" ref="excelTemplatesPanel" />
         <section v-else class="admin-panel admin-list-panel">
@@ -61,6 +63,7 @@ import { DataAnalysis, Document, User, Tickets, Refresh, Search, ArrowRight, Coi
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ContentState from '@/components/ContentState.vue'
 import ArticleReviewPanel from '@/components/ArticleReviewPanel.vue'
+import CreationReviewPanel from '@/components/CreationReviewPanel.vue'
 import SpaceBannerReviewPanel from '@/components/SpaceBannerReviewPanel.vue'
 import AdminOperationsPanel from '@/components/AdminOperationsPanel.vue'
 import AdminUserEditor from '@/components/AdminUserEditor.vue'
@@ -70,39 +73,43 @@ import AdminMcpPluginsPanel from '@/components/AdminMcpPluginsPanel.vue'
 import AdminAgentMetricsPanel from '@/components/AdminAgentMetricsPanel.vue'
 import AdminGrowthPanel from '@/components/AdminGrowthPanel.vue'
 import AdminMediaPanel from '@/components/AdminMediaPanel.vue'
+import AdminVideoReportsPanel from '@/components/AdminVideoReportsPanel.vue'
 import AdminSpaceProductsPanel from '@/components/AdminSpaceProductsPanel.vue'
 import AdminExcelTemplatesPanel from '@/components/AdminExcelTemplatesPanel.vue'
 import request from '@/utils/request'
 import { latestRequest } from '@/utils/latestRequest'
 import { readingDuration } from '@/utils/readingGrowth'
 
-type Section = 'overview'|'articles'|'users'|'logs'|'reviews'|'spaceBanners'|'operations'|'categories'|'agentMetrics'|'growth'|'media'|'spaceProducts'|'excelTemplates'|'mcpPlugins'
+type Section = 'overview'|'articles'|'users'|'logs'|'reviews'|'spaceBanners'|'operations'|'categories'|'agentMetrics'|'growth'|'media'|'videoReports'|'spaceProducts'|'excelTemplates'|'mcpPlugins'
 type Row = { articleId:string;title:string;authorName:string;status:number;requiredLevel:number;selectedLevel:number;viewCount:number;updateTime:string;userId:string;nickName:string;role:number;readingLevel:number;readingSeconds:number;joinTime:string;id:string;action:string;adminName:string;adminUserId:string;targetId:string;beforeValue:string;afterValue:string;createdAt:string;reason?:string;detailsJson?:string }
 type Overview = { users:number;published:number;restricted:number;removed:number;readingSeconds:number;pendingReviews:number;rules:{level:number;minSeconds:number}[] }
 const router=useRouter(),route=useRoute()
-const sections=[
+const operator=ref<{userId:string;nickName:string;role:number;permissions:string[]}>(),authorizing=ref(true),accessError=ref('')
+const isFullAdmin=computed(()=>Number(operator.value?.role)===2)
+const sections=computed(()=>[
   {key:'overview' as Section,title:'概览',description:'社区内容与阅读成长，一眼掌握。',icon:DataAnalysis},
-  {key:'reviews' as Section,title:'文章审核',description:'查看完整提交版本，通过后更新公开内容。',icon:Tickets},
+  {key:'reviews' as Section,title:isFullAdmin.value?'内容审核':'文章审核',description:isFullAdmin.value?'统一审核文章版本与视频投稿，支持待审视频播放预览、驳回与下架。':'查看完整提交版本，通过后更新公开内容。',icon:Tickets},
   {key:'spaceBanners' as Section,title:'空间头图审核',description:'预览用户提交的头图，审核通过后展示在个人空间。',icon:Tickets},
   {key:'articles' as Section,title:'文章管理',description:'调整阅读门槛，管理已发布内容的可见状态。',icon:Document},
   {key:'categories' as Section,title:'分类管理',description:'添加文章分类，组织社区内容与创作选项。',icon:Document},
   {key:'users' as Section,title:'用户与成长',description:'管理用户资料、角色、账号状态与阅读成长。',icon:User},
   {key:'growth' as Section,title:'硬币商城',description:'发布阅读成长套餐，管理活动名额、上下架与库存对账。',icon:Coin},
   {key:'media' as Section,title:'媒体管理',description:'查看私有媒体存储占用、处理进度与失败原因。',icon:VideoCamera},
+  {key:'videoReports' as Section,title:'视频互动举报',description:'处理用户举报的视频评论与弹幕，支持删除内容或驳回举报。',icon:Tickets},
   {key:'spaceProducts' as Section,title:'装扮商品管理',description:'上传原创头像挂件，管理作品库和商城商品。',icon:Coin},
   {key:'excelTemplates' as Section,title:'报表模板',description:'配置 Excel 工作表、检查样例并发布新版本。',icon:Document},
   {key:'operations' as Section,title:'运行与任务',description:'检查后台积压、失败任务和索引同步状态。',icon:DataAnalysis},
   {key:'mcpPlugins' as Section,title:'连接器与技能',description:'审核用户提交的连接器和技能。',icon:Document},
   {key:'agentMetrics' as Section,title:'Agent 指标',description:'查看运行结果、活跃时长及供应商实际返回的 Token 使用量。',icon:DataAnalysis},
   {key:'logs' as Section,title:'操作日志',description:'查看用户与内容变更、任务重试及索引对账记录。',icon:Tickets}
-]
-const section=ref<Section>(sections.some(s=>s.key===route.query.section)?route.query.section as Section:'overview')
-const currentSection=computed(()=>sections.find(s=>s.key===section.value)!)
-const operator=ref<{userId:string;nickName:string;role:number;permissions:string[]}>(),authorizing=ref(true),accessError=ref('')
-const sectionPermission:Record<Section,string>={overview:'overview.read',articles:'articles.read',reviews:'reviews.read',spaceBanners:'reviews.read',users:'users.read',categories:'categories.read',operations:'operations.read',logs:'logs.read',agentMetrics:'metrics.read',growth:'',media:'',spaceProducts:'',excelTemplates:'statistics.templates.manage',mcpPlugins:''}
+])
+const validSections:Section[]=['overview','reviews','spaceBanners','articles','categories','users','growth','media','videoReports','spaceProducts','excelTemplates','operations','mcpPlugins','agentMetrics','logs']
+const section=ref<Section>(validSections.includes(route.query.section as Section)?route.query.section as Section:'overview')
+const currentSection=computed(()=>sections.value.find(s=>s.key===section.value)!)
+const sectionPermission:Record<Section,string>={overview:'overview.read',articles:'articles.read',reviews:'reviews.read',spaceBanners:'reviews.read',users:'users.read',categories:'categories.read',operations:'operations.read',logs:'logs.read',agentMetrics:'metrics.read',growth:'',media:'',videoReports:'',spaceProducts:'',excelTemplates:'statistics.templates.manage',mcpPlugins:''}
 const can=(permission:string)=>operator.value?.permissions?.includes(permission) || false
-const canSection=(key:Section)=>key==='growth'||key==='media'||key==='spaceProducts'||key==='mcpPlugins'?Number(operator.value?.role)===2:can(sectionPermission[key])
-const availableSections=computed(()=>sections.filter(s=>canSection(s.key)))
+const canSection=(key:Section)=>key==='growth'||key==='media'||key==='videoReports'||key==='spaceProducts'||key==='mcpPlugins'?isFullAdmin.value:key==='reviews'?(isFullAdmin.value||can(sectionPermission[key])):can(sectionPermission[key])
+const availableSections=computed(()=>sections.value.filter(s=>canSection(s.key)))
 const roleName=(role:number)=>({1:'普通用户',2:'管理员',3:'审核员',4:'运营员'}[role] || '未知角色')
 const overview=ref<Overview>(),overviewError=ref(''),refreshing=ref(false)
 const rules=computed(()=>overview.value?.rules || [])
@@ -132,6 +139,7 @@ const mcpPluginsPanel=ref<{reload:()=>Promise<void>}>()
 const agentMetricsPanel=ref<{reload:()=>Promise<void>}>()
 const growthPanel=ref<{reload:()=>Promise<void>}>()
 const mediaPanel=ref<{reload:()=>Promise<void>}>()
+const videoReportsPanel=ref<{reload:()=>Promise<void>}>()
 const spaceProductsPanel=ref<{reload:()=>Promise<void>}>()
 const excelTemplatesPanel=ref<{reload:()=>Promise<void>}>()
 const message=(error:unknown)=>error instanceof Error?error.message:'请求失败，请稍后重试'
@@ -158,6 +166,7 @@ async function loadRecords(){
   if(section.value==='agentMetrics'){await agentMetricsPanel.value?.reload();return}
   if(section.value==='growth'){await growthPanel.value?.reload();return}
   if(section.value==='media'){await mediaPanel.value?.reload();return}
+  if(section.value==='videoReports'){await videoReportsPanel.value?.reload();return}
   if(section.value==='spaceProducts'){await spaceProductsPanel.value?.reload();return}
   if(section.value==='excelTemplates'){await excelTemplatesPanel.value?.reload();return}
   const run=gate.begin();loading.value=true;error.value=''

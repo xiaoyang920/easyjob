@@ -16,7 +16,7 @@ async function fixture(page: Page) {
     else if(path.endsWith('/questions'))data={items:messages.filter(m=>m.role==='user').map(m=>({messageId:m.messageId,question:m.content})),hasMore:false,snapshot:'999'}
     else if(path.endsWith('/run'))data=null
     else if(path.endsWith('/agent/run-overview'))data={items:[]}
-    else if(path.endsWith('/article/work'))data={records:[],total:0,pages:1}
+    else if(path.endsWith('/creations')||path.endsWith('/article/work'))data={records:[],total:0,pages:1}
     else if(path.endsWith('/total-unread-count')||path.endsWith('/unread-count'))data=0
     await route.fulfill({json:{code:200,status:'success',data}})
   })

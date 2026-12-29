@@ -16,7 +16,7 @@ test('media dashboard shows only task metadata and can retry a failed job', asyn
     if (url.pathname === '/api/admin/me') data = { userId: '7', role: 2, permissions: ['overview.read'] }
     if (url.pathname === '/api/admin/overview') data = {}
     if (url.pathname === '/api/media/admin/tasks') {
-      const row = { id:'7'.repeat(32),created:1760000000,size:104857600,storedBytes:104857600,
+      const row = { id:'7'.repeat(32),created:1760000000000,size:104857600,storedBytes:104857600,
         status:'failed',attempts:3,error:'分片读取或产物存储失败',retryable:true }
       const tasks = [row,{...row,id:'8'.repeat(32),status:'processing',progress:64,attempts:1,retryable:false,error:''}]
         .filter(item => !url.searchParams.get('status') || item.status===url.searchParams.get('status'))
