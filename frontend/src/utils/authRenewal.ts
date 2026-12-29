@@ -6,6 +6,19 @@ export function tokenExpiresSoon(token: string, now = Date.now()): boolean {
   } catch { return true }
 }
 
+// Used only for deciding whether startup needs the legacy-session exchange.
+// The gateway always verifies credentials and checks the live session.
+export function needsStartupRenewal(token: string | null, user: string | null) {
+  if (!token) return false
+  if (tokenExpiresSoon(token)) return true
+  try {
+    const claims = JSON.parse(atob(token.split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/')))
+    return !user || claims.sub !== user || claims.token_use !== 'access' ||
+      typeof claims.sid !== 'string' || !/^[0-9a-f]{64}$/.test(claims.sid) ||
+      !Number.isSafeInteger(claims.ver) || claims.ver < 0
+  } catch { return true }
+}
+
 export function createAuthRenewal(options: {
   token: () => string | null
   user: () => string | null

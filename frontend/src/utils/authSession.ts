@@ -1,4 +1,4 @@
-import { createAuthRenewal } from './authRenewal'
+import { createAuthRenewal, needsStartupRenewal } from './authRenewal'
 import { clearAccountStorage } from './accountStorage'
 import { eventBus, EVENT_AUTH_CHANGED, EVENT_AUTH_EXPIRED } from './eventBus'
 
@@ -108,7 +108,8 @@ export function signOutSession(): Promise<void> {
 
 export function startAuthRenewal() {
   // Also migrates valid old seven-day JWTs into revocable browser sessions.
-  void ensureAccessToken(true).catch(() => {})
+  if (needsStartupRenewal(localStorage.getItem('token'), localStorage.getItem('userId')))
+    void ensureAccessToken(true).catch(() => {})
   let lastActivity = Date.now()
   const check = () => {
     if (document.visibilityState === 'visible' && Date.now() - lastActivity < 300_000)

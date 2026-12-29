@@ -91,6 +91,8 @@ request.interceptors.response.use(
     
     const retrySeconds = Number(error.response?.headers?.['retry-after'])
     return Promise.reject(Object.assign(new Error(message), {
+      status: error.response?.status,
+      businessCode: error.response?.data?.code,
       code: error.response?.status || error.response?.data?.code,
       traceId: traceIdFrom(error.response?.headers),
       retryAfterMs: Number.isFinite(retrySeconds) && retrySeconds > 0 ? Math.min(300000, retrySeconds * 1000) : undefined

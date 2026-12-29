@@ -12,9 +12,11 @@ declare module 'vue-router' {
 
 const router = createRouter({
   history: createWebHistory(),
-  scrollBehavior(to, _from, savedPosition) {
+  scrollBehavior(to, from, savedPosition) {
     // Article headings arrive asynchronously and account for the sticky reading toolbar.
     if (to.name === 'ArticleDetail' && to.hash) return false
+    // Switching channel/topic/sort on Home updates query in-place without jumping back to top.
+    if (to.name === 'Home' && from.name === 'Home' && to.path === from.path) return false
     return savedPosition || { top: 0, left: 0 }
   },
   routes: [
@@ -47,6 +49,11 @@ const router = createRouter({
       meta: { aiRunDock: 'above-actions' }
     },
     {
+      path: '/video/:id',
+      name: 'VideoDetail',
+      component: () => import('@/views/VideoWatch.vue')
+    },
+    {
       path: '/user-space/:id?',
       name: 'UserSpace',
       component: () => import('@/views/UserSpace.vue')
@@ -55,6 +62,11 @@ const router = createRouter({
       path: '/create-article',
       name: 'CreateArticle',
       component: () => import('@/views/CreateArticle.vue')
+    },
+    {
+      path: '/submit-video/:id?',
+      name: 'SubmitVideo',
+      component: () => import('@/views/VideoSubmit.vue')
     },
     {
       path: '/edit-article',
@@ -128,7 +140,7 @@ const router = createRouter({
 // 路由守卫 - 需要登录的页面
 router.beforeEach((to, _from, next) => {
   const token = localStorage.getItem('token')
-  const needAuth = ['AccountSecurity', 'AdminConsole', 'CreateArticle', 'EditArticle', 'CollabDraft', 'DraftBox', 'EditProfile', 'SpaceCustomization', 'FollowersFollowing', 'Chat', 'AiChat', 'MemoryManagement', 'AiPlugins', 'AiPluginCallback', 'Notifications']
+  const needAuth = ['AccountSecurity', 'AdminConsole', 'CreateArticle', 'EditArticle', 'SubmitVideo', 'CollabDraft', 'DraftBox', 'EditProfile', 'SpaceCustomization', 'FollowersFollowing', 'Chat', 'AiChat', 'MemoryManagement', 'AiPlugins', 'AiPluginCallback', 'Notifications']
   
   if ((to.name === 'GrowthShop' || to.name === 'MyMedia' || needAuth.includes(to.name as string)) && !token) {
     // A restarted authorization must be initiated under the new login.

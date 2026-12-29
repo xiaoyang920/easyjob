@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createAuthRenewal, tokenExpiresSoon } from '../src/utils/authRenewal.ts'
+import { createAuthRenewal, tokenExpiresSoon, needsStartupRenewal } from '../src/utils/authRenewal.ts'
 
 const jwt = exp => 'header.' + btoa(JSON.stringify({ exp })) + '.signature'
 function fixture(renew) {
@@ -68,4 +68,16 @@ test('different refresh principal cannot silently change account', async () => {
   const before = state.token
   await assert.rejects(auth.ensure(), /账号不一致/)
   assert.equal(state.token, before)
+})
+
+test('only current, non-expiring sessions skip the startup exchange', () => {
+  const token = fields => 'header.' + btoa(JSON.stringify({
+    sub: '7', ver: 0, token_use: 'access', sid: 'a'.repeat(64), exp: Date.now()/1000 + 1800, ...fields
+  })) + '.signature'
+  assert.equal(needsStartupRenewal(token({}), '7'), false)
+  assert.equal(needsStartupRenewal(null, null), false)
+  assert.equal(needsStartupRenewal(token({}), '8'), true)
+  assert.equal(needsStartupRenewal(token({sid: undefined}), '7'), true)
+  assert.equal(needsStartupRenewal(token({exp: Date.now()/1000+5}), '7'), true)
+  assert.equal(needsStartupRenewal('broken', '7'), true)
 })

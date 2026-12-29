@@ -14,6 +14,7 @@ export interface NotifyMessage {
   type: number // 1评论/回复 2点赞 3收藏 4关注 5系统 6审核通过 7审核驳回
   articleId?: number | string | null
   articleTitle?: string | null
+  videoId?: string | null
   targetId?: number | string | null
   targetPreview?: string | null
   content: string
@@ -26,7 +27,8 @@ export const notificationRefresh = shallowRef({ received: false })
 
 export interface CommentNotification {
   notificationId: string
-  articleId: string
+  articleId?: string
+  videoId?: string
   targetId: string
   senderNickname: string
   articleTitle: string
@@ -36,16 +38,40 @@ export interface CommentNotification {
 
 export const COMMENT_NOTIFICATION_EVENT = 'notification:comment'
 const notificationIdPattern = /^[1-9][0-9]{0,18}$/
+const videoIdPattern = /^[a-f0-9]{32}$/
 
-export function receiveNotification(comment: unknown) {
+export function receiveNotification(comment: unknown, video?: unknown) {
   if (!signedInOwner()) return
   const preview = comment as Partial<CommentNotification> | undefined
   const isComment = preview && [preview.notificationId, preview.articleId, preview.targetId]
     .every(id => typeof id === 'string' && notificationIdPattern.test(id)) &&
     [preview.senderNickname, preview.articleTitle, preview.targetPreview, preview.content]
       .every(value => typeof value === 'string')
-  scheduleNotificationRefresh(!isComment)
-  if (isComment && document.visibilityState !== 'hidden') eventBus.emit(COMMENT_NOTIFICATION_EVENT, preview)
+
+  const v = video as Partial<{ notificationId: string; videoId: string; targetId: string; content: string; senderNickname?: string }> | undefined
+  const isVideo = Boolean(
+    v &&
+      typeof v.notificationId === 'string' && notificationIdPattern.test(v.notificationId) &&
+      typeof v.videoId === 'string' && videoIdPattern.test(v.videoId) &&
+      typeof v.targetId === 'string' && notificationIdPattern.test(v.targetId) &&
+      typeof v.content === 'string',
+  )
+
+  scheduleNotificationRefresh(!isComment && !isVideo)
+  if (document.visibilityState === 'hidden') return
+  if (isComment) {
+    eventBus.emit(COMMENT_NOTIFICATION_EVENT, preview)
+  } else if (isVideo && v) {
+    eventBus.emit(COMMENT_NOTIFICATION_EVENT, {
+      notificationId: v.notificationId!,
+      videoId: v.videoId!,
+      targetId: v.targetId!,
+      senderNickname: typeof v.senderNickname === 'string' ? v.senderNickname : '有观众',
+      articleTitle: '',
+      targetPreview: '',
+      content: v.content!,
+    } satisfies CommentNotification)
+  }
 }
 
 const REFRESH_WINDOW_MS = 200

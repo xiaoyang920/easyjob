@@ -1,39 +1,121 @@
 <template>
-  <!-- 无封面文章的占位：斜纹纸面 + 一个描边大字，颜色取自外层卡片的 --card-paper -->
-  <div class="cover-glyph" aria-hidden="true">
-    <span v-if="label" class="cover-glyph-label">{{ label }}</span>
-    <span class="cover-glyph-char">{{ glyph }}</span>
+  <!-- 无封面文章默认插画封面：匹配文章主题的高精度定制插画，避免平淡纯色块与标题重复 -->
+  <div class="cover-poster" :class="{ 'is-visual-only': visualOnly }" aria-hidden="true">
+    <img :src="artSrc" alt="" class="cover-poster-img" loading="lazy" decoding="async" />
+    <span class="cover-poster-scrim" />
+    <div v-if="!visualOnly && label" class="cover-poster-top">
+      <span class="cover-poster-tag">{{ label }}</span>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { nameInitial } from '@/utils/avatar'
+import coverCity from '@/assets/covers/cover-city.webp'
+import coverArch from '@/assets/covers/cover-arch.webp'
+import coverAi from '@/assets/covers/cover-ai.webp'
+import coverStudioDay from '@/assets/covers/cover-studio-day.webp'
+import coverStudioNight from '@/assets/covers/cover-studio-night.webp'
 
-// title 需为纯文本（调用方先去掉高亮等 HTML 标记）；label 一般是分类名
-const props = defineProps<{ title: string; label?: string }>()
+const props = withDefaults(
+  defineProps<{
+    title: string
+    label?: string
+    visualOnly?: boolean
+  }>(),
+  { visualOnly: false },
+)
 
-// 优先取分类名首字，其次标题里的第一个文字
-const glyph = computed(() => nameInitial(props.label) || nameInitial(props.title) || 'E')
+const GALLERY = [coverAi, coverStudioDay, coverStudioNight, coverArch]
+
+const artSrc = computed(() => {
+  const text = `${props.title || ''} ${props.label || ''}`.toLowerCase()
+  if (/江南|杭州|天气|城市|旅行|旅游|生活|风景|随笔|人文/.test(text)) return coverCity
+  if (/redis|缓存|架构|spring|java|mysql|网关|分布式|并发|后端|系统|网络|微服务|内核/.test(text)) return coverArch
+  if (/ai|agent|llm|模型|前端|vue|react|设计|算法|工具|mcp|rag|协作/.test(text)) return coverAi
+
+  let hash = 2166136261
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return GALLERY[(hash >>> 0) % GALLERY.length]
+})
 </script>
 
 <style>
-#app .cover-glyph {
-  position: relative; width: 100%; height: 100%; overflow: hidden;
-  background-color: var(--card-paper, var(--studio-lime-soft));
-  background-image: repeating-linear-gradient(135deg, #11110f12 0 1px, transparent 1px 13px); color: var(--ej-on-color);
+#app .cover-poster {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #1b2232;
+  user-select: none;
+  box-sizing: border-box;
 }
-#app .cover-glyph-char {
-  position: absolute; right: 10%; bottom: -.04em;
-  font-size: var(--cover-glyph-size, 116px); font-weight: 850; line-height: 1; letter-spacing: -.04em;
-  color: var(--ej-surface); -webkit-text-stroke: 2px var(--ej-ink); text-shadow: 4px 4px 0 var(--ej-ink);
-  user-select: none; transition: transform 450ms var(--studio-spring);
+
+#app .cover-poster-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 320ms ease;
 }
-#app .cover-glyph-label {
-  position: absolute; left: 16px; top: 16px; max-width: calc(100% - 32px);
-  padding: 4px 10px; border: 1px solid var(--ej-ink); border-radius: 999px; background: var(--ej-surface);
-  color: var(--ej-ink); font-size: 10px; font-weight: 800; letter-spacing: .08em;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+
+#app .article-card:hover .cover-poster-img,
+#app .spotlight-media:hover .cover-poster-img {
+  transform: scale(1.04);
 }
-@media (prefers-reduced-motion: reduce) { #app .cover-glyph-char { transition: none; } }
+
+#app .cover-poster-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(12, 16, 28, 0.2) 0%,
+    transparent 34%,
+    transparent 68%,
+    rgba(12, 16, 28, 0.28) 100%
+  );
+  pointer-events: none;
+}
+
+#app .cover-poster-top {
+  position: relative;
+  z-index: 1;
+  padding: 8px 9px;
+  display: flex;
+  align-items: center;
+}
+
+#app .cover-poster-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(18, 22, 32, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  max-width: 65%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  backdrop-filter: blur(6px);
+}
+
+@media (max-width: 640px) {
+  #app .cover-poster-top {
+    padding: 6px 7px;
+  }
+
+  #app .cover-poster-tag {
+    padding: 1px 6px;
+    font-size: 9.5px;
+  }
+}
 </style>

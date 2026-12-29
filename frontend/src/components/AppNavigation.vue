@@ -224,7 +224,7 @@ function readConfirmed(event: { conversationId?: string; lastReadMessageId?: str
 }
 
 function chatEvent(data: any) {
-  if (data.type === 'notification_update') receiveNotification(data.comment)
+  if (data.type === 'notification_update') receiveNotification(data.comment, data.video)
   if (data.type === 'connected') scheduleNotificationRefresh()
   if (data.type === 'social_update') eventBus.emit('social:updated')
   if (data.type === 'unread_update') readConfirmed(data)

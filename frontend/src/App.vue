@@ -3,7 +3,7 @@
     <AppHeader />
     <router-view v-slot="{ Component, route }">
       <Transition name="page" mode="out-in">
-        <div :key="route.path" class="page-frame">
+        <div :key="route.name === 'SubmitVideo' ? route.name : route.path" class="page-frame">
           <component :is="Component" />
         </div>
       </Transition>
