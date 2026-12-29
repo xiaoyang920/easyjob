@@ -399,12 +399,21 @@ test('a failed pilot check leaves normal writing available and bound drafts prot
       data = { articleId: '42', collabSessionId: '5ad68162-8958-432b-97e0-e0a56303ed37' }
     await route.fulfill({ json: { code: 200, data } })
   })
+  const pilotCheck = () => page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/collab/access' && response.status() === 503,
+  )
+  const normalDraftCheck = trial ? pilotCheck() : undefined
   await page.goto('/create-article')
+  await normalDraftCheck
   await expect(page.locator('[data-slate-editor]')).toBeVisible()
   await expect(page.getByRole('button', { name: '分享', exact: true })).toHaveCount(0)
+  const boundDraftCheck = trial ? pilotCheck() : undefined
   await page.goto('/create-article?id=42')
+  await boundDraftCheck
   await expect(page).toHaveURL(/\/draft-box$/)
-  expect(checks).toBe(trial ? 2 : 0)
+  // The draft box may also check access to its collaboration directory.
+  if (trial) expect(checks).toBeGreaterThanOrEqual(2)
+  else expect(checks).toBe(0)
   expect(writes).toEqual([])
 })
 

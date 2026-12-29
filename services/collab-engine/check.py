@@ -1,7 +1,8 @@
 """Run the isolated socket test. Uses only a disposable loopback MySQL instance."""
-import os, socket, subprocess, tempfile, secrets, time, shutil
+import json, os, socket, subprocess, tempfile, secrets, time, shutil
 from pathlib import Path
 from contextlib import ExitStack
+from urllib.request import Request, urlopen
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
@@ -47,5 +48,12 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp, ExitStack() as stack:
     subprocess.run(db+['--initialize-insecure'],check=True)
     start(db+['--port='+env['TEST_MYSQL_PORT'],'--init-file='+str(init)],env['TEST_MYSQL_PORT'])
     start(['node','--experimental-strip-types','services/collab-engine/server.mjs'],env['COLLAB_ENGINE_PORT'])
+    codec_request = Request(
+        'http://127.0.0.1:' + env['COLLAB_ENGINE_PORT'] + '/internal/doc/codec',
+        data=b'{"version":3,"html":"<p>ready</p>"}',
+        headers={'Authorization': 'Bearer ' + env['COLLAB_ENGINE_SECRET'], 'Content-Type': 'application/json'},
+    )
+    with urlopen(codec_request, timeout=20) as response:
+        assert json.loads(response.read())['doc']
     subprocess.run([maven,'-o','-pl','services/blog-service','-am','-Dtest=DraftDrainTest,DraftBroadcastTest,DraftPilotTest,DraftCollabIntegrationTest,ArticleRevisionTests',
         '-Dsurefire.failIfNoSpecifiedTests=false','-Deasyjob.build.directory='+tmp+'/build','test'],env=env,check=True)

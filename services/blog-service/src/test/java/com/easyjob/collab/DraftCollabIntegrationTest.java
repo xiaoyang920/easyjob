@@ -368,7 +368,8 @@ class DraftCollabIntegrationTest {
             try{
                 var signals=new java.util.concurrent.LinkedBlockingQueue<String>();
                 java.util.concurrent.CompletableFuture.runAsync(()->p.inputReader().lines().forEach(signals::add));
-                assertEquals("drain-pending",signals.poll(60,TimeUnit.SECONDS));
+                // This initial signal includes starting Vite and opening four browser contexts.
+                assertEquals("drain-pending",signals.poll(120,TimeUnit.SECONDS));
                 var firstHead=json.readTree(store.handle(1,pull).message());
                 var moved=assertThrows(BusinessException.class,()->rooms.finish(1,session,
                         firstHead.get("head").asLong(),firstHead.get("hash").asText(),true));

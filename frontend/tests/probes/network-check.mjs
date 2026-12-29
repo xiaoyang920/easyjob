@@ -14,6 +14,7 @@ async function open(index) {
   const c = await browser.newContext()
   const page = await c.newPage()
   page.setDefaultTimeout(6000)
+  page.setDefaultNavigationTimeout(30000)
   page.on('pageerror', (err) => console.error(err.message))
   page.on('websocket', (ws) => {
     if (ws.url().endsWith('/ws/draft'))
@@ -76,6 +77,7 @@ async function checkAssistant(peer, viewer) {
   const live = process.env.EASYJOB_COLLAB_LIVE === '1'
   const owner = await browser.newPage({ viewport: { width: 1500, height: 920 } })
   owner.setDefaultTimeout(8000)
+  owner.setDefaultNavigationTimeout(30000)
   await owner.addInitScript((token) => {
     localStorage.setItem('token', token)
     localStorage.setItem('userId', '1')

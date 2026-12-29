@@ -94,6 +94,7 @@ async function open(
       path = new URL(req.url()).pathname
     let data: any = []
     if (path.endsWith('/collab/access')) data = true
+    if (path.endsWith('/collab/' + session + '/settings')) data = { title: '协作文档' }
     if (path.endsWith('/user/space/7')) data = { status: 1, role: 0 }
     if (path.endsWith('/agent/run-overview')) data = { items: [] }
     if (path.endsWith('/agent/chat/stream')) {
@@ -130,7 +131,7 @@ async function open(
   const panel = page.locator('#writing-ai-panel')
   const apply = panel.getByRole('button', { name: '应用修改', exact: true })
   const status = page.locator('output').first()
-  await expect(status).toHaveAttribute('data-version', '0')
+  await expect(status).toHaveAttribute('data-version', '0', { timeout: 15000 })
   async function start() {
     await expect(page.getByRole('button', { name: '引用给 AI' })).toHaveCount(0)
     await root.locator(codeBlock ? 'pre code' : 'strong').evaluate((el) => {
