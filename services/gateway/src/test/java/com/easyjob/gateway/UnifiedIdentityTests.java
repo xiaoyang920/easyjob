@@ -57,7 +57,42 @@ class UnifiedIdentityTests {
         assertTrue(reached.get());
     }
     @TempDir Path temp;
-    @SuppressWarnings("unchecked")UnifiedIdentityFilter filter()throws Exception{RSAKey key=new RSAKeyGenerator(2048).keyID("test").generate();Path file=temp.resolve("key.json");Files.writeString(file,key.toJSONString());ReactiveStringRedisTemplate redis=mock(ReactiveStringRedisTemplate.class);when(redis.execute(any(),anyList(),anyList())).thenReturn(Flux.just(1L));return new UnifiedIdentityFilter(redis,"http://127.0.0.1:1","http://127.0.0.1:1/jwks","issuer",file.toString(),"s".repeat(48),300,20,12,new ClientLocation("", ""));}
+    @Test void limitUsesSingleAddressFromTrustedPeerOnly() throws Exception {
+        var gateway = filter(mock(ReactiveStringRedisTemplate.class), new ClientLocation("172.29.253.2", ""));
+        var proxy = new java.net.InetSocketAddress("172.29.253.2", 443);
+        var other = new java.net.InetSocketAddress("192.0.2.5", 443);
+        for (var ip : java.util.List.of("203.0.113.1", "203.0.113.2")) {
+            assertEquals(ip, gateway.rateLimitIp(MockServerHttpRequest.post("/api/auth/login")
+                    .remoteAddress(proxy).header(ClientLocation.CLIENT_IP_HEADER, ip).build()));
+            assertEquals("192.0.2.5", gateway.rateLimitIp(MockServerHttpRequest.post("/api/auth/login")
+                    .remoteAddress(other).header(ClientLocation.CLIENT_IP_HEADER, ip).build()));
+        }
+        assertEquals("172.29.253.2", gateway.rateLimitIp(MockServerHttpRequest.post("/api/auth/login")
+                .remoteAddress(proxy).header(ClientLocation.CLIENT_IP_HEADER, "203.0.113.1", "203.0.113.2").build()));
+        assertEquals("172.29.253.2", gateway.rateLimitIp(MockServerHttpRequest.post("/api/auth/login")
+                .remoteAddress(proxy).header(ClientLocation.CLIENT_IP_HEADER, "invalid").build()));
+    }
+
+    @Test @SuppressWarnings("unchecked") void refreshIsSeparateWhileLoginRetainsDefaultCap() throws Exception {
+        ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
+        when(redis.execute(any(), anyList(), anyList())).thenReturn(Flux.just(1L));
+        var gateway = filter(redis, new ClientLocation("", ""));
+        for (String path : java.util.List.of("login", "refresh")) {
+            gateway.filter(MockServerWebExchange.from(MockServerHttpRequest.post("/api/auth/" + path)),
+                    exchange -> Mono.empty()).block();
+        }
+        verify(redis).execute(any(), argThat(keys -> keys.getFirst().startsWith("gateway:limit:auth:")),
+                eq(java.util.List.of("20")));
+        verify(redis).execute(any(), argThat(keys -> keys.getFirst().startsWith("gateway:limit:refresh:")),
+                eq(java.util.List.of("120")));
+    }
+
+    @SuppressWarnings("unchecked") UnifiedIdentityFilter filter() throws Exception {
+        ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
+        when(redis.execute(any(), anyList(), anyList())).thenReturn(Flux.just(1L));
+        return filter(redis, new ClientLocation("", ""));
+    }
+    UnifiedIdentityFilter filter(ReactiveStringRedisTemplate redis, ClientLocation location)throws Exception{RSAKey key=new RSAKeyGenerator(2048).keyID("test").generate();Path file=temp.resolve("key.json");Files.writeString(file,key.toJSONString());return new UnifiedIdentityFilter(redis,"http://127.0.0.1:1","http://127.0.0.1:1/jwks","issuer",file.toString(),"s".repeat(48),300,20,12,location);}
     @Test void missingCredentialIsRejectedBeforeBusiness()throws Exception{MockServerWebExchange exchange=MockServerWebExchange.from(MockServerHttpRequest.post("/api/article/create"));filter().filter(exchange,e->{fail("Business must not execute");return Mono.empty();}).block();assertEquals(HttpStatus.UNAUTHORIZED,exchange.getResponse().getStatusCode());}
     @Test void anonymousReadGetsSignedContextAndForgedHeadersAreRemoved()throws Exception{MockServerWebExchange exchange=MockServerWebExchange.from(MockServerHttpRequest.get("/api/article/list").header("X-User-Id","1").header("X-Easyjob-Identity","forged").header("X-Auth-Service-Key","forged"));filter().filter(exchange,e->{assertNull(e.getRequest().getHeaders().getFirst("X-User-Id"));assertNull(e.getRequest().getHeaders().getFirst("X-Auth-Service-Key"));assertNotEquals("forged",e.getRequest().getHeaders().getFirst(IdentityTokens.HEADER));return Mono.empty();}).block();}
     @Test void invalidOptionalCredentialDoesNotBecomeAnonymous()throws Exception{MockServerWebExchange exchange=MockServerWebExchange.from(MockServerHttpRequest.get("/api/article/list").header("Authorization","Bearer broken"));filter().filter(exchange,e->{fail("Invalid optional identity must not pass");return Mono.empty();}).block();assertEquals(HttpStatus.UNAUTHORIZED,exchange.getResponse().getStatusCode());}

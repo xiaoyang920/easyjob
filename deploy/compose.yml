@@ -41,7 +41,7 @@ services:
     restart: unless-stopped
   redis:
     image: redis:7.4
-    command: [redis-server, --requirepass, '${REDIS_PASSWORD:-}']
+    command: [redis-server, --appendonly, '${REDIS_APPENDONLY:-no}', --appendfsync, everysec, --requirepass, '${REDIS_PASSWORD:-}']
     environment: {REDISCLI_AUTH: '${REDIS_PASSWORD:-}'}
     volumes: [redis-data:/data]
     healthcheck: {test: [CMD, redis-cli, ping], interval: 5s, timeout: 3s, retries: 20}
@@ -220,6 +220,7 @@ services:
       AUTH_SERVICE_CHECK_KEY: ${AUTH_SERVICE_KEY:?Set AUTH_SERVICE_KEY}
       AGENT_RPC_BIND: 0.0.0.0:50051
       BLOG_RPC_TARGET: blog:20881
+      VIDEO_PUBLIC_GATEWAY: http://gateway:8090
       SERVICE_ADVERTISE_HOST: agent
       LLM_PROVIDER: ${LLM_PROVIDER:-deepseek}
       AGENT_CONTEXT_RESULT_SUMMARY_ENABLED: ${AGENT_CONTEXT_RESULT_SUMMARY_ENABLED:-false}
@@ -347,6 +348,8 @@ services:
       REDIS_HOST: redis
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       GATEWAY_BIND: 0.0.0.0
+      GATEWAY_REFRESH_LIMIT: ${GATEWAY_REFRESH_LIMIT:-120}
+      GATEWAY_LOGIN_LIMIT: ${GATEWAY_LOGIN_LIMIT:-0}
       GATEWAY_TRUSTED_CLIENT_IP_PROXIES: ${EASYJOB_EDGE_WEB_IP:-172.29.253.2}
       GATEWAY_IP_LOCATION_DB_DIR: /run/ip-location
     volumes: ['./secrets/gateway-private.json:/run/auth-keys/gateway-private.json:ro', '${EASYJOB_IP_LOCATION_DATA_DIR:-../temp/ip-location}:/run/ip-location:ro']

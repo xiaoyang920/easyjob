@@ -4,7 +4,7 @@ services:
   redis:
     cpus: 1
     mem_limit: 768m
-    command: [redis-server, --requirepass, '${REDIS_PASSWORD:?Set REDIS_PASSWORD}']
+    command: [redis-server, --appendonly, '${REDIS_APPENDONLY:-no}', --appendfsync, everysec, --requirepass, '${REDIS_PASSWORD:?Set REDIS_PASSWORD}']
   redis-stack:
     cpus: 1
     mem_limit: 1g

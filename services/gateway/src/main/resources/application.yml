@@ -73,4 +73,6 @@ easyjob:
   gateway:
     api-per-minute: ${GATEWAY_API_LIMIT:300}
     auth-per-minute: ${GATEWAY_AUTH_LIMIT:20}
+    refresh-per-minute: ${GATEWAY_REFRESH_LIMIT:120}
+    login-per-minute: ${GATEWAY_LOGIN_LIMIT:0}
     ai-per-minute: ${GATEWAY_AI_LIMIT:12}

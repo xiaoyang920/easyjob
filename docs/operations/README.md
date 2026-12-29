@@ -1,5 +1,8 @@
 # 启动、部署与运维
 
+- [创作中心接口对接指南（文章和视频草稿、投稿、审核）](creation-api.md)
+- [视频内容检索、字幕、问答及转文章接口](video-ai.md)
+- [视频弹幕、评论、通知与举报接口](video-interactions.md)
 - [迁移说明](migrations/README.md)
 - [DeepSeek 余额邮件预警](deepseek-balance-alert.md)
 - [容器部署与备份恢复](deployment.md)

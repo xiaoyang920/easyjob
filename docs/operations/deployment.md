@@ -29,6 +29,24 @@ Agent 容器默认使用 DeepSeek。若要在聊天页选用 Gemini，在 `deplo
 
 前端地址为 `http://127.0.0.1:8088`。同一宿主机并行启动另一套环境时，分别设置 `WEB_PORT`、`EASYJOB_EDGE_SUBNET`、`EASYJOB_EDGE_WEB_IP` 和 `EASYJOB_EDGE_DYNAMIC_RANGE`。Web 的静态 IP 和动态地址段都需位于入口网段内，静态 IP 须位于动态地址段外。基础 Compose 使用持久化的单节点 Nacos，注册中心只在容器网络内提供服务。网页绑定回环地址。本地 HTTP 入口使用非 Secure 登录 Cookie。
 
+### Docker Desktop 整组启动失败
+
+本地更新应用容器时保留 Compose 依赖，不要用 `up --no-deps` 重建。若整组启动时 MySQL 和 `migrate` 同时启动，随后 Auth 报不健康，先核对容器实际保存的依赖。
+
+```sh
+docker ps -a --filter label=com.docker.compose.project=easyjob-container --format '{{.Names}} {{.Status}} [{{.Label "com.docker.compose.depends_on"}}]'
+```
+
+`migrate` 应等待 MySQL 健康，`database-permissions` 应等待迁移成功，Auth 应等待权限初始化、Nacos 初始化、Redis 和 RabbitMQ。若这些依赖缺失，确认本地没有进行中的任务且镜像已构建后，在仓库根目录按完整依赖重建受影响的容器。以下操作会短暂停服，保留数据卷。
+
+```sh
+docker compose --env-file deploy/.env -f deploy/compose.yml create --no-build --pull never --force-recreate migrate database-permissions auth blog search-index excel gateway web agent
+docker compose --env-file deploy/.env -f deploy/compose.yml stop
+docker compose -p easyjob-container start --wait --wait-timeout 300
+```
+
+复查依赖及状态。四个一次性任务 `upload-init`、`nacos-init`、`migrate`、`database-permissions` 正常完成后应为 `Exited (0)`。
+
 ## 飞书 CLI 连接器
 
 Agent 镜像包含固定版本的官方 `lark-cli`。插件审核通过并添加后，用户从「AI 连接器」发起连接，在飞书网页完成个人应用初始化和用户授权。EasyJob 按用户加密保存凭据，调用 CLI 时使用当前账号权限。首次连接的两个确认步骤都在飞书网页完成。之前通过站点级飞书应用或远程 MCP 绑定的用户需重新连接。 [飞书 CLI 官方说明](https://github.com/larksuite/cli#quick-start-ai-agent)
@@ -56,6 +74,37 @@ docker compose --env-file deploy/.env -f deploy/compose.yml -f deploy/compose.pr
 启用聊天的 IP 城市估算时，开发环境在仓库根目录执行 `python scripts/fetch-ip-location-db.py`，生产环境执行 `python scripts/fetch-ip-location-db.py --output deploy/data/ip-location`，然后启动或重启网关。脚本下载 IPv4 和 IPv6 的 [ip2region 离线库](https://github.com/lionsoul2014/ip2region/tree/v3.16.0/data) 并校验 SHA-256。Compose 只读挂载相应目录。没有库、地址是本机或内网、或者没有城市记录时，聊天会在需要时询问城市。
 
 Nginx 向网关传递其连接来源地址，网关只从配置的 Web 代理地址接收这个字段。若 Nginx 前面还有 TLS 或 CDN 代理，需要在 Nginx 配置 `set_real_ip_from` 和 `real_ip_header`，仅信任实际代理地址及其覆盖写入的头。否则网关拿到的是代理地址。在独立部署中可用 `GATEWAY_TRUSTED_CLIENT_IP_PROXIES` 配置直接连接网关且负责覆盖写入 `X-Easyjob-Client-IP` 的代理 IP 列表。网关在登录后的聊天提交中只传递签名的城市标签，原始 IP 不传给模型。
+
+## 多人协作时的登录限流
+
+网关按客户端 IP 在 Redis 计数，所有实例共享。直连时使用连接地址。只有受信 Web 代理发送的单个合法 IP 地址才能替代连接地址，代理必须覆盖写入 `X-Easyjob-Client-IP`。如果多名用户共用一个办公出口，网关仍会把他们计入同一份配额。
+
+- `GATEWAY_LOGIN_LIMIT=0` 保持密码登录与验证码等认证请求共用原有的每分钟 20 次配额。零表示沿用原配额。账号本身的密码登录限制仍为每个邮箱 5 分钟 20 次。
+- `GATEWAY_REFRESH_LIMIT=120` 单独限制每个 IP 每分钟的续签请求。有效且未临近过期的新版会话打开页面时跳过强制续签。
+- 对同一出口集中登录的内测环境，可按实测需要在 `deploy/.env` 设置 `GATEWAY_LOGIN_LIMIT=24`，重建网关容器后生效。正数会为密码登录单独分配额度，验证码、找回密码等仍用原认证配额。此设置适用于该网关所有来源，不能只对某篇文档生效。恢复默认时设回 0 并重建网关容器。
+
+排查 HTTP 429 时先区分登录、续签、验证码及总入口的限制，核对反向代理地址和请求来源。多实例应保持配额一致，切换配置不会立即清除 Redis 已有计数。
+
+## 登录会话 Redis 的 AOF 迁移
+
+主服务 `redis` 使用 `redis-data` 卷，保存登录会话和限流等状态。普通和生产 Compose 共用 `REDIS_APPENDONLY`，缺省为 `no`。新建空卷时建议在首次启动前设置 `REDIS_APPENDONLY=yes`，保留 RDB 并每秒同步 AOF。此开关不影响独立的 `redis-stack`。每秒同步仍可能丢失最近约一秒的写入，恢复时必须重新核验会话。
+
+**已有数据卷不能直接改开关重启。** 以下步骤针对 Redis 7.4，参考 [Redis 持久化与在线切换说明](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)。命令应沿用该部署的项目名、环境文件和 Compose 文件。示例在仓库根目录执行，使用生产配置，非生产环境去掉第二个 `-f`。先确认目标容器、数据卷、磁盘空间和可用内存，安排维护窗口暂停登录及其他写入。期间不要重建容器。
+
+```sh
+function jobcompose() {
+  docker compose --env-file deploy/.env -f deploy/compose.yml -f deploy/compose.prod.yml "$@"
+}
+jobcompose exec -T redis redis-cli CONFIG GET appendonly appendfsync dir dbfilename
+jobcompose exec -T redis redis-cli INFO persistence
+jobcompose exec -T redis redis-cli BGSAVE
+```
+
+1. 等待本次备份完成，确认 `rdb_bgsave_in_progress:0`、`rdb_last_bgsave_status:ok` 且本次保存时间已更新。将主 Redis 的 RDB 单独复制到受限的卷外备份目录，校验备份。下方常规备份不包含它。若已开 AOF，先核对现有配置与文件，避免覆盖。
+2. 在**运行中的**主 Redis 执行 `jobcompose exec -T redis redis-cli CONFIG SET appendfsync everysec`，再执行 `jobcompose exec -T redis redis-cli CONFIG SET appendonly yes`。两条命令都应返回 OK。
+3. 反复查看 `jobcompose exec -T redis redis-cli INFO persistence`。确认 `aof_enabled:1`、`aof_rewrite_in_progress:0`、`aof_rewrite_scheduled:0`、`aof_last_bgrewrite_status:ok` 和 `aof_last_write_status:ok`，并核对卷内的 AOF 文件。遇到任何失败先保留运行实例并排查，禁止重启。
+4. 在对应的环境文件中持久设置 `REDIS_APPENDONLY=yes`，检查宿主环境变量没有覆盖它，执行 `jobcompose config --quiet`。确认后在维护窗口内执行 `jobcompose up -d --no-deps --wait redis`。复查持久化状态、已有账号会话及协作连接后再恢复写入。
+5. 若需要回退，暂停写入并重新生成和校验最新的 RDB，保存卷外备份。在线关闭 AOF 后再同步环境配置。避免直接使用陈旧的 RDB 或旧会话副本，防止恢复已撤销的权限。
 
 ## 一致性备份
 

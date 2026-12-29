@@ -35,7 +35,8 @@ class DirectAgentTests {
         Path file=temp.resolve("gateway.json");Files.writeString(file,gatewayKey.toJSONString());
         HttpServer server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         AtomicInteger checks=new java.util.concurrent.atomic.AtomicInteger();
-        server.createContext("/jwks",exchange->{byte[] bytes=new JWKSet(authKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);exchange.getResponseHeaders().set("Content-Type","application/json");exchange.sendResponseHeaders(200,bytes.length);exchange.getResponseBody().write(bytes);exchange.close();});
+        AtomicInteger keyFetches=new AtomicInteger();
+        server.createContext("/jwks",exchange->{keyFetches.incrementAndGet();byte[] bytes=new JWKSet(authKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);exchange.getResponseHeaders().set("Content-Type","application/json");exchange.sendResponseHeaders(200,bytes.length);exchange.getResponseBody().write(bytes);exchange.close();});
         server.createContext("/internal/auth/session/check",exchange->{checks.incrementAndGet();byte[] bytes=("{\"code\":200,\"data\":{\"userId\":\"7\",\"sid\":\""+"a".repeat(64)+"\",\"version\":2,\"roles\":[\"1\"]}}").getBytes(StandardCharsets.UTF_8);exchange.getResponseHeaders().set("Content-Type","application/json");exchange.sendResponseHeaders(200,bytes.length);exchange.getResponseBody().write(bytes);exchange.close();});
         server.start();
         try {
@@ -47,6 +48,14 @@ class DirectAgentTests {
             Principal p=new IdentityTokens.Principal("7","a".repeat(64),2,List.of());
             String access=IdentityTokens.issue(IdentityTokens.encoder(authKey),authKey.getKeyID(),"easyjob-auth","easyjob-api",IdentityTokens.ACCESS,p,60,null,null,null);
             NimbusJwtDecoder decoder=IdentityTokens.decoder(gatewayKey.toPublicJWK(),"easyjob-gateway","easyjob-agent",IdentityTokens.INTERNAL);
+            // A cold gateway shares the public key fetch only. All sessions must be checked.
+            var admitted=new AtomicInteger();
+            Flux.range(0,12).flatMap(index->filter.filter(MockServerWebExchange.from(
+                    MockServerHttpRequest.get("/ws/draft").header("Authorization","Bearer "+access)),
+                    next->{admitted.incrementAndGet();return Mono.empty();})).then().block(Duration.ofSeconds(10));
+            assertEquals(1,keyFetches.get());
+            assertEquals(12,admitted.get());
+            assertEquals(12,checks.getAndSet(0));
             MockServerWebExchange queryOnly = MockServerWebExchange.from(
                     MockServerHttpRequest.post("/api/agent/chat/stream?token=" + access));
             filter.filter(queryOnly, ignored -> Mono.error(new AssertionError("Query bearer accepted")))

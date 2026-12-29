@@ -23,7 +23,7 @@ import java.security.MessageDigest;
 import com.easyjob.security.RoutePolicy.Access;
 import com.nimbusds.jose.jwk.RSAKey;
 import java.net.URI;
-import java.util.concurrent.atomic.AtomicLong;
+import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 
@@ -33,14 +33,25 @@ public class UnifiedIdentityFilter implements GlobalFilter,Ordered {
     private static final DefaultRedisScript<Long> LIMIT=new DefaultRedisScript<>("local n=redis.call('INCR',KEYS[1]);if n==1 then redis.call('EXPIRE',KEYS[1],60) end;if n>tonumber(ARGV[1]) then return 0 end;return 1",Long.class);
     private final ReactiveJwtDecoder access;private final JwtEncoder signing;private final String kid,serviceKey;private final WebClient auth;private final ReactiveStringRedisTemplate redis;
     private final int apiLimit,authLimit,aiLimit;
+    @Value("${easyjob.gateway.refresh-per-minute:120}")
+    private int refreshLimit=120;
+    @Value("${easyjob.gateway.login-per-minute:0}")
+    private int loginLimit;
     private final ClientLocation clientLocation;
     static class Rejected extends RuntimeException{final HttpStatus status;Rejected(HttpStatus status){this.status=status;}}
     public record SessionReply(int code,Principal data){}
     public UnifiedIdentityFilter(ReactiveStringRedisTemplate redis,@Value("${easyjob.auth.base-url}")String base,@Value("${easyjob.auth.jwks-uri}")String jwks,@Value("${easyjob.auth.issuer:easyjob-auth}")String issuer,@Value("${easyjob.auth.gateway-private-key-file}")String file,@Value("${easyjob.auth.service-key}")String serviceKey,
             @Value("${easyjob.gateway.api-per-minute:300}")int api,@Value("${easyjob.gateway.auth-per-minute:20}")int login,@Value("${easyjob.gateway.ai-per-minute:12}")int ai,
             ClientLocation clientLocation){
-        AtomicLong nextKeyFetch=new java.util.concurrent.atomic.AtomicLong();
-        NimbusReactiveJwtDecoder decoder=NimbusReactiveJwtDecoder.withJwkSetUri(jwks).jwsAlgorithm(SignatureAlgorithm.RS256).webClient(WebClient.builder().filter((req,next)->Mono.defer(()->{long now=System.currentTimeMillis(),allowed=nextKeyFetch.get();if(now<allowed||!nextKeyFetch.compareAndSet(allowed,now+2000))return Mono.error(new IllegalStateException("JWK refresh cooldown"));return next.exchange(req).timeout(Duration.ofSeconds(2));})).build()).build();
+        // Share only the public key document during cold starts. Each request still
+        // verifies its own token and checks its current session with Auth.
+        Mono<String> keys=WebClient.create().get().uri(URI.create(jwks)).retrieve().bodyToMono(String.class)
+                .switchIfEmpty(Mono.error(new IllegalStateException("Missing JWKS")))
+                .timeout(Duration.ofSeconds(2)).cache(Duration.ofSeconds(2));
+        WebClient keyClient=WebClient.builder().exchangeFunction(request->keys.map(body->
+                ClientResponse.create(HttpStatus.OK).header("Content-Type","application/json").body(body).build())).build();
+        NimbusReactiveJwtDecoder decoder=NimbusReactiveJwtDecoder.withJwkSetUri(jwks)
+                .jwsAlgorithm(SignatureAlgorithm.RS256).webClient(keyClient).build();
         decoder.setJwtValidator(IdentityTokens.validator(issuer,"easyjob-api",IdentityTokens.ACCESS));access=decoder;
         RSAKey key=IdentityTokens.key(file);signing=IdentityTokens.encoder(key);kid=key.getKeyID();this.redis=redis;this.serviceKey=serviceKey;auth=WebClient.builder().baseUrl(base).build();apiLimit=api;authLimit=login;aiLimit=ai;
         if(serviceKey.getBytes(StandardCharsets.UTF_8).length<32)throw new IllegalStateException("Auth service identity missing");
@@ -58,13 +69,22 @@ public class UnifiedIdentityFilter implements GlobalFilter,Ordered {
             if("1".equals(original.getRequest().getHeaders().getFirst("X-Auth-Refresh")))headers.set("X-Auth-Refresh","1");headers.set("X-Request-Id",trace);
         }).build();
         ServerWebExchange exchange=original.mutate().request(clean).build();exchange.getResponse().getHeaders().set("X-Request-Id",trace);
-        String ip=original.getRequest().getRemoteAddress()==null?"unknown":original.getRequest().getRemoteAddress().getAddress().getHostAddress();
+        String ip=rateLimitIp(original.getRequest());
         Mono<Principal> admission=limit("ingress","ip:"+ip,Math.max(apiLimit*3,authLimit)).then(identity(original,method,path));
         Mono<ServerWebExchange> prepared=admission.flatMap(p->{
             String owner=p.anonymous()?"ip:"+ip:"user:"+p.userId();
             boolean observe="GET".equals(method)&&(path.equals("/api/agent/run-overview")||path.equals("/api/notification/unread-count")||path.equals("/api/chat/total-unread-count")||path.matches("/api/agent/runs/[^/]+")||path.matches("/api/agent/conversations/[^/]+/run"));
             String bucket=RoutePolicy.authRoute(path)?"auth":observe?"observe":"api";
             int maximum=bucket.equals("auth")?authLimit:apiLimit;
+            // Refresh authenticates using its cookie at Auth. Keep an IP cap here
+            // without charging page reloads against password / verification-code limits.
+            if ("POST".equals(method) && path.equals("/api/auth/refresh")) {
+                bucket="refresh";
+                maximum=refreshLimit;
+            } else if (loginLimit>0 && "POST".equals(method) && path.equals("/api/auth/login")) {
+                bucket="login";
+                maximum=loginLimit;
+            }
             Mono<Void> allowed=limit(bucket,owner,maximum);
             if(path.matches("/api/agent/chat(/stream|/resume|/resume/stream)?"))allowed=allowed.then(limit("ai",owner,aiLimit));
             return allowed.then(Mono.fromSupplier(()->{
@@ -83,10 +103,16 @@ public class UnifiedIdentityFilter implements GlobalFilter,Ordered {
         });
         // Only admission errors are mapped here. Downstream errors belong to downstream handling.
         return prepared.onErrorResume(error->{HttpStatus status=error instanceof Rejected r?r.status:HttpStatus.SERVICE_UNAVAILABLE;
-            String message=status==HttpStatus.UNAUTHORIZED?"登录已过期，请重新登录":status==HttpStatus.TOO_MANY_REQUESTS?"请求过于频繁，请稍后重试":"认证服务暂不可用，请稍后重试";
+            String message=status==HttpStatus.UNAUTHORIZED?"登录已过期，请重新登录":status==HttpStatus.TOO_MANY_REQUESTS?"请求过于频繁，请稍后重试":"请求校验暂不可用，请稍后重试";
             return EdgeFilter.reject(exchange,status,message).then(Mono.empty());
         }).flatMap(chain::filter);
     }
+    String rateLimitIp(ServerHttpRequest request) {
+        var address=clientLocation.clientAddress(request);
+        if (address==null && request.getRemoteAddress()!=null) address=request.getRemoteAddress().getAddress();
+        return address==null ? "unknown" : address.getHostAddress();
+    }
+
     private Mono<Principal> identity(ServerWebExchange exchange,String method,String path){
         Access policy=RoutePolicy.access(method,path);if(policy==RoutePolicy.Access.PUBLIC)return Mono.just(Principal.guest());
         List<String> values=exchange.getRequest().getHeaders().getOrEmpty("Authorization");if(values.size()>1)return Mono.error(new Rejected(HttpStatus.UNAUTHORIZED));
