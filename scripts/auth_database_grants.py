@@ -142,6 +142,26 @@ def provision(connection, database, accounts, host='localhost'):
             if role == 'blog':
                 cursor.execute(f'GRANT UPDATE ({",".join(map(identifier, profile))}) ON {database}.user_info TO {user}')
             for table in tables:
+                if table == 'feed_public_video':
+                    if role == 'blog':
+                        cursor.execute(f'GRANT SELECT ON {database}.feed_public_video TO {user}')
+                    continue
+                if table == 'video_recommendation_feedback':
+                    if role == 'blog':
+                        cursor.execute(f'GRANT SELECT,INSERT,UPDATE,DELETE ON {database}.video_recommendation_feedback TO {user}')
+                    continue
+                if table == 'video_interaction_source':
+                    if role == 'blog':
+                        cursor.execute(f'GRANT SELECT ON {database}.video_interaction_source TO {user}')
+                    continue
+                if table in ('video_post', 'video_post_like', 'video_post_report'):
+                    if role == 'blog':
+                        cursor.execute(f'GRANT SELECT,INSERT,UPDATE ON {database}.{identifier(table)} TO {user}')
+                    continue
+                if table == 'video_workspace':
+                    if role == 'blog':
+                        cursor.execute(f'GRANT SELECT ON {database}.video_workspace TO {user}')
+                    continue
                 if table in ('media_owner', 'media_item'):
                     continue
                 if table in ('user_info', 'excel_export_job', 'excel_template_head', 'excel_template_version') or table.startswith('auth_'):

@@ -303,7 +303,10 @@ services:
     build: {context: .., dockerfile: deploy/Dockerfile.java, target: media}
     environment:
       <<: *registry-env
+      # Share the blog service's Redis DB for expiring per-user playback signals.
+      REDIS_DB: 0
       MEDIA_BIND: 0.0.0.0
+      MEDIA_ES_URL: http://elasticsearch:9200
       MEDIA_DB_URL: jdbc:mysql://mysql:3306/easyjob?serverTimezone=UTC&useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true
       MEDIA_DB_USER: ej_media_runtime
       MEDIA_DB_PASSWORD: ${MEDIA_DB_PASSWORD}

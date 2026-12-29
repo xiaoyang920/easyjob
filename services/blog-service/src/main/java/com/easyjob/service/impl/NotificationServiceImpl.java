@@ -53,6 +53,7 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
         notification.setSenderAvatar(msg.getSenderAvatar());
         notification.setType(msg.getType());
         notification.setArticleId(msg.getArticleId());
+        notification.setVideoId(msg.getVideoId());
         notification.setArticleTitle(msg.getArticleTitle());
         notification.setTargetId(msg.getTargetId());
         notification.setTargetPreview(msg.getTargetPreview());

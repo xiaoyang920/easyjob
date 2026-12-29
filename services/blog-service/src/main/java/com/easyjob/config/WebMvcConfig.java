@@ -67,7 +67,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 .excludePathPatterns("/api/article/list") // 文章列表
                 .excludePathPatterns("/api/article/detail/**")
                 .excludePathPatterns("/api/article/*/view")
-                .excludePathPatterns("/api/article/recommend") // 推荐文章（未登录返回热门）
+                .excludePathPatterns("/api/article/recommend", "/api/recommendation/feed") // 推荐文章（未登录返回热门）
                 .excludePathPatterns("/api/article/user/*") // 个人空间的已发布文章列表（只含公开字段）
                 .excludePathPatterns("/api/category/list") // 首页分类导航
                 .excludePathPatterns("/api/comment/list")// 评论

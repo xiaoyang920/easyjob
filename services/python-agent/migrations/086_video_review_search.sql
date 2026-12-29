@@ -1,0 +1,12 @@
+ALTER TABLE media_item ADD COLUMN review_status VARCHAR(16) NOT NULL DEFAULT 'private';
+ALTER TABLE media_item ADD COLUMN review_version BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE media_item ADD COLUMN submitted_at BIGINT DEFAULT NULL;
+ALTER TABLE media_item ADD COLUMN reviewed_at BIGINT DEFAULT NULL;
+ALTER TABLE media_item ADD COLUMN reviewer_id BIGINT DEFAULT NULL;
+ALTER TABLE media_item ADD COLUMN review_reason VARCHAR(300) DEFAULT NULL;
+ALTER TABLE media_item ADD COLUMN video_index_dirty BOOLEAN NOT NULL DEFAULT FALSE;
+UPDATE media_item SET review_status='approved',review_version=1,video_index_dirty=TRUE WHERE published_at IS NOT NULL AND kind='video' AND status='ready' AND review_version=0;
+CREATE INDEX media_review_queue ON media_item(review_status,submitted_at,seq);
+CREATE INDEX media_index_queue ON media_item(video_index_dirty,seq);
+CREATE INDEX media_space_videos ON media_item(owner_id,review_status,published_at,seq);
+CREATE INDEX media_delete_cleanup ON media_item(status,cleanup_pending,video_index_dirty,seq);

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.easyjob.media.mapper.SubmissionMapper">
+    <sql id="owner">id=#{id} AND owner_id=#{owner} AND status!='deleted'</sql>
+    <select id="find" resultType="com.easyjob.media.model.VideoSubmission$Row">
+        SELECT id,status,kind,progress,edit_version,review_status,publication_status,published_at*1000 AS published_at,review_reason,
+               video_updated_at, video_title,video_topic,video_summary,
+               CAST(video_tags AS CHAR),CAST(video_draft AS CHAR)
+        FROM media_item WHERE <include refid="owner"/>
+        <if test="lock">FOR UPDATE</if>
+    </select>
+    <update id="save">
+        UPDATE media_item SET <include refid="com.easyjob.media.mapper.MediaMapper.touchVideo"/>,
+            video_draft=#{draft}
+        WHERE <include refid="owner"/> AND review_status!='pending'
+    </update>
+    <update id="submit">
+        UPDATE media_item SET <include refid="com.easyjob.media.mapper.MediaMapper.touchVideo"/>,
+            video_index_dirty=(video_index_dirty OR published_at IS NOT NULL),
+            published_at=NULL, video_removed=FALSE, review_status='pending', review_version=review_version+1,
+            submitted_at=UNIX_TIMESTAMP(), reviewed_at=NULL, reviewer_id=NULL, review_reason=NULL,
+            video_title=video_draft->>'$.title', video_topic=video_draft->>'$.topic',
+            video_summary=video_draft->>'$.summary', video_tags=video_draft->'$.tags', video_draft=NULL
+        WHERE <include refid="owner"/> AND status='ready' AND kind='video'
+            AND video_draft IS NOT NULL AND review_status!='pending'
+    </update>
+    <update id="discard">
+        UPDATE media_item SET <include refid="com.easyjob.media.mapper.MediaMapper.touchVideo"/>,
+            video_draft=NULL, video_removed=FALSE,
+            video_title=IF(published_at IS NULL,NULL,video_title),
+            video_topic=IF(published_at IS NULL,NULL,video_topic),
+            video_summary=IF(published_at IS NULL,NULL,video_summary),
+            video_tags=IF(published_at IS NULL,NULL,video_tags),
+            submitted_at=IF(published_at IS NULL,NULL,submitted_at),
+            reviewed_at=IF(published_at IS NULL,NULL,reviewed_at),
+            reviewer_id=IF(published_at IS NULL,NULL,reviewer_id),
+            review_reason=IF(published_at IS NULL,NULL,review_reason),
+            review_status=IF(published_at IS NULL,'private',review_status)
+        WHERE <include refid="owner"/> AND review_status!='pending'
+              AND (video_draft IS NOT NULL OR published_at IS NULL)
+    </update>
+</mapper>

@@ -27,6 +27,10 @@
 /docs/operations/*
 !/docs/operations/README.md
 !/docs/operations/account-and-media.md
+!/docs/operations/unified-feed.md
+!/docs/operations/creation-api.md
+!/docs/operations/video-ai.md
+!/docs/operations/video-interactions.md
 !/docs/operations/computer-use.md
 !/docs/operations/deployment.md
 !/docs/operations/embedding-pool.md

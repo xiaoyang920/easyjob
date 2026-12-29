@@ -25,6 +25,11 @@ async def migrate():
     try:
         await apply_product_features(db, '074_media.sql')
         await apply_product_features(db, '075_media_pipeline.sql')
+        await apply_product_features(db, '085_video_channel.sql')
+        await apply_product_features(db, '086_video_review_search.sql')
+        await apply_product_features(db, '087_video_submissions.sql')
+        await apply_product_features(db, '088_video_publication_status.sql')
+        await apply_product_features(db, '089_video_analysis.sql')
     finally:
         await db.disconnect()
 
@@ -67,7 +72,7 @@ def main():
         grant_media(connection, settings.MYSQL_DB, user)
     with pymysql.connect(**options, user=user, password=password) as connection:
         verify(connection, 'media')
-    print('Media migrations 074 and 075 and dedicated database grants verified.')
+    print('Verified media migrations 074, 075, 085, 086, 087, 088, 089 and dedicated database grants.')
 
 
 if __name__ == '__main__':

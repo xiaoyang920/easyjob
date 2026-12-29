@@ -120,9 +120,18 @@ public class FfmpegTranscoder {
         }
         progress.accept(45);
         List<String> cover = new ArrayList<>(ENCODER);
-        cover.addAll(List.of("-i", filename, "-frames:v", "1", "-vf", "scale='min(640,iw)':-2", "cover.jpg"));
+        if (duration > 2.0) {
+            String seek = String.format(java.util.Locale.ROOT, "%.2f", Math.min(1.5, duration * 0.15));
+            cover.addAll(List.of("-ss", seek));
+        }
+        cover.addAll(List.of("-i", filename, "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-q:v", "3", "cover.jpg"));
         run(dir, cover, 60, null);
-        if (Files.size(dir.resolve("cover.jpg")) == 0) {
+        if (!Files.exists(dir.resolve("cover.jpg")) || Files.size(dir.resolve("cover.jpg")) == 0) {
+            List<String> fallbackCover = new ArrayList<>(ENCODER);
+            fallbackCover.addAll(List.of("-i", filename, "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-q:v", "3", "cover.jpg"));
+            run(dir, fallbackCover, 60, null);
+        }
+        if (!Files.exists(dir.resolve("cover.jpg")) || Files.size(dir.resolve("cover.jpg")) == 0) {
             throw new IOException("未生成封面");
         }
         return new Output("video", duration, hls(dir, progress));

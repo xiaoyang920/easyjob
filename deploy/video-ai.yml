@@ -1,0 +1,34 @@
+# Optional, use with compose.yml. No port or media volume is exposed by the worker.
+services:
+  agent:
+    environment:
+      VIDEO_PUBLIC_GATEWAY: http://gateway:8090
+  media:
+    environment:
+      VIDEO_AI_URL: http://video-ai:8012
+      VIDEO_AI_TOKEN: ${VIDEO_AI_TOKEN:?Set a private video AI service token}
+    depends_on:
+      video-ai: {condition: service_healthy}
+  video-ai:
+    build: ../services/python-agent/video_ai
+    environment:
+      VIDEO_AI_TOKEN: ${VIDEO_AI_TOKEN:?Set a private video AI service token}
+      VIDEO_ASR_MODEL: ${VIDEO_ASR_MODEL:-base}
+      VIDEO_ASR_LANGUAGE: ${VIDEO_ASR_LANGUAGE:-}
+      VIDEO_MODEL_BASE: ${VIDEO_MODEL_BASE:-}
+      VIDEO_MODEL_KEY: ${VIDEO_MODEL_KEY:-}
+      VIDEO_CHAT_MODEL: ${VIDEO_CHAT_MODEL:-}
+      VIDEO_EMBEDDING_MODEL: ${VIDEO_EMBEDDING_MODEL:-}
+      VIDEO_VISION_MODEL: ${VIDEO_VISION_MODEL:-}
+    volumes: [video-models:/models]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8012), 2).close()"]
+      interval: 10s
+      retries: 6
+    mem_limit: 2400m
+    cpus: 2
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  video-models:

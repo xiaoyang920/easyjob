@@ -14,6 +14,22 @@ import static org.mockito.Mockito.*;
 import com.nimbusds.jose.jwk.RSAKey;
 import java.util.concurrent.atomic.AtomicBoolean;
 class UnifiedIdentityTests {
+    @Test void publicVideoEndpointsNeverGrantPublicationRights() {
+        String id = "a".repeat(32);
+        String detail = "/api/media/videos/" + id;
+        assertEquals(RoutePolicy.Access.PUBLIC, RoutePolicy.access("GET", "/api/media/videos"));
+        assertEquals(RoutePolicy.Access.PUBLIC, RoutePolicy.access("GET", detail));
+        assertEquals(RoutePolicy.Access.PUBLIC, RoutePolicy.access("GET", detail + "/analysis"));
+        assertEquals(RoutePolicy.Access.REQUIRED, RoutePolicy.access("GET", "/api/media/" + id + "/analysis"));
+        assertEquals(RoutePolicy.Access.REQUIRED, RoutePolicy.access("POST", "/api/media/" + id + "/ask"));
+        assertEquals(RoutePolicy.Access.OPTIONAL, RoutePolicy.access("POST", detail + "/view"));
+        assertEquals(RoutePolicy.Access.OPTIONAL, RoutePolicy.access("GET", "/api/recommendation/feed"));
+        assertEquals(RoutePolicy.Access.REQUIRED, RoutePolicy.access("PUT", "/api/recommendation/feedback/videos/" + id));
+        assertEquals(RoutePolicy.Access.REQUIRED, RoutePolicy.access("POST", detail));
+        assertEquals(RoutePolicy.Access.REQUIRED, RoutePolicy.access("PUT", "/api/media/" + id + "/publication"));
+        assertEquals(RoutePolicy.Access.REQUIRED, RoutePolicy.access("DELETE", "/api/media/" + id + "/publication"));
+    }
+
     @Test void mediaRequiresUserExceptForTicketProtectedStreams() throws Exception {
         String media = "/api/media/" + "a".repeat(32);
         assertEquals("easyjob-media", RoutePolicy.audience(media));

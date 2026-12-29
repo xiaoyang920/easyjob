@@ -22,6 +22,18 @@ class NotificationTests {
     }
     @AfterEach void cleanup(){if(TransactionSynchronizationManager.isSynchronizationActive())TransactionSynchronizationManager.clearSynchronization();}
     NotificationMessage msg(int type,long sender){return NotificationMessage.builder().userId(7L).senderId(sender).type(type).content("审核结果").build();}
+    @Test void videoNotificationsKeepVideoAndTargetSeparateFromArticles(){
+        var message=msg(1,9);
+        message.setVideoId("a".repeat(32));
+        message.setTargetId(101L);
+        service.send(message);
+        var row=org.mockito.ArgumentCaptor.forClass(Notification.class);
+        verify(mapper).insert(row.capture());
+        assertNull(row.getValue().getArticleId());
+        assertEquals(message.getVideoId(),row.getValue().getVideoId());
+        assertEquals(101L,row.getValue().getTargetId());
+    }
+
     @Test void reviewNotificationIsInsertedBeforeCommitButPushedOnlyAfterCommit(){
         TransactionSynchronizationManager.initSynchronization();NotificationMessage message=msg(6,9);
         service.send(message);verify(mapper).insert(any(Notification.class));verifyNoInteractions(rabbit);

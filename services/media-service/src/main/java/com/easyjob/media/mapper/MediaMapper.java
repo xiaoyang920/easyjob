@@ -1,6 +1,10 @@
 package com.easyjob.media.mapper;
 
 import com.easyjob.media.model.MediaItem;
+import com.easyjob.media.model.IndexVideo;
+import com.easyjob.media.model.VideoReview;
+import java.util.Map;
+import com.easyjob.media.model.ChannelVideo;
 import java.util.List;
 import com.easyjob.media.model.MediaOverview;
 import org.apache.ibatis.annotations.Mapper;
@@ -8,6 +12,24 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 public interface MediaMapper {
+    List<ChannelVideo> videos(@Param("q") String q, @Param("topic") String topic, @Param("sort") String sort,
+            @Param("offset") int offset, @Param("limit") int limit, @Param("author") Long author,
+            @Param("related") ChannelVideo related, @Param("hits") Map<String, Long> hits);
+    long countVideos(@Param("author") long author, @Param("topic") String topic, @Param("q") String q);
+    VideoReview reviewDetail(@Param("id") String id);
+    List<VideoReview> reviews(@Param("status") String status, @Param("offset") int offset);
+    int decide(@Param("admin") long admin, @Param("id") String id, @Param("version") long version,
+               @Param("action") String action, @Param("reason") String reason);
+    List<IndexVideo> indexBatch(@Param("limit") int limit);
+    void indexed(@Param("items") List<IndexVideo> items);
+    void reindexVideos();
+    void purgeIndexedDeletes();
+    ChannelVideo video(@Param("id") String id);
+    String recommendationText(@Param("id") String id);
+    int viewVideo(@Param("id") String id);
+    int publication(@Param("owner") long owner, @Param("id") String id, @Param("title") String title,
+                    @Param("topic") String topic, @Param("summary") String summary);
+    int coverChanged(@Param("owner") long owner, @Param("id") String id);
     void ensureOwner(@Param("owner") long owner);
     boolean hasCapacity(@Param("owner") long owner, @Param("size") long size);
     void insert(@Param("owner") long owner, @Param("id") String id, @Param("name") String name, @Param("size") long size);

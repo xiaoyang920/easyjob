@@ -26,6 +26,11 @@ public class NotificationListener {
                     "targetPreview", Objects.toString(message.getTargetPreview(), ""),
                     "content", Objects.toString(message.getContent(), "")));
         }
+        if (message.getVideoId() != null && message.getTargetId() != null && message.getNotificationId() != null) {
+            frame = Map.of("type", "notification_update", "video", Map.of(
+                    "notificationId", message.getNotificationId().toString(), "videoId", message.getVideoId(),
+                    "targetId", message.getTargetId().toString(), "content", message.getContent()));
+        }
         ChatWebSocketHandler.sendToUser(message.getUserId(), frame);
     }
 }

@@ -30,6 +30,7 @@ public class Notification {
     /** 关联文章ID（前端跳转用，关注类通知为 null） */
     @JsonSerialize(using = ToStringSerializer.class)
     private Long articleId;
+    private String videoId;
     /** 文章标题（冗余，关注类为 null） */
     private String articleTitle;
     /** 目标对象ID（评论ID/文章ID/被关注者ID） */

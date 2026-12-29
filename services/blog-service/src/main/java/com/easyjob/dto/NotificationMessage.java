@@ -29,6 +29,7 @@ public class NotificationMessage implements Serializable {
     private Integer type;
     /** 关联文章ID（前端跳转用） */
     private Long articleId;
+    private String videoId;
     /** 文章标题（冗余快照） */
     private String articleTitle;
     /** 目标对象ID（评论ID/文章ID/被关注者ID） */

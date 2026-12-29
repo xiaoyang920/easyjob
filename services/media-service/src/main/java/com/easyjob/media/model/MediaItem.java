@@ -17,6 +17,17 @@ public class MediaItem {
     public int attempts;
     public int progress;
     public boolean hls;
+    public Long publishedAt;
+    public String reviewStatus;
+    public String publicationStatus;
+    public long reviewVersion;
+    public long editVersion;
+    public String reviewReason;
+    public Long submittedAt;
+    public Long reviewedAt;
+    public String videoTitle;
+    public String videoTopic;
+    public String videoSummary;
     public long storedBytes;
     public long retryAt;
     public boolean retryable;

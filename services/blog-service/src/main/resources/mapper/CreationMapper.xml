@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.easyjob.mapper.CreationMapper">
+    <sql id="articles">
+        FROM article_revision r LEFT JOIN article_info a ON a.article_id=r.article_id
+        WHERE r.deleted=0 AND (a.article_id IS NULL OR a.deleted=0)
+        <choose>
+            <when test="admin">AND r.state=#{state}</when>
+            <otherwise>
+                AND r.author_id=#{owner} AND (a.article_id IS NULL OR a.status!=2)
+                <choose>
+                    <when test="state != null and state == 2">
+                        AND a.status=1 AND r.revision_id=a.published_revision_id AND r.state=2
+                    </when>
+                    <otherwise>
+                        AND r.is_current=1 AND r.state IN (0,1,2,3,4)
+                        <if test="state != null">AND r.state=#{state}</if>
+                    </otherwise>
+                </choose>
+            </otherwise>
+        </choose>
+    </sql>
+    <sql id="videos">
+        FROM video_workspace v WHERE 1=1
+        <choose>
+            <when test="admin">
+                AND v.submitted_title IS NOT NULL AND v.review_state=#{state}
+            </when>
+            <otherwise>
+                AND v.owner_id=#{owner}
+                <choose>
+                    <when test="state != null and state == 2">AND v.published_at IS NOT NULL AND v.review_state=2</when>
+                    <when test="state != null and state == 0">AND v.has_draft=1</when>
+                    <when test="state != null">AND v.has_draft=0 AND v.review_state=#{state}</when>
+                </choose>
+            </otherwise>
+        </choose>
+    </sql>
+    <select id="count" resultType="long">
+        SELECT
+        <if test="type != 'video'">(SELECT COUNT(*) <include refid="articles"/>)</if>
+        <if test="type == 'all'">+</if>
+        <if test="type != 'article'">(SELECT COUNT(*) <include refid="videos"/>)</if>
+    </select>
+
+    <!-- Sort and paginate once, before looking up display names. Never return the raw payload. -->
+    <select id="list" resultType="map">
+        SELECT page_rows.*, u.nick_name AS authorName FROM (
+        <if test="type != 'video'">
+            SELECT 'article' AS type, CAST(r.article_id AS CHAR CHARACTER SET ascii) AS id,
+                CAST(r.author_id AS CHAR CHARACTER SET ascii) AS authorId,
+                CAST(r.revision_id AS CHAR CHARACTER SET ascii) AS revisionId, r.lock_version AS editVersion,
+                NULL AS reviewVersion, r.state AS state, NULL AS mediaStatus,
+                r.payload->>'$.title' COLLATE utf8mb4_bin AS title,
+                NULLIF(r.payload->>'$.summary','null') COLLATE utf8mb4_bin AS summary,
+                NULL AS publicationStatus, NULLIF(r.payload->>'$.coverImage','null') AS coverImage,
+                r.review_reason COLLATE utf8mb4_bin AS reviewReason,
+                IF(a.status=1,1,0) AS hasPublishedVersion,
+                CAST(UNIX_TIMESTAMP(r.submitted_at)*1000 AS SIGNED) AS submittedAt,
+                CAST(UNIX_TIMESTAMP(r.updated_at)*1000 AS SIGNED) AS updatedAt
+            <include refid="articles"/>
+        </if>
+        <if test="type == 'all'">UNION ALL</if>
+        <if test="type != 'article'">
+            SELECT 'video' AS type, v.id AS id, CAST(v.owner_id AS CHAR CHARACTER SET ascii) AS authorId,
+                NULL AS revisionId,
+            <choose>
+                <when test="admin or (state != null and state == 2)">
+                    <choose><when test="admin">NULL</when><otherwise>v.edit_version</otherwise></choose> AS editVersion,
+                    v.review_version AS reviewVersion, v.review_state AS state, v.media_status AS mediaStatus,
+                    v.submitted_title COLLATE utf8mb4_bin AS title, v.submitted_summary COLLATE utf8mb4_bin AS summary,
+                </when>
+                <otherwise>
+                    v.edit_version AS editVersion, v.review_version AS reviewVersion,
+                    IF(v.has_draft,0,v.review_state) AS state, v.media_status AS mediaStatus,
+                    v.work_title COLLATE utf8mb4_bin AS title, v.work_summary COLLATE utf8mb4_bin AS summary,
+                </otherwise>
+            </choose>
+                v.publication_status AS publicationStatus, NULL AS coverImage, v.review_reason COLLATE utf8mb4_bin AS reviewReason,
+                IF(v.published_at IS NULL,0,1) AS hasPublishedVersion,
+                v.submitted_at*1000 AS submittedAt,
+                <choose>
+                    <when test="admin">1000*COALESCE(v.reviewed_at,v.submitted_at) AS updatedAt</when>
+                    <otherwise>v.video_updated_at AS updatedAt</otherwise>
+                </choose>
+            <include refid="videos"/>
+        </if>
+        <choose>
+            <when test="admin">ORDER BY submittedAt ASC, type, id, revisionId</when>
+            <otherwise>ORDER BY updatedAt DESC, type, id, revisionId</otherwise>
+        </choose>
+        LIMIT #{size} OFFSET #{offset}
+        ) page_rows LEFT JOIN user_info u ON u.user_id=CAST(page_rows.authorId AS SIGNED)
+        <choose>
+            <when test="admin">ORDER BY page_rows.submittedAt ASC, page_rows.type, page_rows.id, page_rows.revisionId</when>
+            <otherwise>ORDER BY page_rows.updatedAt DESC, page_rows.type, page_rows.id, page_rows.revisionId</otherwise>
+        </choose>
+    </select>
+</mapper>

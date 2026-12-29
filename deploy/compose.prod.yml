@@ -48,6 +48,8 @@ services:
     cpus: 2
     environment:
       MEDIA_SECURE_COOKIE: "true"
+      MEDIA_ES_USERNAME: ${MEDIA_ES_USERNAME:-}
+      MEDIA_ES_PASSWORD: ${MEDIA_ES_PASSWORD:-}
   gateway:
     cpus: 1
     mem_limit: 768m

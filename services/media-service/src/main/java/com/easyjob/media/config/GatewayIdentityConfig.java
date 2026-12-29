@@ -48,7 +48,7 @@ public class GatewayIdentityConfig implements WebMvcConfigurer, HandlerIntercept
             }
             IdentityTokens.Principal principal = IdentityTokens.principal(jwt);
             if (principal.anonymous()) {
-                if (!RoutePolicy.mediaPlayback(method, path)) {
+                if (!RoutePolicy.mediaPlayback(method, path) && !RoutePolicy.videoChannel(method, path)) {
                     throw denied;
                 }
             } else {

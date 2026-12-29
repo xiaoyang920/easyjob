@@ -1,7 +1,121 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.easyjob.media.mapper.MediaMapper">
-    <sql id="summary">id, name, size, received, status, kind, created, duration, error, attempts, progress, hls, stored_bytes, retry_at, retryable</sql>
+    <sql id="summary">id, name, size, received, status, kind, created*1000 AS created, duration, error, attempts, progress, hls,
+        stored_bytes, retry_at*1000 AS retry_at, retryable, published_at*1000 AS published_at,
+        video_title, video_topic, video_summary, edit_version, review_status, publication_status, review_version, review_reason,
+        submitted_at*1000 AS submitted_at, reviewed_at*1000 AS reviewed_at</sql>
+    <sql id="publicVideo">status='ready' AND kind='video' AND review_status='approved' AND published_at IS NOT NULL</sql>
+    <sql id="channelColumns">
+        id, video_title AS title, video_topic AS topic, video_summary AS summary,
+        published_at*1000 AS publishedAt, video_views AS views, duration, hls, CAST(owner_id AS CHAR) AS authorId, CAST(video_tags AS CHAR) AS tagsJson, NULL AS matchStartSec
+    </sql>
+    <sql id="filters">
+        <include refid="publicVideo"/>
+        <if test="author != null">AND owner_id=#{author}</if>
+        <if test="topic != ''">AND video_topic=#{topic}</if>
+        <if test="q != ''">AND (LOCATE(#{q},video_title)>0 OR LOCATE(#{q},video_summary)>0 OR LOCATE(#{q},video_topic)>0)</if>
+    </sql>
+    <select id="countVideos" resultType="long">
+        SELECT COUNT(*) FROM media_item WHERE <include refid="filters"/>
+    </select>
+    <select id="videos" resultType="com.easyjob.media.model.ChannelVideo">
+        SELECT <include refid="channelColumns"/> FROM media_item WHERE <include refid="filters"/>
+        <if test="related != null">AND id != #{related.id}</if>
+        <if test="hits != null">
+            AND (id,review_version) IN
+            <foreach collection="hits" index="key" item="revision" open="(" separator="," close=")">
+                (#{key},#{revision})
+            </foreach>
+        </if>
+        ORDER BY
+        <choose>
+            <when test="hits != null">
+                FIELD(id,<foreach collection="hits" index="key" item="revision" separator=",">#{key}</foreach>),
+            </when>
+            <when test="sort == 'recommend'">
+                <if test="related != null">(video_topic=#{related.topic}) DESC,</if>
+                (1 + LN(1 + LEAST(video_views,100000))) /
+                    POW(1 + GREATEST(0, UNIX_TIMESTAMP()-published_at)/86400, 0.65) /
+                    SQRT(ROW_NUMBER() OVER (PARTITION BY owner_id ORDER BY published_at DESC, seq DESC)) DESC,
+            </when>
+            <when test="sort == 'popular'">video_views DESC,</when>
+        </choose>
+        published_at DESC, seq DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <select id="video" resultType="com.easyjob.media.model.ChannelVideo">
+        SELECT <include refid="channelColumns"/> FROM media_item WHERE <include refid="publicVideo"/> AND id=#{id}
+    </select>
+    <!-- Keep source context bounded. Never fetch the full transcript or embedding blob for a recommendation. -->
+    <select id="recommendationText" resultType="string">
+        SELECT LEFT(CONCAT_WS(' ', ai_result->>'$.summary', ai_result->>'$.segments[0 to 7].text'), 1024)
+        FROM media_item WHERE id=#{id} AND <include refid="publicVideo"/>
+    </select>
+    <update id="viewVideo">
+        UPDATE media_item SET video_views=video_views+1,video_index_dirty=TRUE WHERE id=#{id} AND <include refid="publicVideo"/>
+    </update>
+    <sql id="touchVideo">edit_version=edit_version+1, video_updated_at=UNIX_TIMESTAMP(NOW(3))*1000</sql>
+    <update id="coverChanged">
+        UPDATE media_item SET <include refid="touchVideo"/> WHERE id=#{id} AND owner_id=#{owner}
+    </update>
+    <update id="publication">
+        UPDATE media_item SET
+            video_index_dirty=(video_index_dirty OR published_at IS NOT NULL),
+            published_at=NULL, video_removed=FALSE, reviewed_at=NULL, reviewer_id=NULL, review_reason=NULL,
+            review_version=review_version+1, <include refid="touchVideo"/>,
+        <choose>
+            <when test="title != null">
+                video_title=#{title},video_topic=#{topic},video_summary=#{summary},
+                review_status='pending',submitted_at=UNIX_TIMESTAMP()
+            </when>
+            <otherwise>review_status='private',submitted_at=NULL</otherwise>
+        </choose>
+        WHERE id=#{id} AND owner_id=#{owner} AND status='ready' AND kind='video'
+        <if test="title != null">AND video_draft IS NULL</if>
+    </update>
+    <sql id="reviewColumns">
+        SELECT id,CAST(owner_id AS CHAR) AS authorId,video_title AS title,video_topic AS topic,
+            video_summary AS summary,duration,hls,review_status,publication_status,review_version,
+            submitted_at*1000 AS submitted_at,reviewed_at*1000 AS reviewed_at,CAST(reviewer_id AS CHAR) AS reviewerId,review_reason,CAST(video_tags AS CHAR) AS tagsJson
+        FROM media_item
+    </sql>
+    <select id="reviewDetail" resultType="com.easyjob.media.model.VideoReview">
+        <include refid="reviewColumns"/> WHERE id=#{id} AND status='ready' AND kind='video'
+            AND review_status IN ('pending','approved','rejected')
+    </select>
+    <select id="reviews" resultType="com.easyjob.media.model.VideoReview">
+        <include refid="reviewColumns"/> WHERE review_status=#{status} AND status='ready' AND kind='video'
+        ORDER BY submitted_at,seq LIMIT 21 OFFSET #{offset}
+    </select>
+    <update id="decide">
+        UPDATE media_item SET <include refid="touchVideo"/>, review_version=review_version+1, reviewer_id=#{admin},reviewed_at=UNIX_TIMESTAMP(),
+            review_reason=#{reason}, video_removed=(#{action}='remove'), video_index_dirty=(video_index_dirty OR #{action} != 'reject'),
+            review_status=IF(#{action}='approve','approved','rejected'),
+            published_at=IF(#{action}='approve',UNIX_TIMESTAMP(),NULL)
+        WHERE id=#{id} AND review_version=#{version} AND kind='video' AND status='ready'
+            AND review_status=IF(#{action}='remove','approved','pending')
+    </update>
+    <select id="indexBatch" resultType="com.easyjob.media.model.IndexVideo">
+        SELECT id,review_version AS revision,CAST(owner_id AS CHAR) AS authorId,
+            IF(published_at IS NULL,NULL,video_title) AS title, IF(published_at IS NULL,NULL,video_topic) AS topic,
+            IF(published_at IS NULL,NULL,video_summary) AS summary,IF(<include refid="publicVideo"/>,published_at,NULL) AS published_at,video_views AS views,
+            IF(<include refid="publicVideo"/>,CAST(video_tags AS CHAR),NULL) AS tagsJson,
+            IF(<include refid="publicVideo"/>,CAST(ai_result->'$.segments' AS CHAR),NULL) AS cuesJson
+        FROM media_item WHERE video_index_dirty=TRUE ORDER BY seq LIMIT #{limit}
+    </select>
+    <update id="indexed">
+        UPDATE media_item SET video_index_dirty=FALSE WHERE video_index_dirty=TRUE
+            AND (id,review_version,video_views,IF(published_at IS NOT NULL AND ai_result IS NOT NULL,1,0)) IN
+            <foreach collection="items" item="item" open="(" separator="," close=")">
+                (#{item.id},#{item.revision},#{item.views},<choose><when test="item.cuesJson != null">1</when><otherwise>0</otherwise></choose>)
+            </foreach>
+    </update>
+    <update id="reindexVideos">
+        UPDATE media_item SET video_index_dirty=TRUE WHERE <include refid="publicVideo"/>
+    </update>
+    <delete id="purgeIndexedDeletes">
+        DELETE FROM media_item WHERE status='deleted' AND cleanup_pending=FALSE AND video_index_dirty=FALSE LIMIT 100
+    </delete>
     <!-- Serialize concurrent quota checks for the same account, including its very first upload. -->
     <insert id="ensureOwner">
         INSERT INTO media_owner(owner_id) VALUES(#{owner}) ON DUPLICATE KEY UPDATE owner_id=owner_id
@@ -19,7 +133,7 @@
         WHERE owner_id=#{owner} AND status != 'deleted' ORDER BY seq DESC
     </select>
     <select id="find" resultType="com.easyjob.media.model.MediaItem">
-        SELECT <include refid="summary"/>, hashes AS hash_json FROM media_item
+        SELECT <include refid="summary"/>, hashes AS hash_json, job_token FROM media_item
         WHERE owner_id=#{owner} AND id=#{id} AND status != 'deleted'
         <if test="lock">FOR UPDATE</if>
     </select>
@@ -28,10 +142,12 @@
             status=IF(#{received}=size,'queued','uploading') WHERE id=#{id}
     </update>
     <update id="markDeleted">
-        UPDATE media_item SET status='deleted', cleanup_pending=TRUE WHERE id=#{id}
+        UPDATE media_item SET status='deleted',cleanup_pending=TRUE,ai_result=NULL,ai_token=NULL,
+            video_index_dirty=(video_index_dirty OR published_at IS NOT NULL),
+            review_version=review_version+1,published_at=NULL,video_removed=FALSE,review_status='private' WHERE id=#{id}
     </update>
     <select id="playable" resultType="com.easyjob.media.model.MediaItem">
-        SELECT id, kind, job_token, hls FROM media_item WHERE id=#{id} AND status='ready'
+        SELECT id, kind, job_token, hls, published_at, review_status, review_version FROM media_item WHERE id=#{id} AND status='ready'
     </select>
     <!-- The SQL row remains the durable work request until a consumer claims it. -->
     <select id="due" resultType="string">
@@ -97,7 +213,7 @@
         <if test="status != ''">AND status=#{status}</if>
     </sql>
     <select id="tasks" resultType="com.easyjob.media.model.MediaItem">
-        SELECT id,size,received,status,kind,created,duration,error,attempts,progress,hls,stored_bytes,retry_at,
+        SELECT id,size,received,status,kind,created*1000 AS created,duration,error,attempts,progress,hls,stored_bytes,retry_at*1000 AS retry_at,
             (retryable AND NOT dead_pending AND status='failed') AS retryable
         <include refid="visibleTasks"/> ORDER BY seq DESC LIMIT 20 OFFSET #{offset}
     </select>
@@ -110,7 +226,8 @@
     <update id="cleaned">
         <choose>
             <when test="status == 'deleted'">
-                DELETE FROM media_item WHERE id=#{id} AND status='deleted'
+                UPDATE media_item SET cleanup_pending=FALSE,hashes=JSON_ARRAY(),name='',video_title=NULL,
+                    video_summary=NULL,video_draft=NULL,video_tags=NULL,review_reason=NULL WHERE id=#{id} AND status='deleted'
             </when>
             <otherwise>
                 UPDATE media_item SET cleanup_pending=FALSE, stored_bytes=IF(status='failed',0,stored_bytes) WHERE id=#{id} AND status=#{status}

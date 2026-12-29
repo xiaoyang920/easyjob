@@ -23,6 +23,8 @@ public class JwtInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
+        if (com.easyjob.security.RoutePolicy.videoInteractionRead(request.getMethod(), request.getRequestURI())
+                && (unified || request.getHeader("Authorization") == null)) return true;
         if (unified) {
             if (UserContext.getUserId()!=null) return true;
             response.setStatus(401);response.setContentType("application/json;charset=UTF-8");response.getWriter().write("{\"code\":401,\"message\":\"未登录，请先登录\"}");return false;

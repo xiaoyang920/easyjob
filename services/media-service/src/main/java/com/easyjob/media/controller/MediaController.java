@@ -1,6 +1,8 @@
 package com.easyjob.media.controller;
 
 import com.easyjob.media.model.MediaItem;
+import com.easyjob.media.model.VideoSubmission;
+import com.easyjob.media.service.VideoSubmissions;
 import com.easyjob.media.service.MediaService;
 import com.easyjob.media.service.MediaService.Playback;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -37,10 +39,12 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/media")
 public class MediaController {
     private final MediaService service;
+    private final VideoSubmissions submissions;
     private final boolean secure;
 
-    public MediaController(MediaService service, @Value("${media.secure-cookie}") boolean secure) {
+    public MediaController(MediaService service, VideoSubmissions submissions, @Value("${media.secure-cookie}") boolean secure) {
         this.service = service;
+        this.submissions = submissions;
         this.secure = secure;
     }
 
@@ -48,6 +52,115 @@ public class MediaController {
         static <T> Result<T> ok(T data) {
             return new Result<>(200, data);
         }
+    }
+
+    private static final String SUBMISSION = "/submissions/{id:[0-9a-f]{32}}";
+
+    @GetMapping(SUBMISSION)
+    public Result<VideoSubmission> submission(@RequestAttribute long mediaOwner, @PathVariable String id) {
+        return Result.ok(submissions.detail(mediaOwner, id));
+    }
+
+    @PutMapping(SUBMISSION)
+    public Result<VideoSubmission> save(@RequestAttribute long mediaOwner, @PathVariable String id,
+            @RequestParam long editVersion, @RequestBody VideoSubmission.Fields fields) {
+        return Result.ok(submissions.save(mediaOwner, id, editVersion, fields));
+    }
+
+    @PostMapping(SUBMISSION + "/submit")
+    public Result<VideoSubmission> submit(@RequestAttribute long mediaOwner, @PathVariable String id,
+            @RequestParam long editVersion) {
+        return Result.ok(submissions.submit(mediaOwner, id, editVersion));
+    }
+
+    @PostMapping(SUBMISSION + "/withdraw")
+    public Result<VideoSubmission> withdraw(@RequestAttribute long mediaOwner, @PathVariable String id,
+            @RequestParam long editVersion) {
+        return Result.ok(submissions.withdraw(mediaOwner, id, editVersion));
+    }
+
+    @DeleteMapping(SUBMISSION)
+    public Result<VideoSubmission> discard(@RequestAttribute long mediaOwner, @PathVariable String id,
+            @RequestParam long editVersion) {
+        return Result.ok(submissions.discard(mediaOwner, id, editVersion));
+    }
+
+    @GetMapping("/videos")
+    public Result<MediaService.VideoPage> videos(@RequestParam(defaultValue = "") String q,
+            @RequestParam(defaultValue = "") String topic, @RequestParam(defaultValue = "") String sort,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(required = false) Long authorId,
+            @RequestParam(required = false) String relatedTo) {
+        return Result.ok(service.videos(q, topic, sort, page, authorId, relatedTo));
+    }
+
+    @GetMapping("/videos/{id:[0-9a-f]{32}}")
+    public Result<com.easyjob.media.model.ChannelVideo> video(@PathVariable String id) {
+        return Result.ok(service.video(id));
+    }
+
+    @PostMapping("/videos/{id:[0-9a-f]{32}}/view")
+    public Result<Boolean> viewVideo(@PathVariable String id,
+            @RequestAttribute(name="mediaOwner", required=false) Long viewer) {
+        service.viewVideo(id, viewer);
+        return Result.ok(true);
+    }
+
+    @PutMapping("/{id:[0-9a-f]{32}}/publication")
+    public Result<Boolean> publish(@RequestAttribute long mediaOwner, @PathVariable String id,
+            @RequestBody MediaService.Publication data) {
+        service.publish(mediaOwner, id, data);
+        return Result.ok(true);
+    }
+
+    @DeleteMapping("/{id:[0-9a-f]{32}}/publication")
+    public Result<Boolean> unpublish(@RequestAttribute long mediaOwner, @PathVariable String id) {
+        service.unpublish(mediaOwner, id);
+        return Result.ok(true);
+    }
+
+    @PutMapping("/{id:[0-9a-f]{32}}/cover")
+    public Result<VideoSubmission> updateCover(@RequestAttribute long mediaOwner, @PathVariable String id,
+            @RequestParam long editVersion, HttpServletRequest request) throws IOException {
+        if (request.getContentLengthLong() > MediaService.COVER_MAX_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "封面图片不能超过 5 MiB");
+        }
+        byte[] bytes = request.getInputStream().readNBytes(MediaService.COVER_MAX_BYTES + 1);
+        if (bytes.length == 0) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "请上传有效的封面图片");
+        }
+        if (bytes.length > MediaService.COVER_MAX_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "封面图片不能超过 5 MiB");
+        }
+        return Result.ok(service.updateCover(mediaOwner, id, bytes, editVersion));
+    }
+
+    @GetMapping("/admin/reviews/{id:[0-9a-f]{32}}")
+    public Result<com.easyjob.media.model.VideoReview> reviewDetail(@RequestAttribute boolean mediaAdmin,
+            @PathVariable String id) {
+        requireAdmin(mediaAdmin);
+        return Result.ok(service.reviewDetail(id));
+    }
+
+    @GetMapping("/admin/reviews")
+    public Result<MediaService.ReviewPage> reviews(@RequestAttribute boolean mediaAdmin,
+            @RequestParam(defaultValue = "pending") String status, @RequestParam(defaultValue = "1") int page) {
+        requireAdmin(mediaAdmin);
+        return Result.ok(service.reviews(status, page));
+    }
+
+    @PostMapping("/admin/reviews/{id:[0-9a-f]{32}}/play")
+    public Result<Map<String, Integer>> reviewPlay(@RequestAttribute boolean mediaAdmin, @PathVariable String id,
+            @RequestParam long version, HttpServletResponse response) {
+        requireAdmin(mediaAdmin);
+        return ticket(response, id, service.reviewTicket(id, version));
+    }
+
+    @PostMapping("/admin/reviews/{id:[0-9a-f]{32}}")
+    public Result<Boolean> review(@RequestAttribute boolean mediaAdmin, @RequestAttribute long mediaOwner,
+            @PathVariable String id, @RequestBody MediaService.Decision decision) {
+        requireAdmin(mediaAdmin);
+        service.decide(mediaOwner, id, decision);
+        return Result.ok(true);
     }
 
     @GetMapping("/admin/tasks")
@@ -112,7 +225,10 @@ public class MediaController {
     @PostMapping("/{id}/play")
     public Result<Map<String, Integer>> authorize(@RequestAttribute long mediaOwner, @PathVariable String id,
                                                    HttpServletResponse response) {
-        String token = service.authorize(mediaOwner, id);
+        return ticket(response, id, service.authorize(mediaOwner, id));
+    }
+
+    private Result<Map<String, Integer>> ticket(HttpServletResponse response, String id, String token) {
         ResponseCookie cookie = ResponseCookie.from("ej_media", token).path("/api/media/" + id + "/content")
                 .httpOnly(true).secure(secure).sameSite("Strict").maxAge(MediaService.TICKET_SECONDS).build();
         response.setHeader(HttpHeaders.SET_COOKIE, cookie.toString());

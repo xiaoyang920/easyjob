@@ -1,6 +1,7 @@
 package com.easyjob.controller;
 
 import cn.hutool.core.bean.BeanUtil;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.easyjob.component.RedisComponent;
 import com.easyjob.dto.UserUpdateDTO;
 import com.easyjob.entity.User;
@@ -45,17 +46,32 @@ public class UserController {
     @Autowired private JwtUtil jwtUtil;
     @Autowired private SpaceCustomizationService customization;
 
-    @GetMapping("/space/pendants")
-    public ResponseVO<Map<String, String>> publicPendants(@RequestParam String ids) {
+    private static List<Long> spaceUserIds(String ids) {
         if (ids.length() > 1000 || !ids.matches("[1-9][0-9]{0,18}(,[1-9][0-9]{0,18}){0,49}")) {
-            throw new BusinessException(400, "头像挂件查询参数无效");
+            throw new BusinessException(400, "用户编号列表无效");
         }
-        List<Long> users;
         try {
-            users = Arrays.stream(ids.split(",")).map(Long::valueOf).distinct().toList();
+            return Arrays.stream(ids.split(",")).map(Long::valueOf).distinct().toList();
         } catch (NumberFormatException error) {
             throw new BusinessException(400, "用户编号无效");
         }
+    }
+
+    // Cards only need display names. Avoid loading an entire profile for each creator.
+    @GetMapping("/space/names")
+    public ResponseVO<Map<String, String>> publicNames(@RequestParam String ids) {
+        List<Long> users = spaceUserIds(ids);
+        Map<String, String> names = new HashMap<>();
+        userService.list(Wrappers.<User>query().select("user_id", "nick_name")
+                .eq("status", 1).in("user_id", users)).forEach(user -> {
+            if (user.getNickName() != null) names.put(user.getUserId().toString(), user.getNickName());
+        });
+        return ResponseVO.success(names);
+    }
+
+    @GetMapping("/space/pendants")
+    public ResponseVO<Map<String, String>> publicPendants(@RequestParam String ids) {
+        List<Long> users = spaceUserIds(ids);
         Map<String, String> urls = new HashMap<>();
         customization.wornArtworks(users, SpaceArtwork.PENDANT).forEach((userId, artwork) -> {
             String image = artwork.assets().images().get("image");
