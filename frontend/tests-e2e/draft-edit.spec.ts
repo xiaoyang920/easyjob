@@ -7,7 +7,7 @@ async function setup(page: Page, failSave = false, recoverLatest = false, format
   const pending = { action: 'confirm_save_draft', runId: 'draft-qa', draftHash: 'a'.repeat(64),
     title: '缓存一致性实践', summary: '对比常见双写方案。', draft: '# 缓存一致性\n\n先更新数据库，再删除缓存。', citations: cited ? citations : [] }
   let submitted: any
-  if (cited) pending.draft += '[research:web1]\n\n来源：[research:web1]'
+  if (cited) pending.draft += '\n\n**梅雨季（5~6月）**是雨季。气温 20~25℃。[research:web1]\n\n来源：[research:web1]'
   if (formatted) pending.draft += '\n\n```java\nint n = 1;\n```\n\n| 服务 | 作用 |\n| --- | --- |\n| Redis | 缓存 |\n\n![说明](/uploads/example.png)\n\n需要保留的段落。'
   await page.addInitScript(() => {
     const payload=btoa(JSON.stringify({sub:'7',exp:Math.floor(Date.now()/1000)+3600}))
@@ -30,7 +30,11 @@ async function setup(page: Page, failSave = false, recoverLatest = false, format
       ? [{ conversationId: '101', title: '缓存一致性草稿', scope: 'general' }] : []
     else if (url.pathname.endsWith('/agent/conversations/101')) data = { conversationId: '101', title: '缓存一致性草稿', scope: 'general' }
     else if (url.pathname.endsWith('/messages')) data = [
-      ...(cited ? [{ role: 'assistant', runId: 'answer-qa', content: '对话中的事实可以打开来源[research:web1]。', citations }] : []),
+      ...(cited ? [{ role: 'assistant', runId: 'answer-qa', runStatus: 'succeeded',
+        agentEvents: [
+          { version: 1, kind: 'activity', step: 'task', taskId: 'read', id: 'read/task', status: 'no_match', label: '回读任务结果' },
+          { version: 1, kind: 'result', taskId: 'read', id: 'read/result', text: '在指定范围内没有读到匹配片段。' },
+        ], content: '对话中的事实可以打开来源[research:web1]。', citations }] : []),
       { role: 'assistant', content: pending.draft, interrupted: true, isDraft: true, interruptPayload: pending }]
     else if (url.pathname.endsWith('/101/run') || url.pathname.endsWith('/runs/draft-qa')) data = submitted && failSave
       ? recoverLatest ? { runId: 'draft-qa', status: 'awaiting_approval', result: { interrupted: {
@@ -171,14 +175,20 @@ for (const width of [1440, 390]) {
   test(`chat keeps source links while draft preview and editor hide them at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 })
     const submitted = await setup(page, false, false, true, true)
+    await page.locator('.activity-header').first().click()
+    await expect(page.locator('.activity-item .item-mark.no_match')).toBeVisible()
+    await expect(page.locator('.activity-item .item-mark.error')).toHaveCount(0)
     const reference = page.locator('.message-bubble .inline-citation')
     await expect(reference).toHaveText('[1]')
+    await expect(page.locator('.draft-review-body strong')).toHaveText('梅雨季（5~6月）')
+    await expect(page.locator('.draft-review-body del')).toHaveCount(0)
     await expect(reference).toHaveAttribute('href', 'https://sources.example.org/intro')
     await expect(page.locator('.draft-review-body')).not.toContainText('[research:web1]')
     await expect(page.locator('.draft-review-body')).not.toContainText('来源：')
     await expect(page.locator('.draft-review-card .inline-citation')).toHaveCount(0)
     const dialog = await openEditor(page)
     await expect(dialog.locator('[data-slate-editor]')).not.toContainText('[research:web1]')
+    await expect(dialog.locator('[data-slate-editor] strong')).toContainText('梅雨季（5~6月）')
     await expect(dialog.locator('pre')).toContainText('int n = 1;')
     await dialog.getByRole('textbox', { name: '草稿标题' }).fill('只修改标题')
     await dialog.getByRole('button', { name: '应用修改' }).click()
@@ -192,3 +202,19 @@ for (const width of [1440, 390]) {
     expect(submitted().draftHash).toBe('a'.repeat(64))
   })
 }
+
+test('article view fixes old CJK labels without rendering asterisks in prose or changing code', async ({ page }) => {
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    const data = path.endsWith('/article/detail/42')
+      ? { articleId: '42', title: '四季天气', authorId: '7', tags: [], canReadFull: true,
+          content: '<p>**梅雨季（5~6月）**是雨季。</p><pre><code>**代码（1）**保留</code></pre>' }
+      : path.endsWith('/comment/list') ? { records: [], total: 0, pages: 1 } : []
+    return route.fulfill({ json: { code: 200, data } })
+  })
+  await page.goto('/article/42')
+  const paragraph = page.locator('.article-content p').first()
+  await expect(paragraph.locator('strong')).toHaveText('梅雨季（5~6月）')
+  await expect(paragraph).toHaveText('梅雨季（5~6月）是雨季。', { useInnerText: true })
+  await expect(page.locator('.article-content pre code')).toContainText('**代码（1）**保留')
+})

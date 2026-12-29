@@ -115,8 +115,9 @@
 </template>
 
 <script setup lang="ts">
+import { isolateLines } from '@/editor/tiptap/lineFormat'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import {
   FullScreen,
   Picture,
@@ -129,17 +130,15 @@ import {
 } from '@element-plus/icons-vue'
 import { Editor, Extension } from '@tiptap/core'
 import { EditorState, type Transaction } from '@tiptap/pm/state'
-import { closeHistory } from '@tiptap/pm/history'
-import { extensions, articleImage } from '@/editor/tiptap/schema'
+import { useEditorCommands } from './useEditorCommands'
+import { extensions } from '@/editor/tiptap/schema'
 import { importDraft } from '@/editor/tiptap/importGuard'
 import { referencePlugin, createAssistantBridge } from '@/editor/tiptap/assistant'
 import { isInTable } from '@tiptap/pm/tables'
-import { activeCell, insertArticleTable } from '@/editor/tiptap/table'
 import TiptapTableTools from './TiptapTableTools.vue'
 import TiptapBlockHandle from './TiptapBlockHandle.vue'
 import EditorTableOfContents from '../EditorTableOfContents.vue'
 import { safeHtml } from '@/utils/safeHtml'
-import { uploadFile } from '@/utils/upload'
 
 const props = withDefaults(
   defineProps<{
@@ -178,8 +177,7 @@ const inTable = computed(() => !!tableState.value && isInTable(tableState.value)
 const fullTools = computed(
   () => !props.paper || selected.value || fullscreen.value || props.showTools,
 )
-let value = props.modelValue,
-  epoch = 0
+let value = props.modelValue
 const current = () => editor.value!
 const changes = {
   on(_name: 'change', listener: () => void) {
@@ -189,6 +187,17 @@ const changes = {
     editor.value?.off('update', listener)
   },
 }
+const {
+  menu,
+  filtered,
+  active,
+  execute,
+  link,
+  pickFile,
+  editorProps,
+  trackCommands,
+  resetCommands,
+} = useEditorCommands(editor, tableState, root, fileInput, () => props.allowUpload !== false)
 const bridge = createAssistantBridge(current, () => value)
 const {
   readDocument,
@@ -204,8 +213,7 @@ function resetHistory() {
   if (editor.value) resetHistoryFor(editor.value.state.doc)
 }
 function resetHistoryFor(doc: Editor['state']['doc']) {
-  epoch++
-  pending.clear()
+  resetCommands()
   clearSnapshots()
   const e = editor.value
   if (!e) return
@@ -255,115 +263,9 @@ defineExpose({
   },
   focusStart: () => editor.value?.commands.focus('start'),
 })
-const commands = [
-  { key: 'h1', label: '一级标题' },
-  { key: 'h2', label: '二级标题' },
-  { key: 'h3', label: '三级标题' },
-  { key: 'ul', label: '无序列表' },
-  { key: 'ol', label: '有序列表' },
-  { key: 'quote', label: '引用' },
-  { key: 'code', label: '代码块' },
-  { key: 'hr', label: '分割线' },
-  { key: 'table', label: '表格 · 3 × 3' },
-  { key: 'image', label: '插入图片' },
-]
-const active = ref(0)
-const menu = ref<{
-  query: string
-  from: number
-  to: number
-  style: { left: string; top: string }
-}>()
-const filtered = computed(() =>
-  commands
-    .filter((item) => item.key !== 'table' || tableState.value?.selection.$from.depth === 1)
-    .filter((item) => props.allowUpload !== false || item.key !== 'image')
-    .filter(
-      (c) => c.key.startsWith(menu.value?.query || '') || c.label.includes(menu.value?.query || ''),
-    ),
-)
-function refreshSlash() {
-  const e = editor.value
-  if (!e || e.isDestroyed || !e.isEditable || e.view.composing || !e.isFocused) return
-  const { empty, $from } = e.state.selection
-  const text = $from.parent.textContent
-  if (
-    !empty ||
-    $from.parent.type.name !== 'paragraph' ||
-    $from.parentOffset !== text.length ||
-    !/^\/[^\s/]{0,12}$/.test(text)
-  ) {
-    menu.value = undefined
-    return
-  }
-  const box = e.view.coordsAtPos($from.pos)
-  if (menu.value?.query !== text.slice(1)) active.value = 0
-  menu.value = {
-    query: text.slice(1),
-    from: $from.start(),
-    to: $from.pos,
-    style: {
-      left: Math.max(8, Math.min(innerWidth - 226, box.left)) + 'px',
-      top: Math.max(8, Math.min(innerHeight - 284, box.bottom + 6)) + 'px',
-    },
-  }
-}
-function execute(key: string) {
-  const e = current()
-  const range = menu.value
-  menu.value = undefined
-  if (!range || e.state.doc.textBetween(range.from, range.to) !== '/' + range.query) return
-  if (key === 'table') {
-    const { empty, $from } = e.state.selection
-    if (empty && $from.depth === 1 && $from.start() === range.from && $from.end() === range.to)
-      insertArticleTable(e, 3, 3, true)
-    return
-  }
-  const chain = e
-    .chain()
-    .focus()
-    .command(({ tr }) => {
-      closeHistory(tr)
-      return true
-    })
-    .deleteRange({ from: range.from, to: range.to })
-  if (key.startsWith('h') && key !== 'hr') chain.setHeading({ level: Number(key[1]) as 1 | 2 | 3 })
-  if (key === 'ul') chain.toggleBulletList()
-  if (key === 'ol') chain.toggleOrderedList()
-  if (key === 'quote') chain.toggleBlockquote()
-  if (key === 'code') chain.toggleCodeBlock()
-  if (key === 'hr') chain.setHorizontalRule()
-  chain.run()
-  e.view.dispatch(closeHistory(e.state.tr))
-  if (key === 'image' && props.allowUpload !== false) fileInput.value?.click()
-}
-function slashKeys(ev: KeyboardEvent) {
-  if (!menu.value || ev.isComposing || ev.keyCode === 229) return false
-  const items = filtered.value
-  if (ev.key === 'Escape') {
-    menu.value = undefined
-    ev.stopPropagation()
-    return true
-  }
-  if (!items.length) return false
-  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-    active.value = (active.value + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
-    nextTick(() =>
-      root.value
-        ?.querySelector('.slash [aria-selected=true]')
-        ?.scrollIntoView({ block: 'nearest' }),
-    )
-    return true
-  }
-  if (ev.key === 'Enter') {
-    execute(items[active.value].key)
-    return true
-  }
-  return false
-}
 function setHeading(event: Event) {
   const level = Number((event.target as HTMLSelectElement).value) as 0 | 1 | 2 | 3 | 4 | 5 | 6
-  const chain = current().chain().focus()
+  const chain = current().chain().focus().command(isolateLines)
   if (level) chain.setHeading({ level }).run()
   else chain.setParagraph().run()
 }
@@ -374,24 +276,6 @@ function quote() {
   const text = readDocument().selection
   if (text.length > 12000) return ElMessage.info('请将选区缩小到 12000 字以内')
   if (text) emit('quoteSelection', text)
-}
-async function link() {
-  const e = current(),
-    id = epoch
-  const initial = e.state.doc
-  try {
-    const { value: url } = await ElMessageBox.prompt('输入链接地址，留空可取消链接', '编辑链接', {
-      inputValue: e.getAttributes('link').href ?? '',
-      inputPattern: /^(?:https?:\/\/\S+|mailto:\S+|\/(?!\/)\S*)?$/i,
-      inputErrorMessage: '请使用网站地址、邮件地址或站内路径',
-    })
-    if (e.isDestroyed || id !== epoch || initial !== e.state.doc) return
-    const chain = e.chain().focus().extendMarkRange('link')
-    if (url) chain.setLink({ href: url }).run()
-    else chain.unsetLink().run()
-  } catch {
-    /* Cancelled dialog */
-  }
 }
 const tools = [
   {
@@ -417,25 +301,25 @@ const tools = [
     label: '无序列表',
     mark: 'bulletList',
     icon: List,
-    action: () => current().chain().focus().toggleBulletList().run(),
+    action: () => current().chain().focus().command(isolateLines).toggleBulletList().run(),
   },
   {
     label: '有序列表',
     mark: 'orderedList',
     icon: Sort,
-    action: () => current().chain().focus().toggleOrderedList().run(),
+    action: () => current().chain().focus().command(isolateLines).toggleOrderedList().run(),
   },
   {
     label: '引用',
     mark: 'blockquote',
     icon: ChatLineSquare,
-    action: () => current().chain().focus().toggleBlockquote().run(),
+    action: () => current().chain().focus().command(isolateLines).toggleBlockquote().run(),
   },
   {
     label: '代码块',
     mark: 'codeBlock',
     text: '</>',
-    action: () => current().chain().focus().toggleCodeBlock().run(),
+    action: () => current().chain().focus().command(isolateLines).toggleCodeBlock().run(),
   },
   { label: '上传图片', icon: Picture, action: () => fileInput.value?.click() },
   { label: '撤销', icon: RefreshLeft, action: () => current().chain().focus().undo().run() },
@@ -454,49 +338,10 @@ function updateToolbar() {
   heading.value = e.getAttributes('heading').level ?? 0
   marks.value = tools.flatMap((item) => (item.mark && e.isActive(item.mark) ? [item.mark] : []))
 }
-const pending = new Map<symbol, number>()
-async function upload(file: File, pos: number) {
-  if (props.allowUpload === false) return ElMessage.info('请在登录后的写文章页上传图片')
-  if (!/^image\/(png|jpeg|gif|webp)$/i.test(file.type) || file.size > 15 * 1024 * 1024)
-    return ElMessage.warning('请选择不超过 15 MB 的 PNG、JPEG、GIF 或 WebP 图片')
-  const id = Symbol(),
-    e = current()
-  pending.set(id, pos)
-  try {
-    const result = await uploadFile({ file, url: '/file/upload-article-image' })
-    const at = pending.get(id)
-    if (at === undefined || e.isDestroyed || !e.isEditable || root.value?.closest('[inert]')) return
-    const src = result.data?.url
-    if (result.code !== 200 || !articleImage(src)) throw Error('图片上传失败或返回地址不受支持')
-    if (
-      !e.commands.insertContentAt(
-        at,
-        { type: 'image', attrs: { src, alt: file.name } },
-        { updateSelection: false },
-      )
-    )
-      throw Error('无法在这里插入图片')
-  } catch (error) {
-    if (pending.has(id)) ElMessage.error(error instanceof Error ? error.message : '图片上传失败')
-  } finally {
-    pending.delete(id)
-  }
-}
-function pickFile() {
-  const input = fileInput.value!,
-    file = input.files?.[0]
-  input.value = ''
-  if (file) void upload(file, current().state.selection.from)
-}
 function changed(tr: Transaction) {
   bridge.changed(tr)
-  for (const [id, pos] of pending) {
-    const mapped = tr.mapping.mapResult(pos)
-    if (mapped.deleted) pending.delete(id)
-    else pending.set(id, mapped.pos)
-  }
+  trackCommands(tr)
   updateToolbar()
-  if (tr.docChanged || tr.selectionSet) nextTick(refreshSlash)
 }
 function load(html: string) {
   value = html
@@ -579,39 +424,12 @@ onMounted(() => {
       }),
     ],
     editorProps: {
+      ...editorProps,
       attributes: {
         'data-tiptap-body': '',
         'aria-label': '文章正文',
         role: 'textbox',
         'aria-multiline': 'true',
-      },
-      decorations: activeCell,
-      handleKeyDown: (_, ev) => slashKeys(ev),
-      transformPastedHTML: (html) => safeHtml(html),
-      handlePaste: (view, ev) => {
-        const f = ev.clipboardData?.files[0]
-        if (!f) return false
-        void upload(f, view.state.selection.from)
-        return true
-      },
-      handleDrop: (view, ev, _slice, moved) => {
-        const file = ev.dataTransfer?.files[0]
-        if (!file || moved) return false
-        void upload(
-          file,
-          view.posAtCoords({ left: ev.clientX, top: ev.clientY })?.pos ?? view.state.selection.from,
-        )
-        return true
-      },
-      handleDOMEvents: {
-        compositionstart: () => {
-          menu.value = undefined
-          return false
-        },
-        compositionend: () => {
-          requestAnimationFrame(refreshSlash)
-          return false
-        },
       },
     },
     onBlur: () => {
@@ -629,8 +447,7 @@ onMounted(() => {
   if (load(props.modelValue)) emit('ready', value)
 })
 onBeforeUnmount(() => {
-  epoch++
-  pending.clear()
+  resetCommands()
   if (fullscreen.value) {
     releaseScreen?.()
     emit('fullscreenChange', false)
@@ -638,6 +455,7 @@ onBeforeUnmount(() => {
   editor.value?.destroy()
 })
 </script>
+<style scoped src="./slash.css"></style>
 <style scoped>
 .tiptap-editor {
   position: relative;
@@ -795,25 +613,6 @@ svg {
 }
 :deep(.ProseMirror-selectednode) {
   outline: 2px solid var(--ej-accent);
-}
-.slash {
-  position: fixed;
-  overflow: auto;
-  max-height: min(268px, 60vh);
-  width: min(210px, 90vw);
-  border: 1px solid var(--ej-line);
-  border-radius: 12px;
-  z-index: 4200;
-  background: var(--ej-surface);
-  padding: 6px;
-  box-shadow: var(--ej-shadow-lift);
-}
-.slash button {
-  width: 100%;
-  justify-content: space-between;
-}
-.slash small {
-  opacity: 0.65;
 }
 .fullscreen {
   position: fixed;

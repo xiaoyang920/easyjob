@@ -3,7 +3,7 @@
     <Link2 :size="30" />
     <h1>协作文档邀请</h1>
     <p role="status">
-      {{ error || (loading ? '正在打开文档…' : '登录后即可查看文档，作者可以为你设置编辑权限。') }}
+      {{ error || (loading ? '正在打开文档…' : '登录后查看文档，作者可以为你设置编辑权限。') }}
     </p>
     <button v-if="!loading && !invalid" @click="enter">
       {{ error ? '重新尝试' : '登录并查看' }}
@@ -17,6 +17,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Link2 } from '@lucide/vue'
 import { useAuthDialog } from '@/composables/useAuthDialog'
 import request from '@/utils/request'
+import { checkPilotAccess } from '@/collab/access'
 
 const route = useRoute()
 const router = useRouter()
@@ -37,6 +38,15 @@ async function enter() {
   if (!localStorage.getItem('token')) return login()
   loading.value = true
   try {
+    const access = await checkPilotAccess(session)
+    if (router.currentRoute.value.fullPath !== path) return
+    if (access !== 'allowed') {
+      error.value =
+        access === 'unavailable'
+          ? '协作服务暂时不可用，请稍后重试。'
+          : '当前无法参与协作，请切换到受邀账号，或联系作者确认本文档权限。'
+      return
+    }
     await request.post('/collab/' + encodeURIComponent(session) + '/join', { token })
     if (router.currentRoute.value.fullPath === path)
       await router.replace({ name: 'CollabDraft', params: { session } })
@@ -49,7 +59,7 @@ async function enter() {
   }
 }
 watch(
-  () => route.hash,
+  () => route.fullPath,
   () => {
     if (route.name !== 'CollabInvite') return
     error.value = ''

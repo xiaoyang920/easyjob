@@ -116,13 +116,20 @@ public class ArticleRevisionService {
         catch(Exception e){throw new IllegalStateException(e);}
     }
     private Map<String,Object> payload(ArticleCreateDTO dto,boolean submitting) {
-        if(!dto.isTitleValid()) throw new BusinessException(400,"标题需为1至100字");
-        if(dto.getSummary()!=null && dto.getSummary().codePointCount(0,dto.getSummary().length())>500) throw new BusinessException(400,"摘要不能超过500字");
         if(dto.getContent()==null || dto.getContent().length()>300000) throw new BusinessException(400,"正文为空或过长");
         if(dto.getContentType()==null || (dto.getContentType()!=1 && dto.getContentType()!=2)) throw new BusinessException(400,"正文格式无效");
         String content=dto.getContentType()==1?HtmlContentSanitizer.clean(dto.getContent(),true):dto.getContent();
         if(submitting && (dto.getContentType()==1?Jsoup.parse(content).text().isBlank():content.isBlank()))
             throw new BusinessException(400,"请输入文章正文");
+        var result=validatedSettings(dto,submitting);
+        result.put("content",content);
+        result.put("contentType",dto.getContentType());
+        return result;
+    }
+    // Both regular saves and collaborative settings use the same category locks and limits.
+    public Map<String,Object> validatedSettings(ArticleCreateDTO dto,boolean submitting) {
+        if(!dto.isTitleValid()) throw new BusinessException(400,"标题需为1至100字");
+        if(dto.getSummary()!=null && dto.getSummary().codePointCount(0,dto.getSummary().length())>500) throw new BusinessException(400,"摘要不能超过500字");
         Long category=null;
         if(dto.getCategoryId()!=null && !dto.getCategoryId().isBlank()) {
             try{category=Long.valueOf(dto.getCategoryId());}catch(Exception e){throw new BusinessException(400,"分类无效");}
@@ -139,8 +146,8 @@ public class ArticleRevisionService {
         if(dto.getIsOriginal()==null || (dto.getIsOriginal()!=0 && dto.getIsOriginal()!=1)) throw new BusinessException(400,"原创标识无效");
         if(dto.getCoverImage()!=null && dto.getCoverImage().length()>500) throw new BusinessException(400,"封面地址过长");
         LinkedHashMap<String, Object> result=new LinkedHashMap<String,Object>();
-        result.put("title",dto.getTitle().strip());result.put("summary",dto.getSummary());result.put("content",content);
-        result.put("contentType",dto.getContentType());result.put("categoryId",category==null?null:category.toString());
+        result.put("title",dto.getTitle().strip());result.put("summary",dto.getSummary());
+        result.put("categoryId",category==null?null:category.toString());
         result.put("coverImage",dto.getCoverImage());result.put("isOriginal",dto.getIsOriginal());
         result.put("tagNames",names.stream().map(String::strip).distinct().toList());
         return result;

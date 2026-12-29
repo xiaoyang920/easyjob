@@ -361,6 +361,7 @@ import SpaceIcon from '@/components/SpaceIcon.vue'
 import { decorateCodeBlocks, clickedCode } from '@/utils/codeTools'
 import { safeHtml } from '@/utils/safeHtml'
 import { formatCitationHtml } from '@/utils/citationLinks'
+import { formatLegacyArticleLabels } from '@/utils/aiMarkdown'
 import CodeViewer from '@/components/CodeViewer.vue'
 import { useArticleReading } from '@/composables/useArticleReading'
 import { useResizablePanelWidth } from '@/composables/useResizablePanelWidth'
@@ -401,7 +402,7 @@ const article = ref<any>({
   coverImage: '',
   isOriginal: false
 })
-const articleHtml = computed(() => formatCitationHtml(safeHtml(article.value.content), [], true))
+const articleHtml = computed(() => formatLegacyArticleLabels(formatCitationHtml(safeHtml(article.value.content), [], true)))
 const { scale: readingScale, wide: readingWide, style: readingStyle, resize: resizeReading } = useArticleReading()
 // Keep reading controls independent of each panel's remembered width.
 const { width: aiPanelWidth, minimum: aiPanelMinimum, maximum: aiPanelMaximum, viewportWidth } = useResizablePanelWidth({

@@ -22,6 +22,8 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
   data:
     redis:
+      timeout: 2s
+      connect-timeout: 2s
       database: ${REDIS_DB:0}
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}

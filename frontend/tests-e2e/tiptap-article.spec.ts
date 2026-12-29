@@ -221,6 +221,36 @@ test('moves one top-level block and undoes it in one action', async ({ page }) =
   await expect(root.locator(':scope > :first-child')).toContainText('继续记录')
 })
 
+test('soft line heading keeps marks and excludes a selected trailing break', async ({ page }) => {
+  const { root, saves } = await open(page, '<p>开头<br><strong>中间</strong><br>结尾</p>')
+  await root.evaluate((el: any) => {
+    el.editor.view.focus()
+    el.editor.commands.setTextSelection({ from: 4, to: 7 })
+  })
+  await page.getByLabel('段落样式').selectOption('2')
+  await expect(root.locator('h2 strong')).toHaveText('中间')
+  await expect(root.locator('p')).toHaveText(['开头', '结尾'])
+  await page.getByRole('button', { name: '保存草稿' }).click()
+  await expect
+    .poll(() => saves.at(-1)?.content)
+    .toContain('<p>开头</p><h2><strong>中间</strong></h2><p>结尾</p>')
+})
+
+test('block menu formats only the soft line with the caret', async ({ page }) => {
+  const { root } = await open(page, '<p>开头<br>中间<br>结尾</p>')
+  await root.evaluate((el: any) => {
+    el.editor.view.focus()
+    el.editor.commands.setTextSelection(5)
+  })
+  await root.locator('p').hover()
+  await page.getByRole('button', { name: '移动段落' }).click()
+  await page.getByText('缩进和对齐', { exact: true }).click()
+  await page.getByRole('menuitem', { name: '居中对齐' }).click()
+  await expect(root.locator('p')).toHaveText(['开头', '中间', '结尾'])
+  await expect(root.locator('p').nth(1)).toHaveCSS('text-align', 'center')
+  await expect(root.locator('p').first()).not.toHaveCSS('text-align', 'center')
+})
+
 test('block palette applies only to its paragraph and survives save', async ({ page }) => {
   const { root, saves } = await open(page)
   const p = root.locator('p').first()
@@ -407,4 +437,53 @@ test('block menu inserts a table after its own paragraph', async ({ page }) => {
   await expect(page.locator('.ProseMirror > :nth-child(2) th')).toHaveCount(3)
   await page.keyboard.press('ControlOrMeta+z')
   await expect(page.locator('.ProseMirror table')).toHaveCount(1)
+})
+
+test('Tab indents the article body without moving focus into category settings', async ({
+  page,
+}) => {
+  const { root, saves } = await open(page, '<h2>1231</h2><p>1231</p><p>1231</p>')
+  const line = root.locator('p').last()
+  await line.click()
+  await page.keyboard.press('Tab')
+  await expect(root).toBeFocused({ timeout: 1500 })
+  await expect(line).toHaveCSS('margin-left', '32px')
+  await page.keyboard.press('Tab')
+  await expect(line).toHaveCSS('margin-left', '64px')
+  await page.keyboard.press('Shift+Tab')
+  await expect(line).toHaveCSS('margin-left', '32px')
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(line).toHaveCSS('margin-left', '64px')
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.press('Tab')
+  await expect(root.locator('h2')).toHaveCSS('margin-left', '32px')
+  await expect(line).toHaveCSS('margin-left', '96px')
+  await expect(root).toBeFocused()
+  await page.getByRole('button', { name: '保存草稿', exact: true }).click()
+  await expect.poll(() => saves.length).toBeGreaterThan(0)
+  expect(saves.at(-1).content).toContain('margin-left: 96px')
+})
+
+test('Tab indents code lines and list items, Escape then Tab leaves the body', async ({ page }) => {
+  const { root } = await open(
+    page,
+    '<ul><li><p>甲</p></li><li><p>乙</p></li></ul><pre><code>abc\ndef</code></pre><p></p>',
+  )
+  await root.locator('li').last().click()
+  await page.keyboard.press('Tab')
+  await expect(root.locator('li li')).toHaveText('乙')
+  await page.keyboard.press('Shift+Tab')
+  await expect(root.locator('li li')).toHaveCount(0)
+  await select(page, '[data-tiptap-body] pre code')
+  await page.keyboard.press('Tab')
+  await expect(root.locator('pre')).toHaveJSProperty('textContent', '  abc\n  def')
+  await page.keyboard.press('Shift+Tab')
+  await expect(root.locator('pre')).toHaveJSProperty('textContent', 'abc\ndef')
+  const empty = root.locator('p').last()
+  await empty.click()
+  await page.keyboard.press('Tab')
+  await expect(empty).toHaveCSS('margin-left', '32px')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Tab')
+  await expect(root).not.toBeFocused()
 })

@@ -1,73 +1,67 @@
 <template>
-  <CollaborativeDocument ref="doc" :session="session">
-    <template #actions="{ confirmed }">
-      <template v-if="confirmed?.role === 'OWNER'">
-        <button class="action share" @click="sharing?.open()"><Share2 :size="16" /> 分享</button>
-        <button class="action finish" :disabled="busy" @click="finish">结束协作</button>
-      </template>
+  <main v-if="access !== 'allowed'" class="access" role="status">
+    <template v-if="access === 'denied'">
+      <p>当前无法参与协作，请确认登录的是内测账号，或联系作者为当前账号开通本文档权限。</p>
+      <p v-if="user">当前账号 ID · {{ user }}</p>
+      <button class="action" :disabled="retrying" @click="checkAccess()">重新检查权限</button>
     </template>
-  </CollaborativeDocument>
-  <DraftSharing ref="sharing" :session="session" />
+    <p v-else-if="access === 'unavailable'">
+      协作服务暂时不可用。{{ retrying ? '正在重新检查权限…' : '请稍后重试。' }}
+    </p>
+    <p v-else>正在检查协作权限…</p>
+    <button v-if="access === 'unavailable' && !retrying" class="action" @click="checkAccess()">
+      重新尝试
+    </button>
+    <router-link to="/draft-box">返回草稿箱</router-link>
+  </main>
+  <CreateArticle v-else :shared-session="session" />
 </template>
 <script setup lang="ts">
-import { ref } from 'vue'
-import { Share2 } from '@lucide/vue'
-import DraftSharing from '@/components/editor/DraftSharing.vue'
-import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import CollaborativeDocument from '@/components/editor/CollaborativeDocument.vue'
-import request from '@/utils/request'
+import { onScopeDispose, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { checkPilotAccess, type PilotAccess } from '@/collab/access'
+import CreateArticle from './CreateArticle.vue'
 const session = String(useRoute().params.session)
-const router = useRouter()
-const url = '/collab/' + encodeURIComponent(session)
-const doc = ref<InstanceType<typeof CollaborativeDocument>>()
-const sharing = ref<InstanceType<typeof DraftSharing>>()
-const busy = ref(false)
-async function finish() {
-  const head = doc.value?.confirmed()
-  if (!head || busy.value) return
-  busy.value = true
-  try {
-    await ElMessageBox.confirm(
-      '将已同步的正文写回草稿。请先确认其他成员都已同步，结束后他们将无法继续编辑。',
-      '结束协作？',
-      { confirmButtonText: '写回草稿', cancelButtonText: '继续协作' },
-    )
-    if (doc.value?.unsaved() || doc.value?.confirmed()?.hash !== head.hash) {
-      ElMessage.warning('正文已变化，请确认最新内容')
-      return
-    }
-    const result = await request.post(url + '/finish', { version: head.version, hash: head.hash })
-    await router.replace({ name: 'EditArticle', query: { id: String(result.data.articleId) } })
-  } catch (e: any) {
-    if (e?.message) ElMessage.error(e.message)
-  } finally {
-    busy.value = false
+const access = ref<PilotAccess>()
+const retrying = ref(false)
+const user = localStorage.getItem('userId')
+let timer: number | undefined
+let disposed = false
+onScopeDispose(() => {
+  disposed = true
+  window.clearTimeout(timer)
+})
+// Only retry this read. A transient outage must never replay join, finish or submit.
+async function checkAccess(attempt = 0) {
+  retrying.value = true
+  const status =
+    user === localStorage.getItem('userId') ? await checkPilotAccess(session) : 'denied'
+  if (disposed) return
+  access.value = status
+  if (status === 'unavailable' && attempt < 5) {
+    timer = window.setTimeout(() => void checkAccess(attempt + 1), 1000 * 2 ** attempt)
+  } else {
+    retrying.value = false
   }
 }
-onBeforeRouteLeave(
-  () => !doc.value?.unsaved() || window.confirm('仍有未同步的内容，离开会丢失这些修改。确定离开？'),
-)
+void checkAccess()
 </script>
 <style scoped>
-.action {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 16px;
-  border: 1px solid var(--ej-ink);
-  border-radius: 30px;
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 600;
-  background: var(--ej-surface);
+.access {
+  margin: max(110px, 18vh) auto;
+  text-align: center;
   color: var(--ej-ink);
 }
-.share {
+.action {
+  margin: 8px 14px;
+  padding: 8px 18px;
+  border: 1px solid var(--ej-ink);
+  border-radius: 22px;
   background: var(--studio-lime);
   color: var(--ej-on-color);
+  cursor: pointer;
 }
-.action:hover {
-  box-shadow: var(--ej-shadow);
+.access a {
+  color: var(--ej-accent);
 }
 </style>

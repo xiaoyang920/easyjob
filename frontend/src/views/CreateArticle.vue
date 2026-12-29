@@ -1,6 +1,7 @@
 <template>
-  <div class="article-editor-page" :class="{ 'with-writing-assistant': showWritingAssistant, 'tiptap-document': tiptapEnabled }" :style="{ '--writing-ai-width': `${writingAssistantWidth}px` }">
-      <div class="editor-action-bar">
+  <div class="article-editor-page" :class="{ 'with-writing-assistant': showWritingAssistant || !!panelWidth, 'tiptap-document': tiptapEnabled || !!room, 'shared-article': !!room }" :style="{ '--writing-ai-width': `${panelWidth || writingAssistantWidth}px` }">
+      <div id="article-actions" class="editor-action-bar">
+        <template v-if="!room">
         <button type="button" class="autosave-status save-status-button" @click="completeSaveRequirements" role="status">{{ autosaveMessage }}</button>
         <button type="button" class="writing-ai-trigger" data-writing-ai-trigger
           aria-controls="writing-ai-panel" :aria-expanded="showWritingAssistant" :disabled="!articleReady || isPending || publishing" @click="toggleWritingAssistant">
@@ -8,8 +9,9 @@
         </button>
         <button class="btn btn-cancel" @click="goBack">取消</button>
         <button class="btn btn-draft" :disabled="!articleReady || saving || isPending" @click="saveDraft">{{ isPublished ? "保存修改草稿" : "保存草稿" }}</button>
-        <button v-if="collabEnabled && !isPublished && !isPending" class="btn btn-draft" :disabled="!articleReady || saving || publishing || !!recoveryPending || autosaveConflict" @click="startCollab">多人协作</button>
+        <button v-if="collabEnabled && !isPublished && !isPending" title="分享文章，邀请他人协作" class="btn btn-draft" :disabled="!articleReady || saving || publishing || coverUploading || !!recoveryPending || autosaveConflict" @click="startCollab"><Share2 :size="16" /> 分享</button>
         <button class="btn btn-publish" :disabled="!articleReady || saving || isPending" @click="publishArticle">{{ isPending ? '审核中' : '提交审核' }}</button>
+        </template>
       </div>
 
     <div v-if="recoveryPending" class="revision-notice"><span>本机保留着 {{ new Date(recoveryPending.updatedAt).toLocaleString() }} 的历史副本，与当前草稿不同。</span><button @click="restoreLocalDraft">恢复到编辑器</button><button @click="discardRecovery">舍弃本机副本</button></div>
@@ -20,24 +22,26 @@
       <span v-else>公开版本继续展示，修改保存为独立版本，审核通过后更新。</span>
       <button v-if="isPending" :disabled="saving" @click="withdrawReview">撤回审核</button>
     </div>
-    <div class="editor-container" :inert="!articleReady || isPending || publishing" :aria-disabled="!articleReady || isPending || publishing">
+    <div class="editor-container" :inert="!articleReady || isPending || publishing || starting" :aria-disabled="!articleReady || isPending || publishing">
       <!-- 左侧主编辑区 -->
       <div class="editor-main">
         <!-- 标题输入 -->
         <input 
           v-model="article.title"
+          :readonly="!!room && (!ownerSettings || closing)"
+          aria-label="文章标题"
           type="text"
           class="title-input"
           @keydown.enter="focusBodyFromTitle"
-          :placeholder="tiptapEnabled ? '请输入标题' : '请输入文章标题...'"
+          :placeholder="room ? (loading ? '正在读取标题…' : '协作文档') : tiptapEnabled ? '请输入标题' : '请输入文章标题...'"
           maxlength="100"
         >
         
-        <button type="button" class="summary-toggle" :aria-expanded="summaryOpen" @click="summaryOpen = !summaryOpen">{{ summaryOpen ? '收起摘要' : (article.summary ? '编辑摘要' : '添加摘要（选填）') }}</button>
+        <button v-if="!room || ownerSettings" type="button" class="summary-toggle" :aria-expanded="summaryOpen" @click="summaryOpen = !summaryOpen">{{ summaryOpen ? '收起摘要' : (article.summary ? '编辑摘要' : '添加摘要（选填）') }}</button>
         <!-- 摘要输入 -->
         <textarea
           ref="summaryInput"
-          v-show="summaryOpen"
+          v-show="summaryOpen && (!room || ownerSettings)" :readonly="closing"
           v-model="article.summary"
           class="summary-input"
           placeholder="请输入文章摘要（选填，建议150～300字符，最多500字符）..."
@@ -46,7 +50,11 @@
         ></textarea>
         
         <!-- 富文本编辑器 -->
-        <component :is="articleEditor" ref="richEditor" @unsupported="fallbackEditor" :model-value="valueHtml" @update:model-value="onBodyInput" @ready="onEditorReady" layout="document" ai-reference :side-panel-open="showWritingAssistant" :side-panel-width="writingAssistantWidth" @fullscreen-change="editorFullscreen = $event" @quote-selection="referenceEditorSelection">
+        <button v-if="room && settingsStatus && !ownerSettings" class="save-status-button" @click="loadSettings">{{ settingsStatus }}</button>
+        <ArticleCollaboration v-if="room" :key="room" ref="sharedEditor" :session="room"
+          :open-share="openShare" :flush="saveSettings" :settings-version="settingsVersion" :blocked="!ownerSettings || savingSettings || coverUploading || loading || conflict"
+          @finished="finishCollab" @panel="panelWidth = $event" @closing="closing = $event" />
+        <component v-else :is="articleEditor" ref="richEditor" @unsupported="fallbackEditor" :model-value="valueHtml" @update:model-value="onBodyInput" @ready="onEditorReady" layout="document" ai-reference :side-panel-open="showWritingAssistant" :side-panel-width="writingAssistantWidth" @fullscreen-change="editorFullscreen = $event" @quote-selection="referenceEditorSelection">
           <template #fullscreen-actions>
             <button type="button" class="writing-ai-trigger" data-writing-ai-trigger
               aria-controls="writing-ai-panel" :aria-expanded="showWritingAssistant" @click="toggleWritingAssistant">✦ 问 AI</button>
@@ -62,7 +70,7 @@
           </template>
         </component>
         
-        <div class="editor-hint">
+        <div v-if="!room" class="editor-hint">
           <svg class="hint-icon" viewBox="0 0 24 24" fill="currentColor">
             <path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7zm2.85 11.1l-.85.6V16h-4v-2.3l-.85-.6C7.8 12.16 7 10.63 7 9c0-2.76 2.24-5 5-5s5 2.24 5 5c0 1.63-.8 3.16-2.15 4.1z"/>
           </svg>
@@ -71,7 +79,8 @@
       </div>
       
       <!-- 右侧设置面板 -->
-      <div class="editor-sidebar">
+      <div v-if="!room || ownerSettings" class="editor-sidebar" :inert="closing">
+        <button v-if="room" class="save-status-button settings-save" :disabled="savingSettings || conflict" @click="saveSettings">{{ settingsStatus }}</button>
         <div class="sidebar-card">
           <h3>文章设置</h3>
           
@@ -192,7 +201,7 @@
           <h3>快捷键</h3>
           <div class="shortcut-item">
             <span class="key">Ctrl + S</span>
-            <span>{{ isPublished ? '保存修改草稿' : '保存草稿' }}</span>
+            <span>{{ room ? '保存文章设置' : isPublished ? '保存修改草稿' : '保存草稿' }}</span>
           </div>
           <div class="shortcut-item">
             <span class="key">Ctrl + B</span>
@@ -225,6 +234,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { notify } from '@/utils/feedback'
 import { goBackOr, returnTo } from '../utils/navigation'
 import request from '../utils/request'
+import { Share2 } from '@lucide/vue'
+import { useArticleSharing } from '@/composables/useArticleSharing'
+import { canCollaborate } from '@/collab/access'
 import { editableArticleStatus } from '../utils/articleLifecycle'
 import { uploadFile } from '../utils/upload'
 import { eventBus, EVENT_AUTH_EXPIRED } from '../utils/eventBus'
@@ -235,6 +247,9 @@ import { useWritingAssistantWidth } from '@/composables/useWritingAssistantWidth
 const WritingAssistant = defineAsyncComponent(() => import('@/components/WritingAssistant.vue'))
 import {recoveryKey,saveRecovery,readRecovery,draftSignature,type DraftSnapshot} from '@/utils/draftRecovery'
 
+const props = defineProps<{ sharedSession?: string }>()
+const ArticleCollaboration = defineAsyncComponent(() => import('@/components/editor/ArticleCollaboration.vue'))
+const sharedEditor = ref<InstanceType<typeof ArticleCollaboration>>()
 const route = useRoute()
 const router = useRouter()
 const coverInput = ref<HTMLInputElement | null>(null)
@@ -298,7 +313,7 @@ function getWritingDraft() {
   return { title: article.value.title, summary: article.value.summary, html: valueHtml.value, selection: richEditor.value?.readDocument().selection }
 }
 
-const article = ref({
+const initialArticle = ()=>({
   articleId: '',
   revisionId: '0',
   expectedRevisionId: '0',
@@ -316,10 +331,14 @@ const article = ref({
   isOriginal: true,
   status: 0
 })
+const article = ref(initialArticle())
 
 // 标签输入
 const tagInput = ref('')
 const tagList = ref<string[]>([])
+const starting = ref(false)
+const {room,openShare,closing,panelWidth,ownerSettings,settingsStatus,savingSettings,loading,conflict,
+  loadSettings,saveSettings,enterRoom,resetRoom,settingsVersion}=useArticleSharing(article,tagList)
 const tagSuggestions = ref<any[]>([])  // 标签联想列表
 const showTagSuggestions = ref(false)  // 是否显示联想
 const hotTags = ref<any[]>([])  // 热门标签
@@ -341,7 +360,8 @@ useAutosizeTextarea(summaryInput, () => article.value.summary || '', () => summa
 function focusBodyFromTitle(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return
   event.preventDefault()
-  richEditor.value?.focusStart()
+  if(room.value) sharedEditor.value?.focusStart()
+  else richEditor.value?.focusStart()
 }
 function completeSaveRequirements() {
   if (!article.value.title.trim()) document.querySelector<HTMLInputElement>('.title-input')?.focus()
@@ -391,15 +411,15 @@ function offerRecovery(){
   if (same) localStorage.removeItem(cacheKey())
 }
 let localSaveSucceeded = false
-function persistLocal(){if(recoveryPending.value || !articleReady.value || isPending.value || localStorage.getItem('userId')!==recoveryOwner || editorSignature()===savedSignature.value)return;const ok=saveRecovery(localStorage,cacheKey(),{updatedAt:Date.now(),signature:editorSignature(),article:{...article.value},content:valueHtml.value,tags:[...tagList.value]});localSaveSucceeded=ok;if(!ok)autosaveMessage.value='本机暂存失败，请手动保存或复制正文'}
+function persistLocal(){if(room.value || recoveryPending.value || !articleReady.value || isPending.value || localStorage.getItem('userId')!==recoveryOwner || editorSignature()===savedSignature.value)return;const ok=saveRecovery(localStorage,cacheKey(),{updatedAt:Date.now(),signature:editorSignature(),article:{...article.value},content:valueHtml.value,tags:[...tagList.value]});localSaveSucceeded=ok;if(!ok)autosaveMessage.value='本机暂存失败，请手动保存或复制正文'}
 function discardRecovery(){localStorage.removeItem(cacheKey());recoveryPending.value=null;scheduleAutosave()}
 function restoreLocalDraft(){const snapshot=recoveryPending.value;if(!snapshot)return;fallbackBaseline=undefined;const metadata={articleId:article.value.articleId,revisionId:article.value.revisionId,expectedRevisionId:article.value.expectedRevisionId,expectedLockVersion:article.value.expectedLockVersion,lockVersion:article.value.lockVersion,revisionState:article.value.revisionState,status:article.value.status};autosaveConflict.value=!!metadata.articleId && snapshot.article.expectedLockVersion!==metadata.expectedLockVersion;article.value={...article.value,...snapshot.article,...(serverLoaded?metadata:{})};valueHtml.value=snapshot.content;tagList.value=[...snapshot.tags];articleReady.value=true;recoveryPending.value=null;autosaveMessage.value='已恢复本机内容';scheduleAutosave()}
-function scheduleAutosave(delay=5000){clearTimeout(autosaveTimer);if(!articleReady.value || isPending.value || recoveryPending.value || autosaveConflict.value || disposed || localStorage.getItem('userId')!==recoveryOwner)return;autosaveTimer=setTimeout(()=>void persistDraft(true),delay)}
-function onEditorChange(){if(!articleReady.value || editorSignature()===savedSignature.value || recoveryPending.value)return;autosaveRetries=0;clearTimeout(localTimer);localTimer=setTimeout(persistLocal,250);autosaveMessage.value='有修改，等待自动保存';scheduleAutosave()}
-function beforeUnload(event:BeforeUnloadEvent){if(articleReady.value && editorSignature()!==savedSignature.value){persistLocal();event.preventDefault();event.returnValue=''}}
-function onlineAgain(){autosaveRetries=0;if(!serverLoaded && route.query.id)void fetchArticle();else scheduleAutosave()}
+function scheduleAutosave(delay=5000){clearTimeout(autosaveTimer);if(room.value || !articleReady.value || isPending.value || recoveryPending.value || autosaveConflict.value || disposed || localStorage.getItem('userId')!==recoveryOwner)return;autosaveTimer=setTimeout(()=>void persistDraft(true),delay)}
+function onEditorChange(){if(room.value || !articleReady.value || editorSignature()===savedSignature.value || recoveryPending.value)return;autosaveRetries=0;clearTimeout(localTimer);localTimer=setTimeout(persistLocal,250);autosaveMessage.value='有修改，等待自动保存';scheduleAutosave()}
+function beforeUnload(event:BeforeUnloadEvent){if(!room.value && articleReady.value && editorSignature()!==savedSignature.value){persistLocal();event.preventDefault();event.returnValue=''}}
+function onlineAgain(){if(room.value){if(ownerSettings.value)void saveSettings();else void loadSettings();return;}autosaveRetries=0;if(!serverLoaded && route.query.id)void fetchArticle();else scheduleAutosave()}
 onBeforeRouteLeave(async () => {
-  if (!localStorage.getItem('token')) return true
+  if (room.value || !localStorage.getItem('token')) return true
   if (!savedSignature.value || editorSignature() === savedSignature.value) return true
   try {
     await ElMessageBox.confirm('还有未保存的修改，离开后这些修改将丢失。', '未保存修改', {
@@ -486,6 +506,20 @@ function addHotTag(tagName: string) {
 
 // 获取文章详情（编辑模式）
 async function fetchArticle() {
+  if (props.sharedSession) {
+    articleReady.value=true
+    if (!room.value) await enterRoom(props.sharedSession)
+    return
+  }
+  if (room.value) {
+    resetRoom()
+    summaryOpen.value=false
+    tagInput.value=''
+    tagList.value=[]
+    valueHtml.value=''
+    article.value=initialArticle()
+    savedSignature.value=''
+  }
   const articleId = route.query.id as string
   if(articleId && articleId===skipFetchId){skipFetchId='';return}
   fallbackBaseline = undefined
@@ -495,10 +529,19 @@ async function fetchArticle() {
   
   try {
     const res = await request.get(`/article/${articleId}/edit`)
+    if (disposed || articleId !== route.query.id || recoveryOwner !== localStorage.getItem('userId')) return
     if (res.code === 200 && res.data) {
       if (res.data.collabSessionId) {
-        if (!disposed && articleId === route.query.id)
-          await router.replace({ name:'CollabDraft', params:{session:res.data.collabSessionId} })
+        await pilotAccess
+        if (disposed || articleId !== route.query.id) return
+        if (!collabEnabled.value || recoveryOwner !== localStorage.getItem('userId')) {
+          ElMessage.warning('该草稿正在协作中，请使用内测账号和内测版本打开。')
+          await router.replace({ name: 'DraftBox' })
+          return
+        }
+        articleReady.value = serverLoaded = true
+        article.value.title=res.data.title || ''
+        await enterRoom(res.data.collabSessionId)
         return
       }
       const status = editableArticleStatus(res.data.status)
@@ -541,31 +584,49 @@ async function fetchArticle() {
   }
 }
 
-const collabEnabled = import.meta.env.VITE_COLLAB_ENABLED === 'true'
+const collabEnabled = ref(false)
+const pilotAccess = (props.sharedSession ? Promise.resolve(true) : canCollaborate()).then(allowed => {
+  if (!disposed && recoveryOwner === localStorage.getItem('userId')) collabEnabled.value = allowed
+})
+async function finishCollab(id:string) {
+  if (props.sharedSession || String(route.query.id)!==id) {
+    await router.replace({name:'EditArticle',query:{id}})
+    return
+  }
+  articleReady.value=false
+  await fetchArticle()
+  ElMessage.success('已结束协作，正文已保存到草稿')
+}
 async function startCollab() {
-  if (saving.value || !articleReady.value || isPublished.value || isPending.value || recoveryPending.value || autosaveConflict.value) return
-  if (!article.value.articleId || editorSignature() !== savedSignature.value) await persistDraft(false)
-  if (!article.value.articleId || disposed || saving.value || autosaveConflict.value || editorSignature() !== savedSignature.value) return
+  if (!collabEnabled.value || recoveryOwner !== localStorage.getItem('userId')) return
+  if (room.value || starting.value || coverUploading.value || saving.value || !articleReady.value || isPublished.value || isPending.value || recoveryPending.value || autosaveConflict.value) return
+  if (!article.value.articleId || editorSignature() !== savedSignature.value) await persistDraft(false,true)
+  if (recoveryOwner !== localStorage.getItem('userId') || !article.value.articleId || disposed || saving.value || autosaveConflict.value || editorSignature() !== savedSignature.value) return
   const {articleId,revisionId,lockVersion}=article.value
   clearTimeout(autosaveTimer)
-  saving.value=true
+  clearTimeout(localTimer)
+  starting.value=saving.value=true
   try {
     const result=await request.post('/collab',{articleId,revisionId,lockVersion})
-    if(disposed || articleId!==article.value.articleId)return
+    if(disposed || articleId!==article.value.articleId || recoveryOwner!==localStorage.getItem('userId'))return
     if(editorSignature()!==savedSignature.value){
       persistLocal()
       autosaveConflict.value=true
       ElMessage.warning('协同已开启，新修改仅留在本页，请先复制再重新打开')
       return
     }
-    await router.push({name:'CollabDraft',params:{session:result.data.session}})
+    showWritingAssistant.value=writingAssistantMounted.value=false
+    selectionReference.value=null
+    resetWritingEdits()
+    await enterRoom(result.data.session,true)
   }catch(error:any){ElMessage.error(error.message || '无法开启协同')}
-  finally{saving.value=false}
+  finally{starting.value=saving.value=false}
 }
 
 // 保存草稿
-async function saveDraft() { await persistDraft(false) }
-async function persistDraft(automatic:boolean) {
+async function saveDraft() { if(room.value) await saveSettings(); else await persistDraft(false) }
+async function persistDraft(automatic:boolean, forSharing=false) {
+  if(room.value || props.sharedSession) return
   if (!articleReady.value || saving.value || disposed || localStorage.getItem('userId')!==recoveryOwner) return
   if (isPending.value) return
   if(automatic && (autosaveConflict.value || recoveryPending.value || !serverLoaded || editorSignature()===savedSignature.value))return
@@ -576,7 +637,7 @@ async function persistDraft(automatic:boolean) {
     return
   }
   
-  if (!article.value.categoryId) {
+  if (!forSharing && !article.value.categoryId) {
     if(automatic){autosaveMessage.value=localSaveSucceeded?'已暂存本机，点击选择分类以保存到服务端':'本机暂存失败，请选择分类并手动保存';return}ElMessage.warning('请选择文章分类')
     focusCategorySelect()
     return
@@ -632,6 +693,7 @@ async function persistDraft(automatic:boolean) {
 
 // 发布文章
 async function publishArticle() {
+  if(room.value || props.sharedSession) return
   if (!articleReady.value || saving.value) return
   if (!article.value.title.trim()) {
     ElMessage.warning('请输入文章标题')
@@ -819,6 +881,14 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.settings-save{padding:0 6px;color:var(--ej-muted);font-size:13px}
+.btn-draft svg{vertical-align:middle;margin-right:4px}
+.shared-article .title-input[readonly]{cursor:text}
+.shared-article .editor-main{min-height:78vh}
+@media(min-width:1200px){
+  .shared-article.with-writing-assistant .editor-sidebar{display:none}
+}
+
 .writing-ai-trigger{display:inline-flex;align-items:center;justify-content:center;gap:7px;flex-shrink:0;padding:10px 17px;border:1px solid var(--ej-ink);border-radius:99px;background:var(--ej-surface);color:var(--ej-ink);font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
 .writing-ai-trigger > span{font-size:18px;line-height:1}
 .writing-ai-trigger:hover,.writing-ai-trigger[aria-expanded="true"]{background:var(--studio-lime,#cbff46); color: var(--ej-on-color);}

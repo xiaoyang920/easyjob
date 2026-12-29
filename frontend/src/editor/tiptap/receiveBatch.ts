@@ -38,5 +38,5 @@ export function receiveBatch(e: Editor, base: Node, batch: unknown[], id: string
       throw Error('Automatic repair during rebase. Keep local copy.')
     checkRebase(e.schema.nodeFromJSON(base.toJSON()), local.steps, tr, steps.length)
   }
-  return { doc, tr }
+  return { doc, tr, steps }
 }

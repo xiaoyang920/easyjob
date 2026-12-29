@@ -121,6 +121,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { isolateLines } from '@/editor/tiptap/lineFormat'
 import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import {
   Table,
@@ -278,15 +279,22 @@ function shift(dir: number) {
   moveBlock(editor, doc, props.index, props.index + (dir < 0 ? -1 : 2))
   emit('close')
 }
+function targetsSelection() {
+  const { from, to } = editor.state.selection
+  return textBlock && from > pos && to < after
+}
 function style(key: string, value: string | null, reset = false) {
-  if (textBlock)
-    commit(
-      editor.state.tr.setNodeMarkup(pos, undefined, {
-        ...node.attrs,
-        [key]: value,
-        ...(reset ? { highlight: null } : {}),
-      }),
-    )
+  if (!textBlock || !valid()) return
+  const tr = editor.state.tr
+  const selected = targetsSelection()
+  if (selected) isolateLines({ tr })
+  commit(
+    tr.setNodeMarkup(selected ? tr.selection.$from.before() : pos, undefined, {
+      ...node.attrs,
+      [key]: value,
+      ...(reset ? { highlight: null } : {}),
+    }),
+  )
 }
 function quote() {
   if (!valid()) return
@@ -306,13 +314,12 @@ function quote() {
 }
 function format(key: string) {
   if (!valid() || !convertible) return
-  const chain = editor
-    .chain()
-    .command(({ tr }) => {
-      closeHistory(tr)
-      return true
-    })
-    .setTextSelection(pos + (type === 'blockquote' ? 2 : 1))
+  const chain = editor.chain().command(({ tr }) => {
+    closeHistory(tr)
+    return true
+  })
+  if (targetsSelection()) chain.command(isolateLines)
+  else chain.setTextSelection(pos + (type === 'blockquote' ? 2 : 1))
   if (type === 'blockquote' && key !== 'blockquote') chain.toggleBlockquote()
   if (key === 'paragraph') chain.setParagraph()
   if (key === 'codeBlock') chain.toggleCodeBlock()

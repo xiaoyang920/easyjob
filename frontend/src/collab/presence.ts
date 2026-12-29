@@ -14,13 +14,26 @@ export function presencePlugin() {
       init: () => DecorationSet.empty,
       apply(tr, old, prev) {
         const peers = tr.getMeta(presence) as Peer[] | undefined
-        if (!peers) return tr.docChanged ? DecorationSet.empty : old
-        if (sendableSteps(prev)) return DecorationSet.empty
+        // Keep remote carets attached through typing, composition and rebase.
+        if (!peers) return tr.docChanged ? old.map(tr.mapping, tr.doc) : old
+        const pending = sendableSteps(prev)?.steps.map((step) => step.getMap())
+        const version = getVersion(prev)
         const widgets: Decoration[] = []
         for (const peer of peers) {
-          const { head, anchor, user } = peer
+          const { user } = peer
+          let { head, anchor } = peer
+          if (peer.version !== version) {
+            // The next heartbeat will supply fresh coordinates. Never apply offsets
+            // from a different base or retain a peer absent from this full roster.
+            widgets.push(...old.find(undefined, undefined, (spec) => spec.user === user))
+            continue
+          }
+          if (head < 0 || anchor < 0) continue
+          for (const map of pending ?? []) {
+            head = map.map(head)
+            anchor = map.map(anchor)
+          }
           if (
-            peer.version !== getVersion(prev) ||
             !Number.isInteger(head) ||
             !Number.isInteger(anchor) ||
             Math.min(head, anchor) < 0 ||
@@ -30,9 +43,14 @@ export function presencePlugin() {
           const color = peerColor(user)
           if (head !== anchor)
             widgets.push(
-              Decoration.inline(Math.min(head, anchor), Math.max(head, anchor), {
-                style: 'background:color-mix(in srgb,' + color + ' 18%,transparent)',
-              }),
+              Decoration.inline(
+                Math.min(head, anchor),
+                Math.max(head, anchor),
+                {
+                  style: 'background:color-mix(in srgb,' + color + ' 18%,transparent)',
+                },
+                { user },
+              ),
             )
           widgets.push(
             Decoration.widget(
@@ -42,10 +60,11 @@ export function presencePlugin() {
                 caret.className = 'peer-caret'
                 caret.setAttribute('aria-hidden', 'true')
                 caret.style.setProperty('--peer', color)
+                caret.dataset.user = user
                 caret.dataset.name = peer.name || user
                 return caret
               },
-              { key: user + ':' + peer.name, side: -1 },
+              { user, key: user + ':' + peer.name, side: -1 },
             ),
           )
         }

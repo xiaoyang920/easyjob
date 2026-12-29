@@ -46,7 +46,7 @@ test('safe attribute is accepted, unknown or unsafe attributes fail closed', () 
   )
 })
 
-import { batchPrefix } from '../src/collab/batch.ts'
+import { batchPrefix, commitGroups } from '../src/collab/batch.ts'
 test('splits long streams only at transaction boundaries and confirms each prefix', () => {
   let state = make('a')
   for (let i = 0; i < 127; i++) state = state.apply(state.tr.insertText('甲', 1))
@@ -85,4 +85,75 @@ test('overlapping deletion never swallows new text inside the range', () => {
     () => receive(b.apply(b.tr.delete(1, 4)), doc, a.apply(a.tr.insertText('新', 2))),
     /overwrite/,
   )
+})
+
+test('coalesce peer typing with pending text and keep rebase and ACK boundaries', () => {
+  let state = make('a')
+  state = state.apply(state.tr.insertText('本', 1))
+  const local = sendableSteps(state)
+  const batches = ['甲', '乙', '丙'].map((text, base) => ({
+    author: 'b',
+    base,
+    version: base + 1,
+    hash: '',
+    steps: JSON.stringify([state.tr.insertText(text, 1).steps[0].toJSON()]),
+  }))
+  const group = (parts, pending = local) => commitGroups(parts, 0, 3, 'a', pending)
+  const combined = group(batches)
+  assert.equal(combined.length, 1)
+  const once = receiveBatch(
+    { state, schema },
+    doc,
+    combined[0].flatMap((p) => p.steps),
+    'peer',
+  )
+  const merged = state.apply(once.tr)
+  let base = doc
+  for (const part of combined[0]) {
+    const step = receiveBatch({ state, schema }, base, part.steps, 'peer')
+    state = state.apply(step.tr)
+    base = step.doc
+  }
+  assert.deepEqual(merged.doc.toJSON(), state.doc.toJSON())
+  assert.deepEqual(copy(merged), copy(state))
+  assert.equal(sendableSteps(merged).version, 3)
+  assert.equal(group(batches.map((b) => ({ ...b, author: 'a' }))).length, 3)
+  assert.equal(group(batches, { steps: cut(state.tr).steps }).length, 3)
+  assert.equal(
+    group(batches.map((b) => ({ ...b, steps: JSON.stringify(bold(state.tr).steps) }))).length,
+    3,
+  )
+  assert.throws(() => group([batches[0], batches[2]]), /boundary/)
+})
+
+test('grouped peer inserts match sequential delivery at varying local and remote offsets', () => {
+  let seed = 917
+  const pick = (limit) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed % limit
+  }
+  const type = (state, text) =>
+    state.apply(state.tr.insertText(text, 1 + pick(state.doc.textContent.length + 1)))
+  for (let i = 0; i < 300; i++) {
+    let original = make('a')
+    for (let j = pick(5); j > 0; j--) original = type(original, '本')
+    let remote = make('b')
+    const parts = []
+    for (let j = 2 + pick(7); j > 0; j--) {
+      remote = type(remote, '远')
+      parts.push(copy(remote).at(-1))
+    }
+    let state = original,
+      base = doc
+    for (const step of parts) {
+      const one = receiveBatch({ state, schema }, base, [step], 'peer')
+      state = state.apply(one.tr)
+      base = one.doc
+    }
+    const combined = receiveBatch({ state: original, schema }, doc, parts, 'peer')
+    const next = original.apply(combined.tr)
+    assert.ok(next.doc.eq(state.doc))
+    assert.deepEqual(copy(next), copy(state))
+    assert.ok(next.selection.eq(state.selection))
+  }
 })

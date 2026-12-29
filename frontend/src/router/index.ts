@@ -73,16 +73,18 @@ const router = createRouter({
       name: 'EditArticle',
       component: () => import('@/views/EditArticle.vue')
     },
-    {
-      path: '/collab/:session/join',
-      name: 'CollabInvite',
-      component: () => import('@/views/CollabInvite.vue')
-    },
-    {
-      path: '/collab/:session',
-      name: 'CollabDraft',
-      component: () => import('@/views/CollabDraft.vue')
-    },
+    ...(import.meta.env.VITE_COLLAB_ENABLED === 'true' ? [
+      {
+        path: '/collab/:session/join',
+        name: 'CollabInvite',
+        component: () => import('@/views/CollabInvite.vue')
+      },
+      {
+        path: '/collab/:session',
+        name: 'CollabDraft',
+        component: () => import('@/views/CollabDraft.vue')
+      }
+    ] : []),
     {
       path: '/draft-box',
       name: 'DraftBox',

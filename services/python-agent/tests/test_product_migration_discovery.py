@@ -6,6 +6,18 @@ from app.migrate import new_product_migrations
 
 
 class ProductMigrationDiscoveryTests(unittest.TestCase):
+    def test_repository_versions_are_unique_and_collab_dependencies_are_ordered(self):
+        names = new_product_migrations(Path(__file__).resolve().parents[1] / "migrations")
+        self.assertIn("072_favorite_cache_outbox.sql", names)
+        self.assertLess(names.index("076_article_collaboration.sql"), names.index("077_bind_collab_draft.sql"))
+        self.assertLess(names.index("077_bind_collab_draft.sql"), names.index("078_collab_link_access.sql"))
+        self.assertLess(names.index("078_collab_link_access.sql"), names.index("079_collab_checkpoints.sql"))
+        self.assertLess(names.index("079_collab_checkpoints.sql"), names.index("080_collab_version_retention.sql"))
+        self.assertLess(names.index("080_collab_version_retention.sql"), names.index("081_collab_node_lease.sql"))
+        self.assertLess(names.index("081_collab_node_lease.sql"), names.index("082_collab_inbox.sql"))
+        self.assertLess(names.index("082_collab_inbox.sql"), names.index("083_collab_member_directory.sql"))
+        self.assertLess(names.index("083_collab_member_directory.sql"), names.index("084_collab_comments.sql"))
+
     def test_preserves_legacy_dispatch_and_sorts_new_versions_numerically(self):
         with TemporaryDirectory() as folder:
             directory = Path(folder)

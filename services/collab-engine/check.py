@@ -47,5 +47,5 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp, ExitStack() as stack:
     subprocess.run(db+['--initialize-insecure'],check=True)
     start(db+['--port='+env['TEST_MYSQL_PORT'],'--init-file='+str(init)],env['TEST_MYSQL_PORT'])
     start(['node','--experimental-strip-types','services/collab-engine/server.mjs'],env['COLLAB_ENGINE_PORT'])
-    subprocess.run([maven,'-o','-pl','services/blog-service','-am','-Dtest=DraftCollabIntegrationTest,ArticleRevisionTests',
+    subprocess.run([maven,'-o','-pl','services/blog-service','-am','-Dtest=DraftDrainTest,DraftBroadcastTest,DraftPilotTest,DraftCollabIntegrationTest,ArticleRevisionTests',
         '-Dsurefire.failIfNoSpecifiedTests=false','-Deasyjob.build.directory='+tmp+'/build','test'],env=env,check=True)

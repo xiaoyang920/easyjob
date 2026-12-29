@@ -1,6 +1,7 @@
 package com.easyjob.agent.service;
 
 import com.easyjob.mapper.AgentBlogQueryMapper;
+import com.easyjob.collab.DraftCollabStore;
 import com.easyjob.rpc.v1.BlogQuery;
 import com.easyjob.rpc.v1.FavoritesRequest;
 import com.easyjob.rpc.v1.OrdersRequest;
@@ -19,7 +20,13 @@ import java.util.Map;
 @Service
 public class AgentBlogQueryService {
     private final AgentBlogQueryMapper store;
-    public AgentBlogQueryService(AgentBlogQueryMapper store) { this.store=store; }
+    private final Optional<DraftCollabStore> collab;
+    public AgentBlogQueryService(AgentBlogQueryMapper store) { this(store, Optional.empty()); }
+    @org.springframework.beans.factory.annotation.Autowired
+    public AgentBlogQueryService(AgentBlogQueryMapper store, Optional<DraftCollabStore> collab) {
+        this.store=store;
+        this.collab=collab;
+    }
 
     private static int offset(long uid, int page, int limit) {
         if (uid <= 0 || page < 1 || page > 10000 || limit < 1 || limit > 20)
@@ -103,6 +110,8 @@ public class AgentBlogQueryService {
                         : store.publicProfile(q.getTargetId());
                 yield row == null ? Map.of("available", false) : Map.of("available", true, "item", row);
             }
+            case "collab_selection" -> Map.of("allowed", q.getNamesCount()==1 && collab.isPresent()
+                    && collab.get().canAssist(q.getIdentity().getUserId(), q.getName(), q.getCursor(), q.getNames(0)));
             case "writing_metadata" -> q.getIdsCount()==0?List.of():store.writingMetadata(q.getIdentity().getUserId(),q.getIdsList());
             case "user_sources" -> q.getIdsCount()==0?List.of():store.userSources(q.getIdsList());
             case "published_versions" -> q.getIdsCount()==0?List.of():store.publishedVersions(q.getIdsList());

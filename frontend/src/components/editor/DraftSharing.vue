@@ -19,14 +19,14 @@
               @change="setAccess"
             >
               <option value="private">仅指定成员</option>
-              <option value="link">获得链接的人可阅读</option>
+              <option value="link">获得链接的内测成员可阅读</option>
             </select>
           </div>
           <p>
             {{
               token
-                ? '链接可转发，登录后即可阅读。关闭后，仅单独授权的成员可访问。'
-                : '只有下方指定的成员能打开链接。你也可以开启链接阅读，再为加入的人单独设置权限。'
+                ? '链接可转发，仅内测账号登录后可阅读。关闭后，仅单独授权的成员可访问。'
+                : '只有下方指定的内测成员能打开链接。你也可以开启链接阅读，再为加入的人单独设置权限。'
             }}
           </p>
           <button class="primary" :disabled="busy || !loaded" @click="copy">
@@ -60,7 +60,12 @@
           协作成员 <span>{{ members.length }}</span>
         </h3>
         <div class="list">
-          <div class="member" v-for="member in members" :key="member.userId">
+          <div
+            class="member"
+            v-for="member in members"
+            :key="member.userId"
+            :class="{ targeted: member.userId === target }"
+          >
             <span class="badge" aria-hidden="true">{{ Array.from(member.name || '用')[0] }}</span>
             <div class="name">
               <strong>{{ member.name || '用户' }}</strong><small
@@ -96,7 +101,7 @@
   </Teleport>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Copy, Link2, X } from '@lucide/vue'
 import request from '@/utils/request'
@@ -107,6 +112,7 @@ const router = useRouter()
 const url = '/collab/' + encodeURIComponent(props.session)
 const panel = ref<HTMLDialogElement>()
 const members = ref<Member[]>([])
+const target = ref<string>()
 const token = ref(''),
   invitee = ref(''),
   newRole = ref('VIEWER')
@@ -133,6 +139,7 @@ function notify(text: string, error = false) {
 function stop() {
   window.clearInterval(timer)
   generation++
+  target.value = undefined
   members.value = []
   token.value = invitee.value = ''
   loaded.value = manual.value = busy.value = false
@@ -150,8 +157,17 @@ async function refresh(current: number) {
     if (token.value !== (access.data.token || '')) manual.value = false
     token.value = access.data.token || ''
     members.value = list.data
+    const focusTarget = !loaded.value && target.value
     loaded.value = true
     if (failed.value) notify('')
+    if (focusTarget) {
+      await nextTick()
+      if (generation !== current || !panel.value?.open) return
+      const field = panel.value.querySelector<HTMLSelectElement>('.targeted select')
+      if (!field) return notify('该成员已不在当前协作列表中')
+      field.scrollIntoView({ block: 'nearest' })
+      field.focus({ preventScroll: true })
+    }
   } catch (e: any) {
     if (generation !== current) return
     loaded.value = false
@@ -159,7 +175,8 @@ async function refresh(current: number) {
     notify(e.message, true)
   }
 }
-function open() {
+function open(user?: string) {
+  target.value = user
   panel.value?.showModal()
   scheduleRefresh()
 }
@@ -369,6 +386,10 @@ form button {
 .member {
   padding: 10px 0;
   border-top: 1px solid var(--ej-hairline);
+}
+.member.targeted {
+  background: var(--ej-accent-soft);
+  border-radius: 12px;
 }
 .member:first-child .badge {
   background: var(--studio-lime);

@@ -21,9 +21,11 @@ public class DraftSocketConfig implements WebSocketConfigurer {
     private final String[] origins;
     public DraftSocketConfig(JdbcTemplate db, PlatformTransactionManager manager, ChatHandshakeInterceptor auth,
             @Value("${easyjob.collab.engine-port:3197}") int port,
+            @Value("${easyjob.collab.pilot-users:}") String pilotUsers,
+            @Value("${easyjob.collab.room-guests:}") String roomGuests,
             @Value("${COLLAB_ENGINE_SECRET}") String secret,
             @Value("${easyjob.websocket.allowed-origins:http://127.0.0.1:3000}") String[] origins) {
-        store=new DraftCollabStore(db,new TransactionTemplate(manager),port,secret);
+        store=new DraftCollabStore(db,new TransactionTemplate(manager),port,secret,new DraftPilot(pilotUsers,roomGuests));
         socket=new DraftSocket(store);
         this.auth=auth;
         this.origins=origins;
