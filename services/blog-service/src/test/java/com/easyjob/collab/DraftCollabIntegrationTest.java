@@ -70,7 +70,7 @@ class DraftCollabIntegrationTest {
         int port=Integer.parseInt(System.getenv("TEST_MYSQL_PORT"));
         var ds=new DriverManagerDataSource("jdbc:mysql://127.0.0.1:"+port+"/collab_test?allowPublicKeyRetrieval=true&useSSL=false","pilot",System.getenv("TEST_MYSQL_PASSWORD"));
         var db=new JdbcTemplate(ds);
-        String ddl=Files.readString(Path.of("services/python-agent/migrations/072_article_collaboration.sql"));
+        String ddl=Files.readString(Path.of("services/python-agent/migrations/076_article_collaboration.sql"));
         for(String stmt:ddl.split(";"))if(!stmt.isBlank())db.execute(stmt);
         var json=new ObjectMapper();
         db.execute("CREATE TABLE user_info(user_id BIGINT PRIMARY KEY,status INT,nick_name VARCHAR(30))");
@@ -81,9 +81,9 @@ class DraftCollabIntegrationTest {
                 author_id BIGINT,state INT,deleted INT,is_current INT,lock_version BIGINT,payload JSON,
                 content_hash CHAR(64),updated_at DATETIME(3))
                 """);
-        String binding=Files.readString(Path.of("services/python-agent/migrations/073_bind_collab_draft.sql"));
+        String binding=Files.readString(Path.of("services/python-agent/migrations/077_bind_collab_draft.sql"));
         for(String stmt:binding.split(";"))if(!stmt.isBlank())db.execute(stmt);
-        String sharing=Files.readString(Path.of("services/python-agent/migrations/074_collab_link_access.sql"));
+        String sharing=Files.readString(Path.of("services/python-agent/migrations/078_collab_link_access.sql"));
         for(String stmt:sharing.split(";"))if(!stmt.isBlank())db.execute(stmt);
         String payload=json.writeValueAsString(Map.of("title","原始标题","tagNames",List.of("测试"),
                 "categoryId","91","contentType",1,"content","<p>原始内容</p>"));
