@@ -8,7 +8,13 @@
       <div class="search-header">
         <h1>搜索结果</h1>
         <p class="search-info" v-if="submittedKeyword">
-          关键词 "<span class="highlight">{{ submittedKeyword }}</span>"<template v-if="!loading && !searchError"> 共找到 <span class="highlight">{{ total }}</span> {{ currentTab === 'article' ? '篇文章' : '位用户' }}</template>
+          关键词 "<span class="highlight">{{ submittedKeyword }}</span>"<template v-if="!loading && !searchError">
+            <template v-if="currentTab === 'video'">
+              <template v-if="videoTotal !== null"> 共找到 <span class="highlight">{{ videoTotal }}</span> 个视频</template>
+              <template v-else> 当前页找到 <span class="highlight">{{ results.length }}</span> 个视频</template>
+            </template>
+            <template v-else> 共找到 <span class="highlight">{{ total }}</span> {{ currentTab === 'article' ? '篇文章' : '位用户' }}</template>
+          </template>
         </p>
       </div>
 
@@ -34,6 +40,14 @@
             <AppSelectOption value="2">最多评论</AppSelectOption>
           </AppSelect>
         </div>
+        <div v-else-if="currentTab === 'video'" class="sort-options">
+          <span>排序：</span>
+          <AppSelect aria-label="视频排序" v-model="videoSort" @change="changeVideoSort">
+            <AppSelectOption value="relevance">相关度</AppSelectOption>
+            <AppSelectOption value="latest">最新发布</AppSelectOption>
+            <AppSelectOption value="popular">最多播放</AppSelectOption>
+          </AppSelect>
+        </div>
       </div>
 
       <!-- 搜索结果 -->
@@ -42,7 +56,7 @@
 
       <div v-else-if="results.length === 0 && !loading" class="empty-state">
         <div class="empty-icon">🔍</div>
-        <p>{{ submittedKeyword ? (currentTab === 'article' ? '未找到相关文章' : '未找到相关用户') : '输入关键词开始搜索' }}</p>
+        <p>{{ submittedKeyword ? (currentTab === 'article' ? '未找到相关文章' : currentTab === 'video' ? '未找到相关视频' : '未找到相关用户') : '输入关键词开始搜索' }}</p>
         <p v-if="submittedKeyword" class="empty-tip">换个关键词试试吧</p>
       </div>
 
@@ -95,6 +109,17 @@
           </div>
         </template>
 
+        <!-- 视频结果 -->
+        <div v-if="currentTab === 'video'" class="video-search-grid">
+          <VideoFeedCard
+            v-for="item in results"
+            :key="item.id"
+            :video="item"
+            :author-name="videoAuthorNames[item.authorId]"
+            :to="videoResultRoute(item)"
+          />
+        </div>
+
         <!-- 用户结果 -->
         <template v-if="currentTab === 'user'">
           <div 
@@ -118,7 +143,24 @@
       </div>
 
       <!-- 分页 -->
-      <div v-if="totalPages > 1" class="pagination">
+      <div v-if="currentTab === 'video' && (currentPage > 1 || videoMore)" class="pagination">
+        <button
+          class="page-btn"
+          :disabled="currentPage === 1"
+          @click="changePage(currentPage - 1)"
+        >
+          上一页
+        </button>
+        <span class="page-info">第 {{ currentPage }} 页</span>
+        <button
+          class="page-btn"
+          :disabled="!videoMore"
+          @click="changePage(currentPage + 1)"
+        >
+          下一页
+        </button>
+      </div>
+      <div v-else-if="currentTab !== 'video' && totalPages > 1" class="pagination">
         <button 
           class="page-btn" 
           :disabled="currentPage === 1"
@@ -153,6 +195,8 @@ import request from '../utils/request'
 import { localCalendarDate } from '@/utils/displayDate'
 import { articleCoverUrl, getThumbUrl } from '../utils/image'
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
+import VideoFeedCard from '@/components/VideoFeedCard.vue'
+import type { ChannelVideo, VideoPage } from '@/utils/videoChannel'
 
 const route = useRoute()
 const router = useRouter()
@@ -168,13 +212,45 @@ const currentPage = ref(1)
 const pageSize = ref(10)
 const currentTab = ref('article')
 const sortBy = ref('')  // 空字符串表示相关度排序
+const videoSort = ref<'relevance' | 'latest' | 'popular'>('relevance')
+const videoMore = ref(false)
+const videoTotal = ref<number | null>(null)
+const videoAuthorNames = ref<Record<string, string>>({})
 
 const tabs = [
   { label: '文章', value: 'article' },
+  { label: '视频', value: 'video' },
   { label: '用户', value: 'user' }
 ]
 
 const totalPages = computed(() => Math.ceil(total.value / pageSize.value))
+
+function videoResultRoute(item: ChannelVideo) {
+  const query =
+    item.matchStartSec != null && Number.isFinite(item.matchStartSec) && item.matchStartSec >= 0
+      ? { t: String(item.matchStartSec) }
+      : undefined
+  return { name: 'VideoDetail', params: { id: item.id }, query }
+}
+
+async function loadVideoAuthors(videos: ChannelVideo[], ticket: ReturnType<typeof requests.begin>) {
+  const ids = [...new Set(videos.map((v) => v.authorId).filter(Boolean))].join(',')
+  if (!ids) return
+  try {
+    const res = await request.get<Record<string, string>>('/user/space/names', {
+      params: { ids },
+      signal: ticket.signal
+    })
+    if (ticket.isCurrent()) videoAuthorNames.value = res.data || {}
+  } catch {
+    // Author names are optional.
+  }
+}
+
+function changeVideoSort() {
+  currentPage.value = 1
+  void doSearch()
+}
 
 // 搜索
 async function doSearch() {
@@ -182,10 +258,32 @@ async function doSearch() {
   searchError.value = ''
   results.value = []
   total.value = 0
+  videoMore.value = false
+  videoTotal.value = null
+  videoAuthorNames.value = {}
   if (!submittedKeyword.value) { loading.value = false; return }
   loading.value = true
 
   try {
+    if (currentTab.value === 'video') {
+      const res = await request.get<VideoPage>('/media/videos', {
+        params: { q: submittedKeyword.value, page: currentPage.value, sort: videoSort.value },
+        signal: ticket.signal
+      })
+      if (!ticket.isCurrent()) return
+      if (res.code === 200 && res.data) {
+        const items = res.data.items || []
+        results.value = items
+        videoTotal.value = typeof res.data.total === 'number' ? res.data.total : null
+        total.value = videoTotal.value ?? items.length
+        videoMore.value = Boolean(res.data.more)
+        void loadVideoAuthors(items, ticket)
+      } else {
+        throw new Error('搜索结果暂时不可用，请重新加载')
+      }
+      return
+    }
+
     const params: any = {
       keyword: submittedKeyword.value,
       pageNo: currentPage.value,
@@ -285,7 +383,7 @@ function formatDate(dateStr: string): string {
 
 // 监听路由变化
 watch(() => [route.query.keyword, route.query.type], ([newKeyword, type]) => {
-    currentTab.value = type === 'user' ? 'user' : 'article'
+    currentTab.value = type === 'user' ? 'user' : type === 'video' ? 'video' : 'article'
     keyword.value = String(newKeyword || '').trim()
     submittedKeyword.value = keyword.value
     currentPage.value = 1
@@ -903,6 +1001,25 @@ onUnmounted(() => {
 
   .article-meta {
     font-size: 11px;
+  }
+}
+
+.video-search-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 24px 16px;
+}
+
+@media (max-width: 1080px) {
+  .video-search-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .video-search-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 10px;
   }
 }
 </style>

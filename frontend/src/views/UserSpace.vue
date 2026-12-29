@@ -30,6 +30,10 @@
               <span class="stat-value">{{ userInfo.articleCount || 0 }}</span>
               <span class="stat-label">文章</span>
             </div>
+            <div v-if="videoTotal !== null" class="stat-item" @click="switchTab('video')">
+              <span class="stat-value">{{ videoTotal }}</span>
+              <span class="stat-label">视频</span>
+            </div>
           </div>
         </div>
         <div class="header-actions">
@@ -67,6 +71,16 @@
             文章
             <span class="tab-badge">{{ userInfo.articleCount || 0 }}</span>
           </div>
+          <div
+            :class="['tab-item', { active: currentTab === 'video' }]"
+            @click="switchTab('video')"
+          >
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
+              <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/>
+            </svg>
+            视频
+            <span v-if="videoTotal !== null" class="tab-badge">{{ videoTotal }}</span>
+          </div>
           <div 
             :class="['tab-item', { active: currentTab === 'collect' }]"
             @click="switchTab('collect')"
@@ -91,7 +105,7 @@
         <!-- 过滤器 -->
         <div class="filter-bar">
           <button 
-            v-for="filter in filters" 
+            v-for="filter in activeFilters"
             :key="filter.value"
             :class="['filter-btn', { active: currentOrder === filter.value }]"
             @click="changeOrder(filter.value)"
@@ -100,24 +114,33 @@
           </button>
         </div>
 
-        <!-- 文章列表 -->
+        <!-- 内容列表 -->
         <ContentState v-if="loading" kind="loading" title="正在加载内容" />
         <ContentState v-else-if="tabNeedsLogin" kind="empty" title="登录后查看收藏和点赞" description="收藏和点赞列表只对登录用户开放。">
           <button type="button" class="content-state-retry" @click="openAuthDialog()">登录</button>
         </ContentState>
         <ContentState v-else-if="articleError" kind="error" title="内容暂时无法加载" :description="articleError" @retry="fetchArticles()" />
+        <template v-else-if="currentTab === 'video'">
+          <ContentState v-if="videos.length === 0" kind="empty" title="暂无公开视频" />
+          <div v-else class="video-space-grid">
+            <VideoFeedCard
+              v-for="video in videos"
+              :key="video.id"
+              :video="video"
+              :author-name="userInfo.nickName"
+              :to="{ name: 'VideoDetail', params: { id: video.id } }"
+            />
+          </div>
+        </template>
         <ContentState v-else-if="articles.length === 0" kind="empty" title="暂无内容" />
         <div v-else class="article-grid">
           <div 
-            v-for="(article, articleIndex) in articles"
+            v-for="article in articles"
             :key="article.articleId"
             class="article-card"
             tabindex="0"
             role="link"
             :aria-label="stripHtmlTags(article.title)"
-            @pointermove="moveCard"
-            @pointerleave="resetCard"
-            @pointercancel="resetCard"
             @keydown.enter="viewArticle(article.articleId)"
             @click="viewArticle(article.articleId)"
           >
@@ -133,22 +156,56 @@
                 @error="handleCoverError($event, article.coverImage)"
               >
               <CoverPlaceholder v-else class="no-cover-placeholder" :title="stripHtmlTags(article.title)" />
+              <div class="cover-mask">
+                <div class="cover-metrics">
+                  <span class="cover-metric">
+                    <svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                      <path d="M2 9s2.7-4.5 7-4.5S16 9 16 9s-2.7 4.5-7 4.5S2 9 2 9Z" />
+                      <circle cx="9" cy="9" r="2" />
+                    </svg>
+                    {{ article.viewCount || 0 }}
+                  </span>
+                  <span class="cover-metric">
+                    <svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                      <path d="M6.5 8.5V15H4a1 1 0 0 1-1-1V9.5a1 1 0 0 1 1-1h2.5Zm0 0 2.4-5a1.5 1.5 0 0 1 2.8.8l-.6 3.2h3.1a1.5 1.5 0 0 1 1.4 1.9l-1.2 4.5a1.5 1.5 0 0 1-1.4 1.1H6.5" />
+                    </svg>
+                    {{ article.likeCount || 0 }}
+                  </span>
+                </div>
+                <span v-if="article.requiredLevel > 0" class="reading-level-badge">L{{ article.requiredLevel }}</span>
+              </div>
             </div>
             <div class="article-info">
-              <div class="space-card-index"><span class="space-card-kicker"><span class="card-dot" aria-hidden="true"></span>{{ String(articleIndex + 1).padStart(2, '0') }}</span><span aria-hidden="true"><SpaceIcon :pack="iconPack" name="link">↗</SpaceIcon></span></div>
               <div class="article-title">{{ article.title }}</div>
               <div class="article-meta">
-                <span v-if="article.requiredLevel > 0" class="reading-level-badge">L{{ article.requiredLevel }} 阅读</span>
-                <span>{{ article.viewCount || 0 }} 观看</span>
-                <span>{{ article.likeCount || 0 }} 点赞</span>
-                <span>{{ article.collectCount || 0 }} 收藏</span>
+                <span class="article-meta-stats">
+                  <span>{{ article.collectCount || 0 }} 收藏</span>
+                </span>
+                <span class="space-card-index" aria-hidden="true"><SpaceIcon :pack="iconPack" name="link">↗</SpaceIcon></span>
               </div>
             </div>
           </div>
         </div>
 
         <!-- 分页 -->
-        <div v-if="!loading && !articleError && articles.length > 0" class="pagination">
+        <div v-if="!loading && !articleError && currentTab === 'video' && (currentPage > 1 || videoMore)" class="pagination">
+          <button
+            class="page-btn"
+            :disabled="currentPage === 1"
+            @click="changePage(currentPage - 1)"
+          >
+            上一页
+          </button>
+          <span class="page-info">第 {{ currentPage }} 页</span>
+          <button
+            class="page-btn"
+            :disabled="!videoMore"
+            @click="changePage(currentPage + 1)"
+          >
+            下一页
+          </button>
+        </div>
+        <div v-else-if="!loading && !articleError && currentTab !== 'video' && articles.length > 0" class="pagination">
           <button 
             class="page-btn" 
             :disabled="currentPage === 1"
@@ -265,10 +322,11 @@ import ReadingProgress from '@/components/ReadingProgress.vue'
 import SpaceBanner from '@/components/SpaceBanner.vue'
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
 import SpaceIcon from '@/components/SpaceIcon.vue'
+import VideoFeedCard from '@/components/VideoFeedCard.vue'
+import type { ChannelVideo, VideoPage } from '@/utils/videoChannel'
 import { avatarPendantSlot, pendantImage, spaceIconsSlot } from '@/utils/spaceSkins'
 import { localCalendarDate } from '@/utils/displayDate'
 import { articleCoverUrl, getThumbUrl } from '../utils/image'
-import { updateCardTilt, resetCardTilt } from '../utils/cardMotion'
 import { eventBus, EVENT_AUTH_EXPIRED, EVENT_AUTH_CHANGED } from '../utils/eventBus'
 
 const route = useRoute()
@@ -279,6 +337,10 @@ const userInfo = ref<any>({})
 const pendantUrl = computed(() => pendantImage(userInfo.value.equippedArtworks?.[avatarPendantSlot]))
 const iconPack = computed(() => userInfo.value.equippedArtworks?.[spaceIconsSlot])
 const articles = ref<any[]>([])
+const videos = ref<ChannelVideo[]>([])
+const videoMore = ref(false)
+const videoTotal = ref<number | null>(null)
+const videoCountRequests = latestRequest()
 const loading = ref(false)
 const profileLoading = ref(false)
 const profileError = ref('')
@@ -293,18 +355,22 @@ const totalPages = ref(0)
 const isFollowing = ref(false)
 const initialized = ref(false)
 
-function moveCard(event: PointerEvent) { updateCardTilt(event.currentTarget as HTMLElement, event) }
-function resetCard(event: PointerEvent) { resetCardTilt(event.currentTarget as HTMLElement) }
-
 const filters = [
   { label: '最新发布', value: 'latest' },
   { label: '最多观看', value: 'hottest' },
   { label: '最多点赞', value: 'like' },
   { label: '最多收藏', value: 'collect' }
 ]
+const videoFilters = [
+  { label: '最新发布', value: 'latest' },
+  { label: '最多播放', value: 'popular' }
+]
+const activeFilters = computed(() => (currentTab.value === 'video' ? videoFilters : filters))
 
-// 收藏、点赞列表需要登录：匿名访客看到登录提示，而不是请求失败
-const tabNeedsLogin = computed(() => !accountUserId.value && currentTab.value !== 'article')
+// 收藏、点赞列表需要登录：匿名访客看到登录提示，而不是请求失败；文章与公开视频允许访客查看
+const tabNeedsLogin = computed(
+  () => !accountUserId.value && currentTab.value !== 'article' && currentTab.value !== 'video',
+)
 
 // 判断是否是自己的空间
 const isOwner = computed(() => {
@@ -359,7 +425,25 @@ async function fetchFollowStatus() {
   }
 }
 
-// 获取文章列表
+async function fetchUserVideoCount() {
+  const ticket = videoCountRequests.begin()
+  videoTotal.value = null
+  if (!userId.value) return
+  try {
+    const res = await request.get<VideoPage>('/media/videos', {
+      params: { authorId: userId.value, page: 1, sort: 'latest' },
+      signal: ticket.signal,
+    })
+    if (!ticket.isCurrent()) return
+    if (res.code === 200 && res.data && typeof res.data.total === 'number') {
+      videoTotal.value = res.data.total
+    }
+  } catch {
+    // Video count badge is optional.
+  }
+}
+
+// 获取文章或视频列表
 async function fetchArticles(reset = false) {
   const ticket = articleRequests.begin()
   if (reset) {
@@ -369,6 +453,8 @@ async function fetchArticles(reset = false) {
   articleError.value = ''
   if (tabNeedsLogin.value) {
     articles.value = []
+    videos.value = []
+    videoMore.value = false
     totalPages.value = 0
     loading.value = false
     initialized.value = true
@@ -378,6 +464,28 @@ async function fetchArticles(reset = false) {
   
   try {
     if (!userId.value) throw new Error('请先登录或选择要查看的用户')
+    if (currentTab.value === 'video') {
+      const res = await request.get<VideoPage>('/media/videos', {
+        params: {
+          authorId: userId.value,
+          page: currentPage.value,
+          sort: currentOrder.value === 'popular' ? 'popular' : 'latest',
+        },
+        signal: ticket.signal,
+      })
+      if (!ticket.isCurrent()) return
+      if (res.code === 200 && res.data) {
+        videos.value = Array.isArray(res.data.items) ? res.data.items : []
+        videoMore.value = Boolean(res.data.more)
+        if (typeof res.data.total === 'number') {
+          videoTotal.value = res.data.total
+        }
+      } else {
+        throw new Error('视频列表暂时不可用，请重新加载')
+      }
+      return
+    }
+
     let url = ''
     if (currentTab.value === 'article') {
       url = `/article/user/${userId.value}?page=${currentPage.value}&size=12&order=${currentOrder.value}`
@@ -504,6 +612,7 @@ watch(() => route.params.id, (newId, oldId) => {
   if (newId !== oldId && route.name === 'UserSpace') {
     fetchUserInfo()
     fetchFollowStatus()
+    fetchUserVideoCount()
     fetchArticles(true)
   }
 })
@@ -522,6 +631,7 @@ function accountChanged() {
   userInfo.value = {}
   fetchUserInfo()
   fetchFollowStatus()
+  fetchUserVideoCount()
   fetchArticles(true)
 }
 
@@ -530,6 +640,7 @@ onMounted(() => {
   eventBus.on(EVENT_AUTH_EXPIRED, handleAuthExpired)
   fetchUserInfo()
   fetchFollowStatus()
+  fetchUserVideoCount()
   fetchArticles(true)
 })
 
@@ -537,474 +648,335 @@ onUnmounted(() => {
   eventBus.off(EVENT_AUTH_CHANGED, accountChanged)
   articleRequests.cancel()
   profileRequests.cancel()
+  videoCountRequests.cancel()
   eventBus.off(EVENT_AUTH_EXPIRED, handleAuthExpired)
 })
 </script>
 
 <style scoped>
 .user-space-page {
-  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  --space-accent: #00aeec;
+  --space-accent-hover: #18b8f2;
+  --space-accent-soft: rgba(0, 174, 236, 0.11);
+  font-family: var(--ej-font);
   min-height: 100vh;
   position: relative;
   overflow-x: hidden;
+  padding-bottom: 64px;
 }
 
 .user-space-page::before {
   content: '';
   position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   background: var(--ej-canvas);
   z-index: -2;
 }
 
-/* 导航栏 */
-.navbar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 70px;
-  background: color-mix(in srgb, var(--ej-surface) 10%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border-bottom: 1px solid color-mix(in srgb, var(--ej-hairline) 20%, transparent);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0 50px;
-  z-index: 1000;
-}
-
-.logo {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 28px;
-  font-weight: bold;
-  color: var(--ej-accent);
-  cursor: pointer;
-}
-
-.logo-icon {
-  width: 32px;
-  height: 32px;
-  flex-shrink: 0;
-}
-
-.logo-text {
-  display: inline;
-}
-
-/* 搜索框 */
-.search-box {
-  flex: 1;
-  max-width: 400px;
-  margin: 0 40px;
-  position: relative;
-}
-
-.search-box input {
-  width: 100%;
-  height: 40px;
-  padding: 0 45px 0 18px;
-  border: 1px solid var(--ej-line);
-  border-radius: 20px;
-  font-size: 14px;
-  outline: none;
-  transition: all 0.3s;
-  background: var(--ej-surface);
-  color: var(--ej-ink);
-}
-
-.search-box input::placeholder {
-  color: var(--ej-muted);
-}
-
-/* 隐藏原生搜索清除按钮 */
-.search-box input[type="search"]::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  display: none;
-}
-
-.search-box input:focus {
-  border-color: var(--ej-accent);
-  background: var(--ej-surface);
-}
-
-.search-btn {
-  position: absolute;
-  right: 5px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 32px;
-  height: 32px;
-  background: var(--ej-accent);
-  border: none;
-  border-radius: 50%;
-  color: var(--ej-surface);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.3s;
-}
-
-.search-btn:hover {
-  background: var(--ej-ink);
-}
-
-.nav-right {
-  display: flex;
-  gap: 15px;
-  align-items: center;
-}
-
-.nav-btn {
-  background: transparent;
-  color: var(--ej-muted);
-  border: none;
-  padding: 10px 20px;
-  border-radius: 20px;
-  cursor: pointer;
-  font-size: 14px;
-  transition: all 0.3s;
-}
-
-.nav-btn:hover {
-  background: var(--ej-canvas);
-  transform: translateY(-2px);
-}
-
-.nav-btn.primary {
-  background: var(--ej-accent);
-  color: var(--ej-surface);
-  font-weight: 600;
-}
-
-.nav-btn.primary:hover {
-  box-shadow: 0 4px 12px rgba(79, 172, 254, 0.4);
-}
-
-.nav-btn.logout {
-  background: rgba(244, 67, 54, 0.2);
-  color: #ff6b6b;
-}
-
-.nav-btn.logout:hover {
-  background: rgba(244, 67, 54, 0.3);
-}
-
-/* 用户头部 */
+/* 用户头部名片（保持 SpaceBanner 与 SpaceAvatar 挂件溢出可见） */
 .space-header {
-  margin-top: 70px;
-  height: 280px;
-  background: var(--ej-canvas);
-  border-bottom: 1px solid color-mix(in srgb, var(--ej-ink) 5%, transparent);
+  margin-top: calc(var(--ej-header-height, 72px) + 22px);
+  padding: 0 24px;
   position: relative;
-  overflow: hidden;
-}
-
-/* 装饰圆圈 */
-.space-header::before {
-  content: '';
-  position: absolute;
-  top: -80px;
-  right: -80px;
-  width: 300px;
-  height: 300px;
-  background: radial-gradient(circle, rgba(79, 172, 254, 0.2) 0%, transparent 70%);
-  border-radius: 50%;
-  pointer-events: none;
-}
-
-.space-header::after {
-  content: '';
-  position: absolute;
-  bottom: -100px;
-  left: -50px;
-  width: 250px;
-  height: 250px;
-  background: radial-gradient(circle, rgba(17, 17, 15, 0.15) 0%, transparent 70%);
-  border-radius: 50%;
-  pointer-events: none;
+  overflow: visible;
 }
 
 .header-content {
-  max-width: 1200px;
+  max-width: 1240px;
   margin: 0 auto;
-  padding: 40px 20px;
+  padding: 18px 28px 22px;
   display: flex;
-  align-items: flex-end;
-  height: 100%;
+  align-items: flex-start;
+  gap: 20px;
+  overflow: visible;
 }
 
 .user-avatar {
-  width: 120px;
-  height: 120px;
+  width: 112px;
+  height: 112px;
   border-radius: 50%;
-  border: 4px solid var(--ej-hairline);
-  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  border: 3px solid var(--ej-surface);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
   object-fit: cover;
+  flex-shrink: 0;
 }
 
 .user-info {
-  margin-left: 30px;
   flex: 1;
+  min-width: 0;
   color: var(--ej-ink);
+  padding-top: 2px;
+}
+
+.space-kicker {
+  display: none;
 }
 
 .username {
-  font-size: 28px;
-  font-weight: bold;
-  margin-bottom: 10px;
+  font-size: 22px;
+  font-weight: 700;
+  margin-bottom: 6px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
+  line-height: 1.3;
 }
 
 .user-badge {
-  display: inline-block;
-  background: color-mix(in srgb, var(--ej-ink) 80%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ej-ink) 90%, transparent);
-  color: var(--ej-surface);
-  padding: 3px 12px;
-  border-radius: 3px;
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  background: var(--ej-soft);
+  color: var(--ej-body);
+  border: 0;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
   font-weight: 500;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 .user-badge.admin {
-  background: #FF3B3F;
-  border-color: transparent; color: var(--ej-on-color);
+  background: rgba(251, 114, 153, 0.14);
+  color: #fb7299;
 }
 
 .user-intro {
-  font-size: 14px;
-  opacity: 0.9;
-  margin-bottom: 15px;
+  font-size: 13.5px;
+  color: var(--ej-muted);
+  margin-bottom: 12px;
+  line-height: 1.5;
 }
 
 .user-stats {
   display: flex;
-  gap: 30px;
-  font-size: 14px;
+  align-items: center;
+  gap: 24px;
+  font-size: 13px;
 }
 
 .stat-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
   cursor: pointer;
-  transition: all 0.3s;
+  transition: color 150ms ease;
 }
 
-.stat-item:hover {
-  transform: scale(1.05);
+.stat-item:hover .stat-value,
+.stat-item:hover .stat-label {
+  color: var(--space-accent);
 }
 
 .stat-value {
-  font-size: 20px;
-  font-weight: bold;
+  font-size: 16px;
+  font-weight: 700;
   color: var(--ej-ink);
+  font-variant-numeric: tabular-nums;
 }
 
 .stat-label {
-  opacity: 0.8;
+  font-size: 12.5px;
+  color: var(--ej-muted);
 }
 
 .header-actions {
   display: flex;
-  gap: 12px;
-  align-items: flex-end;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  align-self: flex-end;
 }
 
 .action-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 10px 24px;
-  border: 1px solid var(--ej-line);
+  gap: 5px;
+  height: 32px;
+  padding: 0 15px;
+  border: 1px solid var(--ej-hairline);
   background: var(--ej-surface);
-  color: var(--ej-muted);
-  border-radius: 20px;
+  color: var(--ej-body);
+  border-radius: 6px;
   cursor: pointer;
-  font-size: 14px;
+  font: inherit;
+  font-size: 13px;
   font-weight: 500;
   text-decoration: none;
-  transition: all 0.3s;
+  white-space: nowrap;
+  transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
 }
 
-.action-btn:hover {
-  border-color: var(--ej-accent);
-  color: var(--ej-accent);
-  transform: translateY(-2px);
-}
-
-.action-btn.primary {
-  background: var(--ej-accent);
-  border-color: var(--ej-accent);
-  color: var(--ej-surface);
-}
-
-.action-btn.primary:hover {
-  background: var(--ej-ink);
-  color: var(--ej-surface);
-}
-
-.action-btn.chat-btn {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.action-btn:hover:not(:disabled) {
+  border-color: var(--space-accent);
+  color: var(--space-accent);
+  background: var(--space-accent-soft);
 }
 
 .action-btn.chat-btn svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
-.action-btn.chat-btn:hover {
-  background: var(--ej-accent);
-  color: var(--ej-surface);
-  border-color: var(--ej-accent);
-}
-
-/* 主内容 */
+/* 主内容区 */
 .main-content {
-  max-width: 1200px;
-  margin: 30px auto;
-  padding: 0 20px;
+  max-width: 1240px;
+  margin: 20px auto 0;
+  padding: 0 24px;
   display: flex;
-  gap: 20px;
+  gap: 24px;
+  align-items: flex-start;
 }
 
 .content-left {
   flex: 1;
+  min-width: 0;
 }
 
 .content-right {
-  width: 320px;
+  width: 300px;
+  flex-shrink: 0;
 }
 
-/* 标签页 */
+/* B 站式清爽下划线标签页 */
 .tabs {
-  background: var(--ej-surface);
-  border: 1px solid var(--ej-hairline);
-  border-radius: 15px;
-  padding: 0 20px;
-  margin-bottom: 20px;
-  box-shadow: 0 2px 10px rgba(0,0,0,0.05);
   display: flex;
-  gap: 40px;
+  align-items: center;
+  gap: 26px;
+  border-bottom: 1px solid var(--ej-hairline);
+  margin-bottom: 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .tab-item {
   --space-icon-size: 24px;
-  padding: 18px 0;
-  color: var(--ej-muted);
+  padding: 12px 2px;
+  color: var(--ej-body);
   font-size: 15px;
+  font-weight: 500;
   cursor: pointer;
   position: relative;
-  transition: all 0.3s;
-  border-bottom: 3px solid transparent;
-  display: flex;
+  border-bottom: 2.5px solid transparent;
+  margin-bottom: -1px;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color 150ms ease, border-color 150ms ease;
 }
 
 .tab-item svg {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   fill: currentColor;
 }
 
-.space-card-index { --space-icon-size: 30px; }
-.space-card-index :deep(.space-icon) { display: block; }
-
 .tab-item:hover {
-  color: var(--ej-accent);
+  color: var(--space-accent);
 }
 
 .tab-item.active {
-  color: var(--ej-accent);
-  border-bottom-color: var(--ej-accent);
-  font-weight: 500;
+  color: var(--space-accent);
+  border-bottom-color: var(--space-accent);
+  font-weight: 600;
 }
 
 .tab-badge {
-  margin-left: 6px;
   color: var(--ej-muted);
-  font-size: 13px;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
-/* 过滤器 */
+.tab-item.active .tab-badge {
+  color: var(--space-accent);
+}
+
+/* 轻柔筛选胶囊 */
 .filter-bar {
-  background: var(--ej-surface);
-  border: 1px solid var(--ej-hairline);
-  border-radius: 15px;
-  padding: 15px 20px;
-  margin-bottom: 20px;
-  box-shadow: 0 2px 10px rgba(0,0,0,0.05);
   display: flex;
-  gap: 15px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
 }
 
 .filter-btn {
-  padding: 8px 20px;
-  border: 1px solid var(--ej-hairline);
-  background: var(--ej-canvas);
-  color: var(--ej-muted);
-  border-radius: 20px;
+  padding: 5px 14px;
+  border: 0;
+  background: var(--ej-soft);
+  color: var(--ej-body);
+  border-radius: 6px;
   cursor: pointer;
-  font-size: 14px;
-  transition: all 0.3s;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background 150ms ease, color 150ms ease;
 }
 
 .filter-btn:hover {
-  background: var(--ej-canvas);
-  transform: translateY(-2px);
+  color: var(--space-accent);
 }
 
 .filter-btn.active {
-  background: var(--ej-accent);
-  color: var(--ej-surface);
-  border-color: var(--ej-accent);
+  background: var(--space-accent-soft);
+  color: var(--space-accent);
+  font-weight: 600;
 }
 
-/* 文章列表 */
-.article-grid {
+/* 清爽无框内容流网格（文章与视频统一 16:9） */
+.article-grid,
+.video-space-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px 16px;
 }
 
 .article-card {
-  background: var(--ej-canvas);
-  border: 1px solid color-mix(in srgb, var(--ej-ink) 10%, transparent);
-  border-radius: 15px;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
   cursor: pointer;
-  transition: all 0.3s;
-  box-shadow: 0 4px 15px rgba(0,0,0,0.08);
+  min-width: 0;
+  outline: none;
 }
 
-.article-card:hover {
-  transform: translateY(-5px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+.article-card:focus-visible .cover-wrapper {
+  outline: 2px solid var(--space-accent);
+  outline-offset: 2px;
+}
+
+.article-card .cover-wrapper {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--ej-soft);
+  border: 1px solid color-mix(in srgb, var(--ej-ink) 7%, transparent);
 }
 
 .article-cover {
   width: 100%;
-  height: 160px;
+  height: 100%;
   object-fit: cover;
   display: block;
-  transition: opacity 0.3s ease-in-out;
+  transition: opacity 280ms ease, transform 280ms ease;
 }
 
-/* 懒加载状态样式 */
+.article-card:hover .article-cover {
+  transform: scale(1.04);
+}
+
 .article-cover.lazy-loading {
   opacity: 0;
 }
@@ -1017,41 +989,119 @@ onUnmounted(() => {
   opacity: 0.5;
 }
 
-/* 无封面占位见 components/CoverPlaceholder.vue */
 .no-cover-placeholder {
-  height: 160px;
+  width: 100%;
+  height: 100%;
+  --cover-glyph-size: 68px;
+  padding: 0;
 }
 
-/* 封面区域容器 */
-.article-card .cover-wrapper {
-  width: 100%;
-  height: 160px;
-  background: var(--ej-canvas);
-  overflow: hidden;
-  position: relative;
+.cover-mask {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 38px;
+  padding: 0 8px 6px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 6px;
+  background: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.68) 100%);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.cover-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cover-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.reading-level-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
 }
 
 .article-info {
-  padding: 15px;
+  padding: 9px 1px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
 }
 
 .article-title {
-  font-size: 16px;
-  font-weight: 600;
+  font-size: 14.5px;
+  font-weight: 550;
   color: var(--ej-ink);
-  margin-bottom: 10px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  line-height: 1.4;
+  line-height: 1.45;
+  height: calc(14.5px * 1.45 * 2);
+  transition: color 150ms ease;
+}
+
+.article-card:hover .article-title {
+  color: var(--space-accent);
 }
 
 .article-meta {
   display: flex;
-  gap: 15px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 12px;
   color: var(--ej-muted);
+  min-height: 20px;
+}
+
+.article-meta-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 保留 SpaceIcon name="link" 装饰位尺寸（30px） */
+.space-card-index {
+  --space-icon-size: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ej-muted);
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.65;
+  transition: opacity 150ms ease, color 150ms ease, transform 180ms ease;
+}
+
+.space-card-index :deep(.space-icon) {
+  display: block;
+}
+
+.space-card-index:has(.space-icon) {
+  opacity: 1;
+}
+
+.article-card:hover .space-card-index {
+  opacity: 1;
+  color: var(--space-accent);
+  transform: translate(1px, -1px);
 }
 
 /* 分页 */
@@ -1059,64 +1109,52 @@ onUnmounted(() => {
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: 20px;
-  margin-top: 30px;
+  gap: 14px;
+  margin-top: 28px;
 }
 
 .page-btn {
-  padding: 10px 24px;
-  background: color-mix(in srgb, var(--ej-surface) 90%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ej-hairline) 30%, transparent);
-  border-radius: 20px;
-  color: var(--ej-muted);
+  padding: 7px 16px;
+  background: var(--ej-surface);
+  border: 1px solid var(--ej-hairline);
+  border-radius: 6px;
+  color: var(--ej-body);
   cursor: pointer;
-  font-size: 14px;
-  transition: all 0.3s;
+  font: inherit;
+  font-size: 13px;
+  transition: border-color 150ms ease, color 150ms ease;
 }
 
 .page-btn:hover:not(:disabled) {
-  background: var(--ej-surface);
-  border-color: var(--ej-ink);
-  color: var(--ej-ink);
+  border-color: var(--space-accent);
+  color: var(--space-accent);
 }
 
 .page-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
 .page-info {
   color: var(--ej-muted);
-  font-size: 14px;
-}
-
-/* 加载状态 */
-.loading-state,
-.empty-state {
-  text-align: center;
-  padding: 60px 20px;
-  color: var(--ej-muted);
-  font-size: 16px;
-  background: var(--ej-surface);
-  border: 1px solid var(--ej-hairline);
-  border-radius: 15px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 右侧边栏 */
 .sidebar-card {
   background: var(--ej-surface);
   border: 1px solid var(--ej-hairline);
-  border-radius: 15px;
-  padding: 20px;
-  margin-bottom: 20px;
-  box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+  border-radius: 10px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
 }
 
 .card-title {
-  font-size: 16px;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--ej-ink);
-  margin-bottom: 15px;
+  margin-bottom: 12px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--ej-hairline);
 }
@@ -1131,6 +1169,7 @@ onUnmounted(() => {
 .coin-info {
   display: flex;
   justify-content: space-around;
+  padding: 4px 0;
 }
 
 .coin-item {
@@ -1138,10 +1177,11 @@ onUnmounted(() => {
 }
 
 .coin-value {
-  font-size: 24px;
-  font-weight: bold;
-  color: var(--ej-accent);
-  margin-bottom: 4px;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--space-accent);
+  margin-bottom: 2px;
+  font-variant-numeric: tabular-nums;
 }
 
 .coin-label {
@@ -1150,29 +1190,28 @@ onUnmounted(() => {
 }
 
 .notice-content {
-  font-size: 14px;
-  color: var(--ej-muted);
-  line-height: 1.6;
-  padding: 12px;
+  font-size: 13px;
+  color: var(--ej-body);
+  line-height: 1.65;
+  padding: 10px 12px;
   background: var(--ej-canvas);
   border-radius: 8px;
-  border: 1px solid var(--ej-hairline);
-  min-height: 60px;
+  min-height: 52px;
 }
 
 /* 个人信息卡片 */
 .user-detail-card {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
+  gap: 12px 10px;
 }
 
 .detail-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--ej-body);
 }
 
@@ -1181,7 +1220,6 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
 }
 
-/* 邮箱较长，独占一行 */
 .detail-item--wide {
   grid-column: 1 / -1;
 }
@@ -1190,13 +1228,12 @@ onUnmounted(() => {
   display: block;
   margin-bottom: 1px;
   color: var(--ej-muted);
-  font-size: 10px;
-  letter-spacing: .04em;
+  font-size: 10.5px;
 }
 
 .detail-icon {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1212,36 +1249,43 @@ onUnmounted(() => {
 /* 直播间 */
 .live-status {
   text-align: center;
-  padding: 15px;
+  padding: 14px 12px;
   background: var(--ej-canvas);
   border-radius: 8px;
-  border: 1px solid var(--ej-hairline);
 }
 
 .live-tip {
-  font-size: 14px;
+  font-size: 13px;
   color: var(--ej-muted);
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .live-btn {
-  background: var(--ej-surface);
-  color: var(--ej-accent);
-  border: 1px solid var(--ej-accent);
-  padding: 10px 24px;
-  border-radius: 20px;
+  background: transparent;
+  color: var(--space-accent);
+  border: 1px solid var(--space-accent);
+  padding: 6px 18px;
+  border-radius: 6px;
   cursor: pointer;
-  font-size: 14px;
-  transition: all 0.3s;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background 150ms ease, color 150ms ease;
 }
 
 .live-btn:hover {
-  background: var(--ej-accent);
-  color: var(--ej-surface);
-  transform: scale(1.02);
+  background: var(--space-accent);
+  color: #fff;
 }
 
 /* 响应式 */
+@media (max-width: 1080px) {
+  .article-grid,
+  .video-space-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 900px) {
   .content-right {
     display: none;
@@ -1249,260 +1293,112 @@ onUnmounted(() => {
 }
 
 @media (max-width: 768px) {
-  .navbar {
-    padding: 0 12px;
-    height: 55px;
-  }
-  
-  .logo {
-    font-size: 18px;
-    flex-shrink: 0;
-  }
-  
-  .search-box {
-    flex: 1;
-    margin: 0 10px;
-    min-width: 0;
-  }
-  
-  .search-box input {
-    height: 34px;
-    font-size: 12px;
-  }
-  
-  .nav-right {
-    display: flex;
-    gap: 8px;
-    flex-shrink: 0;
-  }
-  
-  .nav-btn {
-    padding: 6px 10px;
-    font-size: 12px;
-    white-space: nowrap;
-    border-radius: 15px;
-  }
-  
   .space-header {
-    margin-top: 60px;
-    height: auto;
-    min-height: 200px;
-    padding: 25px 15px;
+    margin-top: calc(var(--ej-header-height, 60px) + 14px);
+    padding: 0 14px;
   }
-  
+
   .header-content {
     flex-direction: column;
     align-items: center;
     text-align: center;
-    gap: 15px;
+    padding: 14px 16px 18px;
+    gap: 12px;
   }
-  
+
   .user-avatar {
     width: 80px;
     height: 80px;
   }
-  
-  .user-info {
-    margin-left: 0;
-  }
-  
+
   .username {
-    font-size: 20px;
+    font-size: 19px;
     justify-content: center;
   }
-  
-  .user-bio {
-    font-size: 13px;
-  }
-  
+
   .user-stats {
     justify-content: center;
-    gap: 25px;
+    gap: 18px;
     flex-wrap: wrap;
   }
-  
-  .stat-item {
-    text-align: center;
-  }
-  
-  .stat-value {
-    font-size: 18px;
-  }
-  
+
   .header-actions {
-    margin-top: 15px;
+    align-self: center;
     justify-content: center;
-    flex-wrap: wrap;
-    gap: 10px;
   }
-  
+
   .main-content {
-    padding: 15px;
+    padding: 0 14px;
+    margin-top: 14px;
     flex-direction: column;
   }
-  
+
   .content-left {
     width: 100%;
   }
-  
-  .tab-header {
-    padding: 10px 12px;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+
+  .tabs {
+    gap: 20px;
   }
-  
-  .tab-btn {
-    padding: 8px 14px;
-    font-size: 13px;
-    white-space: nowrap;
-  }
-  
-  .articles-list {
-    padding: 12px;
-  }
-  
-  .article-card {
-    padding: 12px;
-  }
-  
-  .article-info h3 {
+
+  .tab-item {
     font-size: 14px;
   }
-  
-  .article-summary {
-    font-size: 12px;
-    -webkit-line-clamp: 2;
-  }
-  
-  .article-cover {
-    width: 90px;
-    height: 60px;
+}
+
+@media (max-width: 520px) {
+  .article-grid,
+  .video-space-grid {
+    grid-template-columns: 1fr;
+    gap: 18px;
   }
 }
 
 @media (max-width: 480px) {
-  .tab-item { --space-icon-size: 22px; }
+  .tab-item {
+    --space-icon-size: 22px;
+  }
 
-  .navbar {
-    padding: 0 8px;
-    height: 50px;
-  }
-  
-  .logo {
-    font-size: 16px;
-    flex-shrink: 0;
-  }
-  
-  .logo-icon {
-    width: 28px;
-    height: 28px;
-  }
-  
-  .logo-text {
-    display: none;
-  }
-  
-  .search-box {
-    display: none;
-  }
-  
-  .nav-right {
-    gap: 5px;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-  
-  .nav-btn {
-    padding: 5px 8px;
-    font-size: 11px;
-    white-space: nowrap;
-  }
-  
-  .space-header {
-    margin-top: 55px;
-    min-height: 180px;
-    padding: 20px 12px;
-  }
-  
   .user-avatar {
     width: 70px;
     height: 70px;
   }
-  
-  .username {
-    font-size: 18px;
-  }
-  
-  .user-bio {
-    font-size: 12px;
-  }
-  
-  .user-stats {
-    gap: 15px;
-  }
-  
-  .stat-value {
-    font-size: 16px;
-  }
-  
-  .stat-label {
-    font-size: 11px;
-  }
-  
-  .header-actions {
-    gap: 8px;
-  }
-  
+
   .action-btn {
-    padding: 8px 14px;
+    padding: 0 12px;
     font-size: 12px;
+    height: 30px;
   }
-  
-  .main-content {
-    padding: 12px 10px;
-  }
-  
-  .tab-header {
-    padding: 8px 10px;
-  }
-  
-  .tab-btn {
-    padding: 6px 10px;
-    font-size: 12px;
-  }
-  
-  .articles-list {
-    padding: 10px;
-  }
-  
-  .article-card {
-    padding: 10px;
-    flex-direction: column-reverse;
-    gap: 10px;
-  }
-  
-  .article-info {
-    width: 100%;
-  }
-  
-  .article-info h3 {
-    font-size: 14px;
-  }
-  
-  .article-summary {
-    font-size: 11px;
-  }
-  
-  .article-cover {
-    width: 100%;
-    height: 130px;
-    border-radius: 8px;
-  }
-  
-  .article-meta {
-    font-size: 11px;
-  }
-  
+}
+</style>
+
+<style>
+#app .user-space-page .relationship-control .follow-btn {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 6px;
+  background: #00aeec;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: none;
+  transform: none;
+  transition: background 150ms ease;
 }
 
+#app .user-space-page .relationship-control .follow-btn:hover:not(:disabled) {
+  background: #18b8f2;
+  color: #fff;
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
+}
+
+#app .user-space-page .relationship-control .follow-btn.following {
+  background: var(--ej-soft);
+  color: var(--ej-muted);
+  border: 0;
+}
 </style>

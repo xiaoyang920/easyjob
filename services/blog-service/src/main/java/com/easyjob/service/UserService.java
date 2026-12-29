@@ -9,6 +9,8 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 
 public interface UserService extends IService<User> {
+    int countPublishedArticles(Long userId);
+
     void updateUserSpaceInfo(UserUpdateDTO userUpdateDTO);
 
 

@@ -15,6 +15,7 @@ public interface UserMapper extends BaseMapper<User> {
     User credentialById(@org.apache.ibatis.annotations.Param("id")Long id);
     void touchLogin(@Param("userId") Long userId);
     int upgradeLegacyPassword(@Param("userId") Long userId, @Param("expected") String expected, @Param("encoded") String encoded);
+    int countPublishedArticles(@Param("userId") Long userId);
     long countSearchUsers(@Param("pattern") String pattern);
     List<UserSearchVO> searchUsers(@Param("keyword") String keyword, @Param("pattern") String pattern,
             @Param("viewerId") Long viewerId, @Param("offset") int offset, @Param("limit") int limit);

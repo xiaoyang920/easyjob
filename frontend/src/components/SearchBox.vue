@@ -1,6 +1,6 @@
 <template>
   <form ref="root" class="search-box recent-search-control" role="search" @submit.prevent="submit()" @keydown.esc.stop.prevent="close" @focusout="onFocusOut">
-    <input ref="input" v-model="query" type="search" placeholder="搜索文章、作者..." aria-label="搜索文章、作者" autocomplete="off" enterkeyhint="search" :maxlength="SEARCH_QUERY_LIMIT" :aria-expanded="opened" :aria-controls="panelId" @focus="show" @input="show" @keydown.enter="onEnter">
+    <input ref="input" v-model="query" type="search" placeholder="搜索文章、视频、作者..." aria-label="搜索文章、视频、作者" autocomplete="off" enterkeyhint="search" :maxlength="SEARCH_QUERY_LIMIT" :aria-expanded="opened" :aria-controls="panelId" @focus="show" @input="show" @keydown.enter="onEnter">
     <button class="search-btn" type="submit" aria-label="搜索"><Search /></button>
     <Transition name="search-history">
       <div v-if="opened" :id="panelId" class="search-history-panel" aria-label="最近搜索">

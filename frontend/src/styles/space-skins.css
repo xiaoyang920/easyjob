@@ -10,24 +10,70 @@ html.dark, [data-pendant-preview="night"] {
 }
 
 #app .space-header .space-profile-card {
-  max-width: 1160px; margin: 0 auto; background: var(--ej-surface);
-  border: 1.5px solid var(--ej-ink); border-radius: 22px; overflow: hidden; box-shadow: var(--ej-shadow);
+  max-width: 1240px; margin: 0 auto; background: var(--ej-surface);
+  border: 1px solid var(--ej-hairline); border-radius: 14px; overflow: visible;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
+}
+
+#app .space-header .space-profile-card .space-banner {
+  border-radius: 13px 13px 0 0; overflow: hidden;
 }
 
 #app .space-header .space-profile-card .header-content {
-  position: relative; align-items: flex-start; padding: 20px 32px 28px; background: transparent; border: 0; border-radius: 0; box-shadow: none;
+  position: relative; align-items: flex-start; padding: 18px 28px 22px; background: transparent; border: 0; border-radius: 0; box-shadow: none; overflow: visible;
 }
 
 #app .space-header .space-profile-card .user-avatar {
-  margin-top: -68px; flex-shrink: 0; border: 3px solid var(--ej-surface);
+  margin-top: -62px; flex-shrink: 0; border: 3px solid var(--ej-surface);
 }
 
 #app .space-header .space-profile-card .header-actions { align-self: flex-end; flex-wrap: wrap; }
-#app .user-space-page :is(.filter-btn, .tab-item).active,
-#app .user-space-page .tab-item.active .tab-badge { color: var(--ej-on-color); }
-#app .user-space-page :is(.filter-btn, .tab-item).active { background: var(--studio-lime); }
-#app .space-header .space-profile-card .user-badge { background: var(--studio-lime); text-shadow: none; color: var(--ej-on-color); }
-#app .space-header .space-profile-card .header-actions .action-btn:hover:not(:disabled) { background: var(--studio-lime); color: var(--ej-on-color); }
+#app .user-space-page .tabs .tab-item {
+  border: 0; border-bottom: 2.5px solid transparent; border-radius: 0;
+  background: transparent; color: var(--ej-body); box-shadow: none;
+  padding: 12px 2px; font-size: 15px; font-weight: 500;
+}
+#app .user-space-page .tabs .tab-item:hover:not(.active) {
+  background: transparent; border-color: transparent; color: #00aeec;
+}
+#app .user-space-page .tabs .tab-item.active {
+  background: transparent; border-color: transparent; border-bottom-color: #00aeec;
+  color: #00aeec; font-weight: 600; box-shadow: none;
+}
+#app .user-space-page .tabs .tab-item.active .tab-badge { color: #00aeec; }
+#app .user-space-page .filter-bar .filter-btn {
+  border: 0; border-radius: 6px; background: var(--ej-soft);
+  color: var(--ej-body); padding: 5px 14px; font-size: 12.5px; font-weight: 500; box-shadow: none;
+}
+#app .user-space-page .filter-bar .filter-btn:hover:not(.active) {
+  background: var(--ej-soft); border-color: transparent; color: #00aeec;
+}
+#app .user-space-page .filter-bar .filter-btn.active {
+  background: rgba(0, 174, 236, 0.12); border-color: transparent;
+  color: #00aeec; font-weight: 600; box-shadow: none;
+}
+#app .user-space-page .pagination .page-btn {
+  padding: 7px 16px; border: 1px solid var(--ej-hairline); border-radius: 6px;
+  background: var(--ej-surface); color: var(--ej-body); box-shadow: none; transform: none;
+}
+#app .user-space-page .pagination .page-btn:hover:not(:disabled) {
+  border-color: #00aeec; color: #00aeec; background: rgba(0, 174, 236, 0.08);
+  box-shadow: none; transform: none;
+}
+#app .user-space-page .space-reading-progress {
+  border: 1px solid var(--ej-hairline); border-radius: 10px;
+  background: var(--ej-surface); box-shadow: none;
+}
+#app .space-header .space-profile-card .user-badge { background: var(--ej-soft); text-shadow: none; color: var(--ej-body); border: 0; }
+#app .space-header .space-profile-card .user-badge.admin { background: rgba(251, 114, 153, 0.14); color: #fb7299; }
+#app .space-header .space-profile-card .header-actions .action-btn {
+  border: 1px solid var(--ej-hairline); border-radius: 6px; background: var(--ej-surface);
+  color: var(--ej-body); box-shadow: none; transform: none;
+}
+#app .space-header .space-profile-card .header-actions .action-btn:hover:not(:disabled) {
+  border-color: #00aeec; background: rgba(0, 174, 236, 0.11); color: #00aeec;
+  box-shadow: none; transform: none;
+}
 #app .space-header .space-profile-card .user-intro { color: var(--ej-muted); }
 
 /* A pendant replaces the portrait border; its artwork overhang needs room around the avatar. */

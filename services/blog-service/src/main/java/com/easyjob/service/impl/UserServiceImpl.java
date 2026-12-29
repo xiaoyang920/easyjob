@@ -31,6 +31,11 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     @Autowired
     private NotificationServiceImpl notificationService;
     @Override
+    public int countPublishedArticles(Long userId) {
+        return userMapper.countPublishedArticles(userId);
+    }
+
+    @Override
     public void updateUserSpaceInfo(UserUpdateDTO userUpdateDTO) {
         UserUpdateDTO dto=userUpdateDTO;
         int update=userMapper.update(null,new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()

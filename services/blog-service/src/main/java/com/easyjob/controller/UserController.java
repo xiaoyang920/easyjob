@@ -104,6 +104,8 @@ public class UserController {
             userSpaceVO = BeanUtil.copyProperties(user, UserSpaceVO.class);
             redisComponent.saveUserSpaceVO(userId, userSpaceVO);
         }
+        // Older profile counters can drift even after Redis expires.
+        userSpaceVO.setArticleCount(userService.countPublishedArticles(userId));
         userSpaceVO.setReadingProgress(readingGrowth.summary(userId));
         Appearance appearance = customization.appearance(userId);
         userSpaceVO.setEquippedArtworks(appearance.equippedArtworks());

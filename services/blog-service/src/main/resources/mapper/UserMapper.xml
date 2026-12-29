@@ -4,6 +4,16 @@
     <select id="credentialById" resultType="com.easyjob.entity.User">
         SELECT * FROM user_info WHERE user_id=#{id}
     </select>
+    <!-- Match the published, non-deleted rows in ArticleServiceImpl.getUserArticles. -->
+    <sql id="publishedArticleCount">
+        SELECT COUNT(*) FROM article_info a WHERE a.status = 1 AND a.deleted = 0
+    </sql>
+    <select id="countPublishedArticles" resultType="int">
+        <include refid="publishedArticleCount"/> AND a.user_id = #{userId}
+    </select>
+    <sql id="userArticleCount">
+        (<include refid="com.easyjob.mapper.UserMapper.publishedArticleCount"/> AND a.user_id = u.user_id) AS articleCount
+    </sql>
     <sql id="searchUserFilter">
         u.status = 1 AND (u.nick_name LIKE #{pattern} ESCAPE '!' OR u.person_introduction LIKE #{pattern} ESCAPE '!')
     </sql>
@@ -13,7 +23,7 @@
     <select id="searchUsers" resultType="com.easyjob.vo.UserSearchVO">
         SELECT CAST(u.user_id AS CHAR) AS userId, u.nick_name AS nickName, u.avatar,
                u.person_introduction AS personIntroduction, u.follower_count AS followerCount,
-               (SELECT COUNT(*) FROM article_info a WHERE a.user_id = u.user_id AND a.status = 1) AS articleCount,
+               <include refid="userArticleCount"/>,
                EXISTS(SELECT 1 FROM user_focus f WHERE f.user_id = #{viewerId} AND f.focus_user_id = u.user_id) AS isFollowing
         FROM user_info u WHERE <include refid="searchUserFilter"/>
         ORDER BY CASE WHEN u.nick_name = #{keyword} THEN 0 ELSE 1 END, u.user_id DESC
@@ -43,7 +53,7 @@
             u.nick_name as nickName,
             u.avatar,
             u.person_introduction as personIntroduction,
-            u.article_count as articleCount,
+            <include refid="userArticleCount"/>,
             u.follower_count as followerCount,
             u.following_count as followingCount,
             uf.focus_time as focusTime,
@@ -59,7 +69,7 @@
         ORDER BY uf.focus_time DESC
     </select>
     <select id="getUserFollowing" resultType="com.easyjob.vo.UserFollowVO" parameterType="java.lang.Long">
-        select u.user_id,u.nick_name,u.avatar,u.person_introduction,u.article_count,u.follower_count,u.following_count,uf.focus_time
+        select u.user_id,u.nick_name,u.avatar,u.person_introduction,<include refid="userArticleCount"/>,u.follower_count,u.following_count,uf.focus_time
         from user_focus uf
         left join user_info u on u.user_id = uf.focus_user_id
         where uf.user_id = #{userId}
