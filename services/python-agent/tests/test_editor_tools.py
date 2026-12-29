@@ -36,6 +36,80 @@ def context(part='document'):
 
 
 class EditorContractTests(unittest.IsolatedAsyncioTestCase):
+    async def test_collab_selection_authorization_and_target(self):
+        from app.services.run_service import RunService
+        from app.services.editor_tools import authorize_selection
+        from app.rpc.blog_client import ServiceError
+        from fastapi import HTTPException
+
+        head = {'version': 4, 'hash': 'a' * 64}
+        raw = dict(document_id=DOC, snapshot_id=SNAP, title='', content='', selection='正文',
+                   body_replaceable=False, content_complete=False, collaboration=head)
+        for bad in ({'content': '其他段落'}, {'title': '标题'}, {'selection': ''},
+                    {'body_replaceable': True}, {'collaboration': {**head, 'version': -1}}):
+            with self.assertRaises(ValidationError):
+                EditorSnapshot.model_validate({**raw, **bad})
+        snap = EditorSnapshot.model_validate(raw)
+        with patch('app.rpc.blog_client.call', new_callable=AsyncMock) as rpc:
+            rpc.return_value = {'allowed': True}
+            await authorize_selection(7, snap)
+            method, query = rpc.await_args.args
+            self.assertEqual((method, query.kind, query.identity.user_id, query.name, query.cursor, list(query.names)),
+                             ('ReadPublic', 'collab_selection', 7, DOC, 4, [head['hash']]))
+            rpc.return_value = {'allowed': False}
+            conversations = AsyncMock()
+            request = SimpleNamespace(user_id=8, image_paths=[], request_id=SNAP, conversation_id=None,
+                                      origin_article_id=None, editor_context=snap)
+            with self.assertRaises(HTTPException) as denied:
+                await RunService(conversations, None).prepare_chat(request, None)
+            self.assertEqual(denied.exception.status_code, 409)
+            conversations.create_conversation.assert_not_called()
+            rpc.side_effect = ServiceError(503)
+            with self.assertRaises(HTTPException) as offline:
+                await authorize_selection(7, snap)
+            self.assertEqual(offline.exception.status_code, 503)
+
+        state, _ = context()
+        state['editor_context'] = raw
+        result = await read_editor(state)
+        self.assertEqual(result['editor_part'], 'selection')
+        self.assertNotIn(head['hash'], result['result'])
+        self.assertNotIn(DOC, result['result'])
+        state['task_results'] = {'read_editor': {**result, 'retrieval_target': 'editor'}}
+        for target in ('body', 'summary', 'title', 'selection'):
+            edit = EditorEdit(source_task_id='read_editor', target=target, replacement='新正文')
+            if target == 'selection':
+                self.assertEqual(build_editor_edits(state, [edit], ['read_editor'])[0]['before'], '正文')
+            else:
+                with self.assertRaises(ValueError):
+                    build_editor_edits(state, [edit], ['read_editor'])
+
+    async def test_selection_line_breaks_follow_block_type_and_leave_solo_edits_alone(self):
+        head = {'version': 4, 'hash': 'a' * 64}
+        for label, metadata, multiline in [
+            ('old client', head, False), ('paragraph', {**head, 'code_block': False}, False),
+            ('code', {**head, 'code_block': True}, True), ('solo', None, True)
+        ]:
+            with self.subTest(label=label):
+                state, _ = context('selection')
+                if metadata:
+                    state['editor_context'] = dict(document_id=DOC, snapshot_id=SNAP, title='', content='',
+                        selection='原文', body_replaceable=False, content_complete=False, collaboration=metadata)
+                result = await read_editor(state)
+                if metadata:
+                    self.assertIn('允许换行' if multiline else '不能包含换行', result['result'])
+                else:
+                    self.assertNotIn('replacement_rule', result['result'])
+                state['task_results'] = {'read_editor': {**result, 'retrieval_target': 'editor'}}
+                for separator in ('\n', '\r', '\r\n'):
+                    text = 'first' + separator + 'second'
+                    edit = EditorEdit(source_task_id='read_editor', target='selection', replacement=text)
+                    if multiline:
+                        self.assertEqual(build_editor_edits(state, [edit], ['read_editor'])[0]['after'], text)
+                    else:
+                        with self.assertRaisesRegex(ValueError, '不能包含换行'):
+                            build_editor_edits(state, [edit], ['read_editor'])
+
     async def test_snapshot_is_request_scoped_and_not_reusable_as_public_evidence(self):
         state, task = context()
         data = await read_editor(state)

@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from app.config import GEMINI_PROVIDERS, available_chat_models, settings, use_llm_provider
 from app.graph.state_factory import create_initial_state
+from app.services.article_delivery import present_answer
 from app.services.multimodal import validate_current_images
 from app.services.run_repository import run_repository, digest
 from app.services.durable_jobs import durable_jobs
@@ -48,7 +49,7 @@ def public_run_result(raw):
               and not key.startswith('tool_write_')}
     if incomplete_delivery(result):
         public['delivery_status'] = 'incomplete'
-    return public
+    return present_answer(public)
 
 
 class RunService:
@@ -97,6 +98,10 @@ class RunService:
         origin = request.origin_article_id
         if not is_new:
             origin = await self.conversations.resolve_origin(conv_id, request.user_id, origin)
+        editor = getattr(request, 'editor_context', None)
+        if editor and getattr(editor, 'collaboration', None):
+            from app.services.editor_tools import authorize_selection
+            await authorize_selection(request.user_id, editor)
         writing = getattr(request, 'writing_context', None)
         if writing is not None:
             if origin is not None:
@@ -126,9 +131,8 @@ class RunService:
             inputs['model_provider'] = requested_provider
         if thinking_level:
             inputs['thinking_level'] = thinking_level
-        editor = getattr(request, 'editor_context', None)
         if editor:
-            inputs['editor_context'] = editor.model_dump(mode='json')
+            inputs['editor_context'] = editor.model_dump(mode='json', exclude_none=True)
         if origin is not None:
             inputs["origin_article_id"] = origin
         if writing is not None:
@@ -233,6 +237,8 @@ class RunService:
                                             phase_two=experiment in ('phase2_experiment', 'native_stream'),
                                             has_editor=bool(editor), full=full_native))
             if full_native:
+                from app.graph.tool_router import pilot_features
+                state['native_tool_features'] = pilot_features(state['user_id'])
                 state['native_draft_request'] = draft_request
                 if draft_mode:
                     state.update(draft_mode=draft_mode, draft_source=draft_source)

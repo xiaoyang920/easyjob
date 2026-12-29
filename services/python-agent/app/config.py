@@ -94,6 +94,12 @@ class Settings:
     BACKGROUND_JOB_MAX_ATTEMPTS: int = max(1, min(20, int(os.getenv("AGENT_BACKGROUND_JOB_MAX_ATTEMPTS", "8"))))
     AGENT_WEB_SEARCH_ENABLED: bool = os.getenv("AGENT_WEB_SEARCH_ENABLED", "true").strip().lower() in ("true", "1", "yes")
     TOOL_CACHE_ENABLED: bool = os.getenv('AGENT_TOOL_CACHE_ENABLED', 'true').strip().lower() in ('true', '1', 'yes')
+    # These change the presentation of native tools, never the user's actual grants.
+    TOOL_PILOT_USERS = frozenset(uid.strip() for uid in os.getenv('AGENT_TOOL_PILOT_USERS', '').split(',')
+                                 if uid.strip().isdigit())
+    RESULT_READ_MODE = os.getenv('AGENT_RESULT_READ_MODE', 'dual').strip().lower()
+    TOOL_NAMESPACES_ENABLED = os.getenv('AGENT_TOOL_NAMESPACES_ENABLED', 'false').lower() in ('true', '1', 'yes')
+    EDITOR_PATCH_ENABLED = os.getenv('AGENT_EDITOR_PATCH_ENABLED', 'false').lower() in ('true', '1', 'yes')
     DYNAMIC_TOOLS_ENABLED: bool = os.getenv('AGENT_DYNAMIC_TOOLS_ENABLED', 'true').strip().lower() in ('true', '1', 'yes')
     PRIVATE_TOOLS_ENABLED: bool = os.getenv('AGENT_PRIVATE_TOOLS_ENABLED', 'true').strip().lower() in ('true', '1', 'yes')
     ACCOUNT_WRITES_ENABLED: bool = os.getenv('AGENT_ACCOUNT_WRITES_ENABLED', 'true').strip().lower() in ('true', '1', 'yes')

@@ -1,6 +1,8 @@
 """Build citations and model context from the same verified document list."""
 from dataclasses import asdict, dataclass, field
 
+from app.services.article_delivery import article_href
+
 
 @dataclass(frozen=True)
 class Citation:
@@ -14,7 +16,10 @@ class Citation:
     sectionPath: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        data = asdict(self)
+        if href := article_href(self.articleId):
+            data['href'] = href
+        return data
 
 
 class CitationBuilder:

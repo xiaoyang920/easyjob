@@ -2,12 +2,46 @@
 
 ## Main 动态加载工具
 
-默认的 `native_stream` 主循环先按当前身份、功能开关、用户限制和流程状态生成可用清单，再由 [tool_selection.py](../../../services/python-agent/app/graph/tool_selection.py) 筛选实际发给模型的定义。设置 `AGENT_DYNAMIC_TOOLS_ENABLED=false` 并重启 Python Agent 可恢复完整清单。旧结构化决策模式和独立浏览器循环沿用原有清单。
+[工具抽象与重构方案](tool-abstraction-plan.md)记录当前基线、候选改动与灰度验收。下文说明现有实现。
 
-- 业务查询匹配工具名、中文标签中的连续两个汉字和可选的 `keywords` 同义词。短问题与追问还参考最近两条用户消息，每条最多取末尾 512 字。助手回复和工具正文不参与匹配。新增业务工具只需在原注册位置补充别名。
-- 常规检索、已允许的浏览器、编辑器、连接器、技能和工作流入口保持可见。按需加载记忆和任务要求工具，出现可回读的本轮资料或历史目录后加载两种回读工具。
-- `discover_tools` 的简短目录只列出经过权限过滤的候选。模型单独以空参数调用一次后，本次运行的后续决策都使用重新核准的完整清单。发现动作占一轮决策，不计为业务查询。猜中未加载的工具名时，整批先不执行，展开清单重新决策。所有实际执行仍需原有鉴权与审批。
-- `token_calibration` 中的 `schema_count` 记录模型请求携带的定义数，`deferred_schema_count` 记录本次未发送的原始定义数。后者不包含因权限被移除的工具。筛选本身不调用额外模型。
+完整原生循环先由 [native_main_agent.py](../../../services/python-agent/app/graph/native_main_agent.py) 根据当前身份、功能开关和来源限制生成候选，再由 [tool_selection.py](../../../services/python-agent/app/graph/tool_selection.py) 决定模型看到的入口。设置 `AGENT_DYNAMIC_TOOLS_ENABLED=false` 并重启 Python Agent 可恢复经过权限过滤的完整清单。旧结构化决策模式和独立浏览器循环沿用原有清单。
+
+- 当前仅 `BUSINESS_TOOLS` 中的只读业务查询按需发现。其余已开放的检索、回读、编辑器、记忆、插件和工作流入口在相同能力边界下保持稳定。工具执行状态由回执和服务端检查处理。
+- 兼容模式提供 `search_tools(query)` 和 `execute_tool(name, arguments_json)`。按模型给出的查询匹配工具名、标签和关键词。回执只包含符合权限的候选定义。后续调用先检查本轮是否已发现，再验证真实参数和权限。
+- 满足 [native_responses.py](../../../services/python-agent/app/graph/native_responses.py) 的启用条件时，使用原生 `tool_search`，通过 `tool_search_output` 加载定义，模型后续直接调用具体工具。回放时从当前可用目录重新构造定义。
+- 发现可与已有的独立查询并行，同批其他调用不能直接使用刚发现的定义。元数据 `schema_count` 记录请求携带的定义数，`deferred_schema_count` 记录延迟的原始定义数，不含因权限被移除的工具。
+
+## 内测工具路由
+
+[tool_router.py](../../../services/python-agent/app/graph/tool_router.py) 在权限过滤之后构建工具视图，负责兼容调用、Responses 回放和隐藏入口校验。以下开关只适用于完整原生循环。默认名单为空，三项试验均关闭。仅在内测 Python Agent 进程设置，修改后重启。以下示例中的 7 是测试账号 ID。
+
+```dotenv
+AGENT_TOOL_PILOT_USERS=7
+AGENT_RESULT_READ_MODE=batch
+AGENT_TOOL_NAMESPACES_ENABLED=true
+AGENT_EDITOR_PATCH_ENABLED=true
+```
+
+- `AGENT_RESULT_READ_MODE` 默认为 `dual`。选择 `batch` 后只展示 `read_task_results`。传一至四项 `requests`，联网许可仍放在工具参数最外层。旧单项调用会收到纠正回执。目录、引用 ID 和原始任务保持不变。草稿仍依赖本轮已读正文，并由用户确认保存。
+- `AGENT_TOOL_NAMESPACES_ENABLED` 仅对动态发现生效。可按 `article`、`account`、`profile`、`topic`、`conversation` 查找已授权查询。分组只用于过滤，执行仍要求具体工具名与匹配的参数。新增业务查询可以在声明上填写 `namespace`。
+- `AGENT_EDITOR_PATCH_ENABLED` 允许普通编辑器的一次 `propose_editor_edits` 提交 1 至 8 个操作。每个目标合并成一张建议卡，最多三张。同一目标必须用同一个成功读取的 `source_task_id`。协作模式仍限定一次单选区替换。
+
+每次新运行把开关选择保存到 `native_tool_features`，从检查点恢复时沿用原选择，旧检查点默认兼容模式。权限和来源限制每次重查。移除名单或关闭对应开关即可让新运行退出试验。`token_calibration` 记录实际协议 `tool_protocol`、`batch_read_only`、`tool_namespaces`、`editor_patch` 和定义计数。评估某一项时单独开启该项。
+
+### 编辑提案示例
+
+以下示例假设本轮 `read_editor` 返回的任务 ID 为 `native_1_0`，标题为「项目进展」。
+
+```json
+{
+  "edits": [
+    {"source_task_id":"native_1_0","target":"title","operation":"insert_after","anchor":"项目进展","replacement":"周报"},
+    {"source_task_id":"native_1_0","target":"summary","operation":"replace","replacement":"整理本周已完成的工作和下周计划。"}
+  ]
+}
+```
+
+`replace` 完整替换目标，省略操作时默认采用此方式。`replace_text` 替换唯一原文锚点，`insert_after` 在锚点后插入。局部操作仅限标题、摘要和已读取的纯文本选区。所有锚点均按原始快照定位，重叠、不唯一或过期时整批拒绝。正文只支持完整可替换快照上的 Markdown 全文替换，不能与选区同批。服务端逐目标核验，任一未通过就不交付这批建议。用户逐卡应用和撤销，每次仍校验对应的原文。
 
 ## 新增普通只读工具
 

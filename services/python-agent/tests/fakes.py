@@ -8,6 +8,15 @@ HASH = "a" * 64
 SERVICE_KEY = "offline-service-key-32-bytes-long!!"
 
 
+def database_row(**columns):
+    """Match databases' MySQL Record._mapping, which supports keys but no dict.get."""
+    from databases.backends.common.records import Row
+    from sqlalchemy.engine.result import SimpleResultMetaData
+
+    metadata = SimpleResultMetaData(list(columns))
+    return SimpleNamespace(_mapping=Row(metadata, None, metadata._keymap, tuple(columns.values())))
+
+
 def article_chunk(aid="42", index=0, html="<p>current public evidence</p>", content="current public evidence", title="RAG", **extra):
     fingerprint = hashlib.sha256(html.encode("utf-8")).hexdigest()
     return {"article_id": str(aid), "chunk_index": index, "content": content, "title": title,

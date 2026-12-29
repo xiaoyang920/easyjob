@@ -44,9 +44,11 @@ class ResultSelection(ToolArgs):
     start_char: int = Field(default=0, ge=0, le=1048576)
     max_chars: int = Field(default=12000, ge=500, le=24000)
     query: str | None = Field(default=None, min_length=1, max_length=200,
-        description='回读大结果时优先用 query 或 queries 定位所需片段。')
+        description='回读大结果时优先用 query 或 queries 定位。query 只匹配一段连续原文，含空格。多个独立关键词用 queries，不要用空格拼接。通读时省略定位词。')
     citation_id: str | None = Field(default=None, min_length=1, max_length=160)
-    queries: list[Annotated[str, Field(min_length=1, max_length=200)]] | None = Field(default=None, min_length=1, max_length=5)
+    queries: list[Annotated[str, Field(min_length=1, max_length=200)]] | None = Field(
+        default=None, min_length=1, max_length=5,
+        description='1 至 5 个独立的原文关键词，命中任一即可，如 ["气温","降水量","梅雨"]。与 query、citation_id、section_id 互斥。')
     section_id: str | None = Field(default=None, min_length=1, max_length=80)
     cursor: str | None = Field(default=None, min_length=1, max_length=2048)
 
@@ -69,7 +71,7 @@ class ResultArgs(ResultSelection):
 
 class ResultsArgs(ToolArgs):
     requests: list[ResultSelection] = Field(min_length=1, max_length=4)
-    allow_web: bool = Field(default=False, description='本轮允许联网且批次包含网页结果时，设置 allow_web=true。')
+    allow_web: bool = Field(default=False, description='本轮允许联网且批次包含网页结果时，在顶层设置 allow_web=true。')
 
 
 class ToolRequest(BaseModel):

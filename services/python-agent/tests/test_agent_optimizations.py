@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
+from fakes import database_row
 from pydantic import ValidationError
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import StateGraph, START, END
@@ -184,7 +185,7 @@ class ArtifactTests(unittest.IsolatedAsyncioTestCase):
         context = self.context()
         result = {**self.result(), 'citations': [{'url': 'https://example.com'}]}
         saved = {'input_hash': task_fingerprint(context), 'result_json': result, 'updated_at': datetime(2000, 1, 1)}
-        db = SimpleNamespace(fetch_one=AsyncMock(side_effect=lambda *args: SimpleNamespace(_mapping=saved)))
+        db = SimpleNamespace(fetch_one=AsyncMock(side_effect=lambda *args: database_row(**saved)))
         ledger = TaskArtifacts(db, AsyncMock())
         self.assertIsNone(await ledger.load(context, task_fingerprint(context)))
         saved['updated_at'] = datetime.now(timezone.utc)

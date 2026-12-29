@@ -69,7 +69,7 @@
           <div class="welcome-inner">
             <div class="welcome-eyebrow"><span class="quiet-dot"></span> {{ writing ? 'EasyJob · 陪你写下去' : embedded ? '围绕文章，接着聊' : 'EasyJob · 写作助手' }}</div>
             <h2 class="welcome-title">{{ writing ? '写到哪里，需要一点灵感？' : embedded ? '哪里想再弄明白一点？' : '从一个想法开始。' }}</h2>
-            <p class="welcome-desc">{{ writing ? '一起想标题、理结构，或把一句话写得更清楚。建议由你确认后采纳。' : embedded ? '解释文章里的内容，也可以找其他文章一起对比。' : '找资料、理思路，或一起完成下一篇文章。' }}</p>
+            <p class="welcome-desc">{{ selectionOnly ? '只读取你选中的文字。应用建议后，协作者会看到修改。' : writing ? '一起想标题、理结构，或把一句话写得更清楚。建议由你确认后采纳。' : embedded ? '解释文章里的内容，也可以找其他文章一起对比。' : '找资料、理思路，或一起完成下一篇文章。' }}</p>
 
             <!-- 快捷问题 -->
             <div class="quick-questions">
@@ -353,7 +353,7 @@
             />
             <textarea 
               v-model="userInput"
-              :placeholder="writing ? '说说你想怎么改，输入 @ 引用文字…' : articleReferences ? '针对这篇文章提问，输入 @ 引用文字…' : embedded ? '针对这篇文章继续提问…' : '写下问题，或一个还没成形的想法…'"
+              :placeholder="selectionOnly ? '说说你想怎么改这段文字…' : writing ? '说说你想怎么改，输入 @ 引用文字…' : articleReferences ? '针对这篇文章提问，输入 @ 引用文字…' : embedded ? '针对这篇文章继续提问…' : '写下问题，或一个还没成形的想法…'"
               aria-label="消息内容"
               :maxlength="referencesEnabled ? 16000 : undefined"
               :aria-controls="referenceMenuOpen ? referenceMenuId : undefined"
@@ -469,6 +469,7 @@ const props = withDefaults(defineProps<{
   embedded?: boolean
   writing?: boolean
   articleReferences?: boolean
+  selectionOnly?: boolean
   writingScope?: string
   getEditorContext?: () => EditorSnapshot | null
   originArticleId?: string
@@ -477,7 +478,7 @@ const props = withDefaults(defineProps<{
   readerUnread?: boolean
 }>(), { embedded: false, writing: false, articleReferences: false, originArticleId: '', originArticleTitle: '', readerCount: 0, readerUnread: false })
 const emit = defineEmits<{ close: []; openChatroom: []; loginRequired: []; referenceRequested: [kind: WritingReferenceKind]; referenceAttached: [id: string, text: string]; referencesChanged: [ids: string[]]; referenceReady: [] }>()
-const referencesEnabled = computed(() => props.writing || props.articleReferences)
+const referencesEnabled = computed(() => !props.selectionOnly && (props.writing || props.articleReferences))
 
 // 用户信息
 const userAvatar = ref(localStorage.getItem('avatar') || '')
@@ -782,7 +783,11 @@ const uploadProgress = ref(0)  // 上传进度 0-100
 const uploadingPreview = ref('')  // 上传中图片的预览URL
 
 // 快捷问题
-const quickQuestions = computed(() => props.writing ? [
+const quickQuestions = computed(() => props.selectionOnly ? [
+  '润色选中文字，保留原意',
+  '精简选中文字，去掉重复表达',
+  '检查选中文字的错别字和标点'
+] : props.writing ? [
   '帮我想几个更合适的文章标题',
   '帮我梳理文章结构与写作大纲',
   '帮我润色这段文字，保留原意',
@@ -1092,7 +1097,7 @@ async function sendMessage() {
   // 添加用户消息（含图片预览）
   let editorContext: EditorSnapshot | null = null
   try { editorContext = props.writing ? props.getEditorContext?.() || null : null }
-  catch { ElMessage.warning('无法读取编辑器，请稍后重试'); return }
+  catch (error) { ElMessage.warning(props.selectionOnly && error instanceof Error ? error.message : '无法读取编辑器，请稍后重试'); return }
   const selectedReferences = submittedReferences.filter(ref => ref.kind === 'selection')
   if (editorContext && selectedReferences.length > 1) {
     // Separate noncontiguous quotes must never authorize replacing just the last selection.
@@ -1674,8 +1679,6 @@ function preprocessMarkdown(content: string): string {
     .replace(/^(#{1,6})([^#\s])/gm, '$1 $2')
     // 行首 -非空格字符 补空格，使其成为合法的markdown列表项
     .replace(/^-(\S)/gm, '- $1')
-    // 将 **文字：** 或 **文字** 直接转为 <strong> 标签，避免 marked 配对错误
-    .replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>')
 }
 
 /**

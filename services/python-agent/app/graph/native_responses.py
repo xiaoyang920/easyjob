@@ -42,7 +42,13 @@ def inputs(messages, allowed, discovered):
     catalog = {s['name']: s for s in allowed if s['name'] in discovered}
     loaded = set()
     result = []
+    notices = []
     for msg in messages:
+        # A user message ends the batch in Responses. Keep all peer outputs contiguous,
+        # even if discovery matched nothing or every definition was already loaded.
+        if notices and not isinstance(msg, ToolMessage):
+            result.extend(notices)
+            notices.clear()
         if isinstance(msg, AIMessage) and any(c['name'] == SEARCH_TOOLS for c in msg.tool_calls):
             call = next(c for c in msg.tool_calls if c['name'] == SEARCH_TOOLS)
             result.append(AIMessage(content=[{'type': 'tool_search_call', 'execution': 'client',
@@ -60,7 +66,7 @@ def inputs(messages, allowed, discovered):
             result.append(HumanMessage(content=[{'type': 'tool_search_output', 'execution': 'client',
                                                  'call_id': msg.tool_call_id, 'tools': definitions}]))
             if not definitions:
-                result.append(HumanMessage(content=json.dumps({
+                notices.append(HumanMessage(content=json.dumps({
                     'tool_search_status': receipt.get('status'), 'catalog': receipt.get('catalog', {}),
                     'loaded': sorted(loaded), 'notice': '请直接调用已加载工具，或按可用业务名称重新搜索。',
                 }, ensure_ascii=False)))
@@ -69,4 +75,5 @@ def inputs(messages, allowed, discovered):
             result.append(HumanMessage(content=msg.name + '\n' + msg.content))
         else:
             result.append(msg)
+    result.extend(notices)
     return result, loaded

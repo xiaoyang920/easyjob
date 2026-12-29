@@ -22,8 +22,7 @@ export function createEditorProposalController<Read extends EditorRead>(options:
   onSummaryApplied: () => void
 }) {
   const documentId = crypto.randomUUID()
-  const snapshots = new Map<string, EditorSnapshot>()
-  const applied = new Set<string>()
+  const snapshots = new Map<string, { snapshot: EditorSnapshot; remaining?: Set<string> }>()
   const undoRecords = new Map<string, { before: string; after: string; target: EditorProposal['target'] }>()
 
   function read(): EditorSnapshot | null {
@@ -35,7 +34,7 @@ export function createEditorProposalController<Read extends EditorRead>(options:
       title: fields.title, summary: fields.summary, ...editorSnapshotContent(source.html, source.text),
       selection: source.selection.length <= 12000 ? source.selection : '' }
     editor.captureSnapshot(snapshot.snapshot_id, source)
-    snapshots.set(snapshot.snapshot_id, snapshot)
+    snapshots.set(snapshot.snapshot_id, { snapshot })
     if (snapshots.size > 8) {
       const expired = snapshots.keys().next().value!
       editor.releaseSnapshot(expired)
@@ -45,9 +44,10 @@ export function createEditorProposalController<Read extends EditorRead>(options:
   }
 
   function apply(proposal: EditorProposal): EditOutcome {
-    const snapshot = snapshots.get(proposal.snapshotId)
-    if (!snapshot || proposal.documentId !== documentId) return { ok: false, message: '这条建议对应的编辑快照已失效，请重新生成' }
-    if (applied.has(proposal.id)) return { ok: false, message: '这条建议已经应用过了' }
+    const record = snapshots.get(proposal.snapshotId)
+    if (!record || proposal.documentId !== documentId) return { ok: false, message: '这条建议对应的编辑快照已失效，请重新生成' }
+    const { snapshot } = record
+    if (record.remaining && !record.remaining.has(proposal.id)) return { ok: false, message: '这条建议已经应用过了' }
     const editor = options.getEditor()
     if (!options.canEdit() || !editor) return { ok: false, message: '当前版本不可编辑' }
     const fields = options.getFields()
@@ -62,12 +62,15 @@ export function createEditorProposalController<Read extends EditorRead>(options:
     const result = field ? (fields[field] = proposal.after.trim(), { ok: true, message: `${label}已更新` }) : editor.applyProposal(proposal, proposal.snapshotId)
     if (result.ok) {
       if (field === 'summary') options.onSummaryApplied()
-      applied.add(proposal.id)
-      if (applied.size > 8) applied.delete(applied.values().next().value!)
+      // Each card requires a separate user click. A sibling still needs its original snapshot.
+      record.remaining ??= new Set(proposal.batchIds ?? [proposal.id])
+      record.remaining.delete(proposal.id)
       undoRecords.set(proposal.id, { before: expected, after: field ? fields[field] : proposal.after, target: proposal.target })
       if (undoRecords.size > 8) undoRecords.delete(undoRecords.keys().next().value!)
-      editor.releaseSnapshot(proposal.snapshotId)
-      snapshots.delete(proposal.snapshotId)
+      if (!record.remaining.size) {
+        editor.releaseSnapshot(proposal.snapshotId)
+        snapshots.delete(proposal.snapshotId)
+      }
     }
     return result
   }
@@ -88,7 +91,6 @@ export function createEditorProposalController<Read extends EditorRead>(options:
   function reset() {
     options.getEditor()?.clearSnapshots()
     snapshots.clear()
-    applied.clear()
     undoRecords.clear()
   }
 

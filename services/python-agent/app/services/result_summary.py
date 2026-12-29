@@ -15,7 +15,7 @@ log = logging.getLogger(__name__)
 HINTS = '_chunk_hints'
 MAX_EXTRA_TOKENS = 600
 READ_HINT = (
-    '目录路径与摘要只供定位，不是证据。选中目录片段后调用 read_task_result，'
+    '目录路径与摘要只供定位，不是证据。按目录的 read_tool 回读，批量入口将定位参数放进 requests 数组，'
     '只传 source_task_id=该目录的 task_id 和 citation_id=该片段的 id。'
     '不要同时传 query、queries 或 section_id。')
 

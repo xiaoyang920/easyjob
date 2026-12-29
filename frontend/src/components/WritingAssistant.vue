@@ -11,10 +11,11 @@
           title="拖动调整宽度，双击恢复默认；方向键微调"
           @pointerdown="startResize" @pointermove="moveResize" @pointerup="stopResize" @pointercancel="stopResize" @lostpointercapture="stopResize"
           @keydown="resizeWithKeyboard" @dblclick="resetWidth"></div>
-        <AiChat ref="chat" embedded writing :writing-scope="conversationScope" :get-editor-context="() => contextLinked ? getEditorContext() : null" @close="emit('close')" @login-required="emit('loginRequired')" @reference-requested="quoteReference" @reference-ready="flushSelectionRequest"
+        <AiChat ref="chat" embedded writing :selection-only="selectionOnly" :writing-scope="conversationScope" :get-editor-context="() => contextLinked ? getEditorContext() : null" @close="emit('close')" @login-required="emit('loginRequired')" @reference-requested="quoteReference" @reference-ready="flushSelectionRequest"
           @reference-attached="(id, text) => emit('referenceAttached', id, text)" @references-changed="ids => emit('referencesChanged', ids)">
           <template #context-tools>
-            <div class="writing-context-bar"><span>{{ contextLinked ? '已关联当前文章 · 提问时读取最新内容' : '未关联文章，仅进行对话' }}</span>
+            <slot v-if="selectionOnly" name="selection" />
+            <div v-else class="writing-context-bar"><span>{{ contextLinked ? '已关联当前文章 · 提问时读取最新内容' : '未关联文章，仅进行对话' }}</span>
               <button type="button" :aria-pressed="contextLinked" @click="contextLinked = !contextLinked">{{ contextLinked ? '取消关联' : '关联文章' }}</button></div>
           </template>
           <template #message-tools="{ message }">
@@ -43,7 +44,8 @@ const props = withDefaults(defineProps<{
   minWidth?: number
   maxWidth?: number
   conversationScope: string
-  getDraft: () => { title: string; summary: string; html: string; selection?: string }
+  selectionOnly?: boolean
+  getDraft?: () => { title: string; summary: string; html: string; selection?: string }
   getEditorContext: () => EditorSnapshot | null
   applyEdit: (proposal: EditorProposal) => EditOutcome
   undoEdit: (proposal: EditorProposal) => EditOutcome
@@ -107,7 +109,7 @@ function quoteReference(kind: WritingReferenceKind) {
   catch { ElMessage.warning('暂时无法读取编辑器，请稍后重新引用') }
 }
 function quoteSelection() {
-  const text = props.getDraft().selection
+  const text = props.getDraft?.().selection
   if (!text) { ElMessage.info('先在正文中选中需要讨论或修改的文字'); return }
   if (text.length > 12000) { ElMessage.info('选中文字较长，请缩小到 12000 字以内'); return }
   if (chat.value?.attachReference({ kind: 'selection', text, truncated: false })) contextLinked.value = true
@@ -136,7 +138,8 @@ watch([() => props.open, chat, () => props.selectionRequest], async ([open]) => 
 
 function quoteDraft() {
   // Read a fresh snapshot only on request; only plain text enters the prompt.
-  const draft = props.getDraft()
+  const draft = props.getDraft?.()
+  if (!draft) return
   const doc = new DOMParser().parseFromString(draft.html, 'text/html')
   doc.querySelectorAll('script,style,noscript').forEach(node => node.remove())
   doc.querySelectorAll('br').forEach(node => node.replaceWith('\n'))

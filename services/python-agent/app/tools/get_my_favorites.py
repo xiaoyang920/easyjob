@@ -23,7 +23,7 @@ def _valid(selector, limit):
             and all(type(i) is int and 0 < i < 2**63 for i in selector['ids']))
 
 
-@agent_tool(label='查询我的收藏', capability='favorites_read', visibility='private',
+@agent_tool(namespace='account', label='查询我的收藏', capability='favorites_read', visibility='private',
             keywords=('书签', '收藏夹', '存过', 'favorite', 'favourite', 'bookmark'))
 async def get_my_favorites(
     context: ToolContext,

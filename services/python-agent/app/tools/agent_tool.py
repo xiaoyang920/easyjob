@@ -41,6 +41,7 @@ class AgentTool:
     handler: Callable
     cache_guard: Callable | None = None
     keywords: tuple[str, ...] = ()
+    namespace: str = ''
 
 
 _RESERVED = frozenset(key.replace('_', '') for key in {
@@ -55,7 +56,7 @@ def _contains_context(annotation):
 
 
 def agent_tool(*, label: str, capability: str, visibility='private', name=None,
-               timeout_seconds=120, cache: CachePolicy | None = None, cache_guard=None, keywords=()):
+               timeout_seconds=120, cache: CachePolicy | None = None, cache_guard=None, keywords=(), namespace=''):
     """Compile only business parameters into the model schema. Registration is separate."""
     def decorate(fn):
         tool_name = fn.__name__ if name is None else name
@@ -83,5 +84,5 @@ def agent_tool(*, label: str, capability: str, visibility='private', name=None,
             raise ValueError(f'{tool_name}: argument aliases are not supported')
         args.model_json_schema()
         return AgentTool(tool_name, label, capability, visibility, timeout_seconds, cache,
-                         inspect.getdoc(fn) or label, args, fn, cache_guard, keywords)
+                         inspect.getdoc(fn) or label, args, fn, cache_guard, keywords, namespace)
     return decorate

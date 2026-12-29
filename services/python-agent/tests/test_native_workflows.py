@@ -49,7 +49,8 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
         model = StreamingModel(responses=[[AIMessageChunk(content=abandoned)],
             response('create_article_draft', 'draft', {'instruction': '把小说简介写成草稿'})])
         content = DraftOutput(title='小说简介', summary='内容摘要', content='这是小说简介的草稿正文。')
-        with patch.object(native.settings, 'AGENT_MAIN_LOOP_MODE', 'native_stream'), \
+        with patch.multiple(native.settings, AGENT_MAIN_LOOP_MODE='native_stream', TOOL_PILOT_USERS={'7'},
+                            RESULT_READ_MODE='batch', TOOL_NAMESPACES_ENABLED=False, EDITOR_PATCH_ENABLED=False), \
                 patch.object(native, 'get_llm', return_value=model), \
                 patch.object(staged_runtime, 'run_repository', repository()), \
                 patch.object(writing_worker, 'generate_draft', AsyncMock(return_value=content)) as generate, \
@@ -62,6 +63,7 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
             save.assert_not_awaited()
             saved = await graph.ainvoke(Command(resume={'runId': RUN_ID, 'draftHash': approval['draftHash'],
                                                        'action': 'approve'}), config)
+        self.assertEqual(['batch_read'], saved['native_tool_features'])
         self.assertEqual('你重新试下', state['user_message'])
         self.assertEqual('写成草稿，只查站内', state['native_draft_request'])
         self.assertEqual(['plugin_read', 'web_search'], state['restricted_capabilities'])
@@ -147,6 +149,12 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
         self.assertEqual('', requested_draft('你去试试啊', history, {'saved_draft_id': '42'}))
 
     async def test_previous_web_task_then_directory_redirect_to_real_read_before_draft(self):
+        await self.check_draft_redirect(batch=False)
+
+    async def test_single_web_source_uses_batch_reader_before_draft_approval_in_pilot(self):
+        await self.check_draft_redirect(batch=True)
+
+    async def check_draft_redirect(self, batch):
         from app.services.run_history import RunHistory
 
         row = SimpleNamespace(_mapping={'status': 'succeeded', 'run_id': 'prev', 'result_json': {}})
@@ -166,9 +174,15 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
         def draft_call(dep, cid):
             return response('create_article_draft', cid, {'instruction': '介绍齐鲁工业大学',
                             'depends_on': [dep], 'requires_evidence': True})
+        reader = 'read_task_result'
         read = {'source_task_id': key, 'allow_web': True}
+        if batch:
+            state['native_tool_features'] = ['batch_read']
+            directory['read_tool'] = reader
+            reader = 'read_task_results'
+            read = {'requests': [{'source_task_id': key}], 'allow_web': True}
         model = StreamingModel(responses=[draft_call('native_1_1', 'old'), draft_call(key, 'index'),
-            response('read_task_result', 'read', read), draft_call('native_3_0', 'draft')])
+            response(reader, 'read', read), draft_call('native_3_0', 'draft')])
         config = {'configurable': {'thread_id': 'school-web', 'execution_token': 'first'}}
         draft = DraftOutput(title='学校介绍', summary='简介', content=source['result'] + '[native_1_1:web1]')
         with (patch.object(native.settings, 'AGENT_WEB_SEARCH_ENABLED', True),
@@ -185,6 +199,9 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
             graph = builder._build_graph().compile(checkpointer=InMemorySaver())
             await graph.ainvoke(state, config)
             approval = interrupt_payload(await graph.aget_state(config))
+        if batch:
+            self.assertEqual(reader, runtime_payload(model.requests[0])['public_source_index'][key]['read_tool'])
+            self.assertEqual('read_task_result', directory['read_tool'])
         for request in model.requests[1:3]:
             receipt = json.loads(tool_receipts(request)[-1].content)
             self.assertEqual([read], receipt['suggested_reads'])
@@ -230,6 +247,18 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
         self.assertIn(source['result'], generate.await_args.args[0])
         save.assert_not_awaited()
 
+    def test_single_and_batch_read_schemas_distinguish_literal_and_any_match(self):
+        for name in ('read_task_result', 'read_task_results'):
+            schema = next(item for item in native.tool_schemas(workflow_state('查资料')) if item['name'] == name)
+            args = schema['parameters']
+            locator = args if name == 'read_task_result' else args['$defs']['ResultSelection']
+            self.assertIn('连续', locator['properties']['query']['description'])
+            self.assertIn('命中任一', locator['properties']['queries']['description'])
+            self.assertIn('allow_web=true', schema['description'])
+            self.assertFalse(args['properties']['allow_web']['default'])
+            restricted = next(item for item in native.tool_schemas(workflow_state('只查站内')) if item['name'] == name)
+            self.assertNotIn('allow_web', str(restricted))
+
     async def test_draft_reaches_approval_after_an_empty_historical_read(self):
         from test_editor_tools import snapshot
 
@@ -252,7 +281,8 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
         ])
         config = {'configurable': {'thread_id': 'draft-after-empty-read', 'execution_token': 'first'}}
         draft = DraftOutput(title='项目周报', summary='阶段进展', content='第一周完成接口联调。')
-        with patch.object(native, 'get_llm', return_value=model), \
+        with patch.object(action_runtime, 'activity', AsyncMock()) as activity, \
+                patch.object(native, 'get_llm', return_value=model), \
                 patch.object(native.public_sources, 'load', AsyncMock(return_value={source_id: source})) as load, \
                 patch.object(staged_runtime, 'run_repository', repository()), \
                 patch.object(writing_worker, 'generate_draft', AsyncMock(return_value=draft)) as generate, \
@@ -267,6 +297,8 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
         save.assert_not_awaited()
         discovery_receipt = json.loads(tool_receipts(model.requests[1])[-1].content)
         first_read = json.loads(tool_receipts(model.requests[2])[-1].content)
+        self.assertTrue(any(call.args[1:4] == ('task', '回读任务结果', 'no_match')
+                            for call in activity.await_args_list))
         alias_read = json.loads(tool_receipts(model.requests[3])[-1].content)
         self.assertEqual(native.WORKFLOW_ALREADY_LOADED, discovery_receipt['code'])
         self.assertEqual('insufficient_evidence', first_read['status'])

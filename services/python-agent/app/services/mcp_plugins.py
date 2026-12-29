@@ -740,7 +740,7 @@ def plugin_model_context(state):
         context['connector_status_policy'] = (
             'available_plugins 和 available_plugin_tools 由服务端列出当前会话已启用且连接配置齐备的连接器。'
             '用户只问是否已连接时，直接依据这两份目录回答，无需调用工具。具体资源权限和远端可达性由实际调用验证。'
-            '工具目录通过 available_plugin_tools 直接使用，不能用 read_task_result 或 read_task_results 回读。')
+            '工具目录通过 available_plugin_tools 直接使用，不能用公共资料回读工具读取插件目录。')
     return context
 
 

@@ -167,6 +167,33 @@ class NativeResponsesTests(IsolatedAsyncioTestCase):
                           ('function_call_output','coins'), ('function_call_output','site2')],
                          [(b['type'], b['call_id']) for b in captured[2]['input'] if 'call_id' in b])
 
+    async def test_empty_search_notice_follows_all_parallel_outputs_on_wire(self):
+        from langchain_core.messages import AIMessage, ToolMessage
+        from app.graph.tool_router import build_tool_view
+
+        state = workflow_state('查询天气')
+        view = build_tool_view(state, native.tool_schemas(state))
+        model = native.native_model(responses=True).bind_tools(view.schemas)
+        for status in ('no_match', 'blocked', 'succeeded'):
+            with self.subTest(status=status):
+                receipt = {'status': status, 'tools': [{'name': 'get_my_coins'}] if status == 'succeeded' else []}
+                messages = [AIMessage(content='', tool_calls=[
+                    tool('search_tools', 'find', {'query': '天气'}),
+                    tool('web_search', 'weather', {'query': '杭州'}),
+                    tool('search_knowledge', 'articles', {'query': '杭州'})]),
+                    ToolMessage(name='search_tools', content=json.dumps(receipt), tool_call_id='find'),
+                    ToolMessage(name='web_search', content='{}', tool_call_id='weather'),
+                    ToolMessage(name='search_knowledge', content='{}', tool_call_id='articles'),
+                    HumanMessage(name='easyjob_runtime', content='{}')]
+                replay, _ = view.bind_history(state, messages)
+                wire = model.bound._get_request_payload(replay, **model.kwargs)['input']
+                self.assertEqual(['tool_search_call', 'function_call', 'function_call',
+                                  'tool_search_output', 'function_call_output', 'function_call_output',
+                                  'message', 'message'], [item['type'] for item in wire])
+                self.assertEqual(['find', 'weather', 'articles'] * 2, [item['call_id'] for item in wire[:6]])
+                self.assertIn('tool_search_status', str(wire[6]))
+                self.assertIn('easyjob_runtime', str(wire[7]))
+
     async def test_proxy_can_mix_reads_but_cannot_use_grant_from_same_batch(self):
         state = workflow_state('查余额和站内文章')
         proxy = tool('execute_tool', 'proxy', {'name': 'get_my_coins', 'arguments_json': '{}'})

@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 
 test.use({ actionTimeout: 8000 })
 const content = '<p>相同的文字。第一段保持不变。</p><p><strong>相同的文字。</strong>第二段待润色。<a href="https://example.org/doc">保留链接</a></p>'
-async function fixture(page: Page, target: 'title' | 'summary' | 'body' | 'selection' = 'selection', delayed = false) {
+async function fixture(page: Page, target: 'title' | 'summary' | 'body' | 'selection' = 'selection', delayed = false, withSummary = false) {
   await page.setViewportSize({ width: 1440, height: 900 })
   const errors: string[] = [], sent: any[] = []
   page.on('pageerror', error => errors.push(error.message))
@@ -23,8 +23,11 @@ async function fixture(page: Page, target: 'title' | 'summary' | 'body' | 'selec
         target, before: target === 'title' ? snapshot.title : target === 'summary' ? snapshot.summary : target === 'body' ? snapshot.content : snapshot.selection,
         after: target === 'title' ? 'AI 建议的新标题' : target === 'summary' ? '根据当前正文生成的摘要。' : target === 'body' ? '# 新的正文标题\n\n更清晰的段落。\n\n```java\nif (x < 2) run();\n```' : '已经润色的文字。',
         explanation: '保留原意，让表达更清楚。', format: target === 'body' ? 'markdown' : 'text' } : null
+      const edits = proposal ? [proposal] : []
+      if (proposal && withSummary) edits.push({ ...proposal, id: 'a'.repeat(64), target: 'summary',
+        before: snapshot.summary, after: '独立摘要', format: 'text' })
       const events = ['__CONV_ID__:101', '__RUN_ID__:editor-tools-run', '__REPLY__:{"content":"已准备修改建议，请确认后应用。"}',
-        ...(proposal ? [`__EDITOR_EDITS__:${JSON.stringify([proposal])}`] : []), '[DONE]']
+        ...(proposal ? [`__EDITOR_EDITS__:${JSON.stringify(edits)}`] : []), '[DONE]']
       return route.fulfill({ contentType: 'text/event-stream', body: events.map(data => `data:${data}\n\n`).join('') })
     }
     let data: any = []
@@ -121,6 +124,26 @@ test('title proposal is a preview until confirmed and can be reverted', async ({
   await expect(page.locator('.title-input')).toHaveValue('AI 建议的新标题')
   await review.getByRole('button', { name: '撤销本次修改', exact: true }).click()
   await expect(page.locator('.title-input')).toHaveValue('原来的标题')
+  expect(errors).toEqual([])
+})
+
+test('title and summary from one response can be applied and undone separately', async ({ page }) => {
+  const { errors } = await fixture(page, 'title', false, true)
+  const original = await documentMarkup(page)
+  const panel = await ask(page, '改标题和摘要')
+  const cards = panel.getByRole('region', { name: '待确认修改' })
+  await expect(cards).toHaveCount(2)
+  const title = cards.filter({ hasText: '标题修改建议' })
+  const summary = cards.filter({ hasText: '摘要修改建议' })
+  await summary.getByRole('button', { name: '应用修改', exact: true }).click()
+  await expect(page.locator('.summary-input')).toHaveValue('独立摘要')
+  await expect(page.locator('.title-input')).toHaveValue('原来的标题')
+  await title.getByRole('button', { name: '应用修改', exact: true }).click()
+  await expect(page.locator('.title-input')).toHaveValue('AI 建议的新标题')
+  await summary.getByRole('button', { name: '撤销本次修改' }).click()
+  await expect(page.locator('.summary-input')).toHaveValue('原来的摘要')
+  await expect(page.locator('.title-input')).toHaveValue('AI 建议的新标题')
+  expect(await documentMarkup(page)).toBe(original)
   expect(errors).toEqual([])
 })
 
@@ -314,6 +337,9 @@ for (const change of ['text', 'format', 'delete'] as const) {
     await selectSecondParagraph(page)
     const panel = await ask(page)
     await expect.poll(() => sent.length).toBe(1)
+    // Move focus back from the assistant, then wait for a fresh Slate selection.
+    await editor.locator('p').first().click()
+    await expect(page.locator('.w-e-hover-bar')).toBeHidden()
     await selectSecondParagraph(page)
     if (change === 'format') {
       const original = await documentMarkup(page)

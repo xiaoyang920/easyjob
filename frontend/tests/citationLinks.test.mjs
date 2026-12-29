@@ -4,6 +4,16 @@ import { JSDOM } from 'jsdom'
 import { marked } from 'marked'
 import { linkCitations, formatCitationHtml, draftBodyHtml } from '../src/utils/citationLinks.ts'
 import { articleTextIndex } from '../src/utils/commentAnchors.ts'
+import { formatLegacyArticleLabels } from '../src/utils/aiMarkdown.ts'
+
+test('old article labels display as bold without shifting quote anchors or parsing code', () => {
+  const html = '<p>**梅雨季（5~6月）**是雨季。</p><pre><code>**冬季（12~2月）**冷</code></pre><p>正文 **有意保留**</p>'
+  const root = body(formatLegacyArticleLabels(html))
+  assert.equal(root.querySelector('strong').textContent, '梅雨季（5~6月）')
+  assert.equal(root.querySelectorAll('span[hidden]').length, 2)
+  assert.equal(root.querySelectorAll('strong').length, 1)
+  assert.equal(articleTextIndex(root).text, articleTextIndex(body(html)).text)
+})
 
 const dom = new JSDOM('')
 globalThis.DOMParser = dom.window.DOMParser

@@ -18,7 +18,7 @@ async def get_my_decorations(context: ToolContext, page: Page = 1, limit: Limit 
     return ToolResult(data={'items': items[start:start + limit], 'has_more': len(items) > start + limit})
 
 
-@agent_tool(label='查询我的订单', capability='order_read',
+@agent_tool(namespace='account', label='查询我的订单', capability='order_read',
             keywords=('支付', '付款', '买', '兑换', '商城', '装扮', '套餐', '消费', '花了', 'order', 'purchase'))
 async def get_my_orders(
     context: ToolContext,
@@ -34,13 +34,13 @@ async def get_my_orders(
     return ToolResult(data=await blog_client.list_orders(context.user_id, page, limit, category, state, order_id or ''))
 
 
-@agent_tool(label='查询我的硬币余额', capability='coin_read', keywords=('钱包', '剩多少币', 'coin', 'balance'))
+@agent_tool(namespace='account', label='查询我的硬币余额', capability='coin_read', keywords=('钱包', '剩多少币', 'coin', 'balance'))
 async def get_my_coins(context: ToolContext) -> ToolResult:
     """实时查询本人当前可用硬币余额 balance。不能用累计收入或历史订单推算余额。"""
     return ToolResult(data=await blog_client.read_coins(context.user_id))
 
 
-@agent_tool(label='查询我的通知', capability='notification_read',
+@agent_tool(namespace='account', label='查询我的通知', capability='notification_read',
             keywords=('未读', '消息', '谁赞', '谁给我', '关注我', '驳回', 'notification', 'unread'))
 async def get_my_notifications(
     context: ToolContext,

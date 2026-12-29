@@ -10,6 +10,11 @@ from app.services.traced_chat_model import model_message_text
 
 live_answer_controls = ContextVar('live_answer_controls', default=None)
 REFERENCE_TAIL = re.compile(r'\[[a-z0-9_:]*\]?$')
+# Stop before a complete site URL or a host still being streamed. Once the
+# destination is known to be unrelated, its text can flow normally again.
+PENDING_LINK = re.compile(
+    r'(?:https?://|www\.|//|easyjob\.com)[a-z0-9.:-]*(?:/article/|(?:/[a-z]{0,7})?$)'
+    r'|/article/', re.I)
 TOOL_MARKUP = re.compile(r'<\s*/?\s*[|｜][|｜\s]*DSML', re.IGNORECASE)
 TOOL_MARKUP_TAIL = re.compile(r'<\s*/?\s*(?:[|｜][|｜\s]*(?:D(?:S(?:M)?)?)?)?\Z', re.IGNORECASE)
 NATIVE_ANSWER_NODES = {'native_main_node', 'native_answer_node'}
@@ -239,6 +244,12 @@ class DirectAnswerStream:
         return fields
 
     def publish_text(self, key, reply, citations, facts, force, *, native=False):
+        # Hold a possible article URL until the final, evidence-checked reply.
+        # Never publish a guessed host while a URL is split across model chunks.
+        if pending := PENDING_LINK.search(reply):
+            if pending.start() <= len(self.text):
+                return []
+            reply = reply[:pending.start()]
         if not reply.strip() or reply == self.text:
             return []
         from app.graph.staged_runtime import invalid_references

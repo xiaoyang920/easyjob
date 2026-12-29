@@ -13,6 +13,7 @@ from app.security.tool_policies import READ_POLICIES
 from app.services.tool_cache import CachePolicy
 from app.tools.agent_tool import AgentTool
 from app.tools.account_queries import get_my_orders, get_my_coins, get_my_notifications, get_my_decorations
+from app.tools.public_videos import read_video, search_videos
 from app.tools.public_details import get_article_detail, get_user_profile
 from app.tools.conversation_history import read_conversation_messages, search_conversation_history
 from app.tools.get_article_comments import get_article_comments
@@ -29,6 +30,7 @@ class PublicQuery:
     timeout_seconds: int = 120
     cache: CachePolicy | None = None
     keywords: tuple[str, ...] = ()
+    namespace: str = ''
 
     @property
     def name(self):
@@ -71,6 +73,8 @@ def business_catalog(*queries: PublicQuery | AgentTool):
             raise ValueError(f'Invalid cache policy for business tool: {name}')
         if not query.label.strip() or query.args.model_config.get('extra') != 'forbid' or not query.args.model_config.get('strict'):
             raise ValueError(f'Invalid business tool contract: {name}')
+        if not isinstance(query.namespace, str) or (query.namespace and not re.fullmatch(r'[a-z][a-z0-9_]{0,31}', query.namespace)):
+            raise ValueError(f'Invalid business namespace: {name}')
         if not isinstance(query.keywords, tuple) or any(not isinstance(k, str) or not k.strip() for k in query.keywords):
             raise ValueError(f'Invalid tool keywords: {name}')
         catalog[name] = query
@@ -84,9 +88,11 @@ def public_catalog(*queries: PublicQuery):
 
 
 BUSINESS_TOOLS = business_catalog(
-    PublicQuery(get_article_comments, '读取文章评论', keywords=('留言', '回复', 'comment')),
-    PublicQuery(get_user_articles, '读取用户公开文章', keywords=('作品', '发过', '发布', '投稿', '博文', 'posts')),
-    PublicQuery(get_trending_topics, '读取热门话题', cache=CachePolicy('global', 60),
+    search_videos,
+    read_video,
+    PublicQuery(get_article_comments, '读取文章评论', namespace='article', keywords=('留言', '回复', 'comment')),
+    PublicQuery(get_user_articles, '读取用户公开文章', namespace='article', keywords=('作品', '发过', '发布', '投稿', '博文', 'posts')),
+    PublicQuery(get_trending_topics, '读取热门话题', namespace='topic', cache=CachePolicy('global', 60),
                 keywords=('热榜', '热搜', '趋势', '标签', 'trending')),
     search_conversation_history,
     read_conversation_messages,

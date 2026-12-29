@@ -457,6 +457,8 @@ def evidence_catalog(sources):
     for source in sources:
         for field in ('content', 'title', 'url'):
             value = str(source.get(field) or '')
+            if field == 'url' and source.get('articleId') and source.get('href'):
+                value = source['href']
             # Bounded slices are audit data only; never render these as answers.
             for start in range(0, len(value), 1200):
                 key = f'e{len(catalog) + 1}'

@@ -11,6 +11,7 @@ from redis.exceptions import RedisError
 from app.clients.mysql_client import db
 from app.clients.redis_client import redis_pool, stream_read_pool
 from app.config import settings
+from app.services.article_delivery import present_answer
 from app.services.execution_admission import execution_admission
 from app.services.run_repository import run_repository
 from app.services.executor_heartbeat import maintain_executor
@@ -43,6 +44,7 @@ def final_frames(run):
     elif run['status'] == 'cancelled':
         yield 'data:__AGENT_EVENT__:{"version":1,"kind":"status","status":"cancelled"}\n\n'
     elif result.get('reply'):
+        result = present_answer(result)
         for marker, value in [('__ARTICLES__:', result.get('articles', [])), ('__CITATIONS__:', result.get('citations', [])),
                               ('__EDITOR_EDITS__:', result.get('editor_edits', [])),
                               ('__REPLY__:', {'content': result['reply']})]:

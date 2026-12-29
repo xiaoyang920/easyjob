@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { renderChatMarkdown, renderUserChatMarkdown } from '../src/utils/chatMarkdown.ts'
+import { renderEditorMarkdown } from '../src/utils/aiMarkdown.ts'
+
+test('AI preview and editing recognize CJK labels without consuming ranges, code or escapes', () => {
+  for (const render of [renderChatMarkdown, renderEditorMarkdown]) {
+    const html = render('**梅雨季（5~6月）**是雨季，**夏季（7~8月）**高温，**冬季（12~2月）**最冷。**秋季**凉爽。')
+    for (const label of ['梅雨季（5~6月）', '夏季（7~8月）', '冬季（12~2月）', '秋季']) {
+      assert.ok(html.includes('<strong>' + label + '</strong>'), html)
+    }
+    assert.doesNotMatch(html, /<del>|\*\*/)
+    assert.match(render('`**示例（5月）**保留`'), /<code>\*\*示例（5月）\*\*保留<\/code>/)
+    assert.doesNotMatch(render('\\*\\*示例（5月）\\*\\*保留'), /<strong>/)
+    assert.doesNotMatch(render('```\n**示例（5月）**保留\n```'), /<strong>/)
+  }
+})
 
 test('AI replies keep tildes in numeric ranges without crossing bold markup', () => {
   const markdown = '最高约 <strong>24~25°C</strong>，最低约 <strong>11~12°C</strong>。'

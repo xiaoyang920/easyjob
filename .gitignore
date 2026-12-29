@@ -40,6 +40,9 @@
 !/docs/agent/
 /docs/agent/*
 !/docs/agent/README.md
+!/docs/agent/tools/
+/docs/agent/tools/*
+!/docs/agent/tools/tool-abstraction-plan.md
 !/docs/agent/runtime/
 /docs/agent/runtime/*
 !/docs/agent/runtime/agent-direct-gateway.md

@@ -32,7 +32,7 @@ async def _profile_current(text, cached, author_id):
     return await _project(text, cached, 'public_profile', author_id, 'authorId')
 
 
-@agent_tool(label='查询文章详情', capability='platform_read', visibility='public',
+@agent_tool(namespace='article', label='查询文章详情', capability='platform_read', visibility='public',
             keywords=('标题', '摘要', '发布时间', 'article', '博文'),
             cache=CachePolicy('global', 30), cache_guard=_article_current)
 async def get_article_detail(article_id: BlogId) -> ToolResult:
@@ -42,7 +42,7 @@ async def get_article_detail(article_id: BlogId) -> ToolResult:
     return ToolResult(data=await blog_client.public_read('article_detail', target_id=article_id))
 
 
-@agent_tool(label='查询公开资料', capability='platform_read', visibility='public',
+@agent_tool(namespace='profile', label='查询公开资料', capability='platform_read', visibility='public',
             keywords=('昵称', '简介', '个人空间', '粉丝', '关注数', '用户', 'profile'),
             cache=CachePolicy('global', 30), cache_guard=_profile_current)
 async def get_user_profile(author_id: BlogId) -> ToolResult:

@@ -29,7 +29,7 @@
               </div>
             </div>
             <div v-else-if="entry.kind === 'activity' && entry.item" class="activity-item">
-              <span class="item-mark" :class="entry.item.status">{{ entry.item.status === 'done' ? '✓' : entry.item.status === 'error' ? '!' : entry.item.status === 'paused' ? 'Ⅱ' : '·' }}</span>
+              <span class="item-mark" :class="entry.item.status">{{ entry.item.status === 'done' ? '✓' : entry.item.status === 'error' ? '!' : entry.item.status === 'paused' ? 'Ⅱ' : entry.item.status === 'no_match' ? '–' : '·' }}</span>
               <div class="item-content">
                 <div class="item-title">
                   {{ entry.item.label }}
@@ -152,6 +152,7 @@ const summary = computed(() => {
 .item-mark { display: inline-flex; width: 13px; flex-shrink: 0; justify-content: center; color: var(--ej-muted); line-height: 20px; }
 .item-mark.active { color: color-mix(in srgb, #566577 var(--ej-shade), var(--ej-ink)); animation: activity-pulse 1.2s ease-in-out infinite; }
 .item-mark.done { color: #6b947d; }
+.item-mark.no_match + .item-content .item-title { color: var(--ej-muted); }
 .item-mark.error { color: #bb6a54; }
 .item-mark.paused { color: #b39a65; }
 .item-content { flex: 1; min-width: 0; }

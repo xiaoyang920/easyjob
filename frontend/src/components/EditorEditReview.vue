@@ -25,7 +25,7 @@ const originalText = computed(() => props.proposal.target === 'body'
 function apply() {
   const result = props.applyEdit(props.proposal)
   notice.value = result.message
-  state.value = result.ok ? 'applied' : 'error'
+  state.value = result.ok ? 'applied' : result.retryable ? 'pending' : 'error'
 }
 function undo() {
   const result = props.undoEdit(props.proposal)

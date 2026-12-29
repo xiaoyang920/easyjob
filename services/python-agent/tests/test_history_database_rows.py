@@ -33,7 +33,7 @@ class HistoryDatabaseRows(IsolatedAsyncioTestCase):
 
     async def test_followup_loads_previous_sources_before_draft_workflow(self):
         _, stored = stored_directory(public_result())
-        fields = stored._mapping
+        fields = dict(stored._mapping)
         record = self.row(**(fields | {'observed_at': fields['observed_at'].isoformat()}))
         sources = PublicSources(SimpleNamespace(fetch_all=AsyncMock(return_value=[record])))
         history = SimpleNamespace(previous=AsyncMock(return_value=({}, {})), public_directory=sources.directory)

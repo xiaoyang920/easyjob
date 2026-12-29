@@ -13,6 +13,7 @@ from app.graph.staged_plan import ExecutionTask, load_execution_task
 from app.graph.nodes.search_worker import search_worker_node
 from app.graph.nodes.analysis_worker import analysis_worker_node
 from app.services.run_repository import run_repository
+from app.services.article_delivery import article_links
 from app.services.evidence_verifier import verify_public_evidence
 from app.services.agent_events import activity, node_activity
 from app.security.capabilities import task_capabilities
@@ -165,7 +166,15 @@ def used_evidence(text, citations, cards):
     """Allowed evidence is not automatically a source used in the answer."""
     visible_text = re.sub(r"```.*?```|`[^`]*`", "", text, flags=re.DOTALL)
     referenced = set(REFERENCE.findall(visible_text))
+    _, linked = article_links(text, citations)
     selected = [c for c in citations if str(c["id"]) in referenced]
+    # A direct link without a badge still needs a source on replay.
+    linked.difference_update(str(c.get("articleId")) for c in selected)
+    for source in citations:
+        aid = str(source.get('articleId'))
+        if aid in linked:
+            selected.append(source)
+            linked.remove(aid)
     article_ids = {str(c.get("articleId")) for c in selected if c.get("articleId")}
     return selected, [card for card in cards if str(card["articleId"]) in article_ids]
 
@@ -361,6 +370,8 @@ async def final_gate(state, *, review_chat=False):
     from app.graph.delivery_recovery import can_lookup, supplemented_evidence
     state, evidence = supplemented_evidence(state, evidence)
     citations = evidence.get('citations', state.get('citations') or [])
+    if not state.get('draft_article_id'):
+        text, _ = article_links(text, citations)
     if invalid_references(text, citations):
         raise ValueError("最终回复包含不存在的引用")
     from app.services.grounding import AUDIT_VERSION, verify_delivery, EvidenceLookupNeeded
@@ -401,15 +412,20 @@ async def final_gate(state, *, review_chat=False):
         if not (review_chat or resume_review):
             await verify_public_evidence(citations)
         # Review the actual proposed replacement, not just the surrounding reply.
-        replacement = edits[0]['after']
-        reviewed, edit_audit = await verify_delivery(state, replacement, citations, allow_retrieval=False)
-        if reviewed != replacement or edit_audit.get('status') not in ('verified', 'not_required'):
-            edits = []
-            text += '\n\n修改建议未通过内容核验，请调整要求后重试。'
+        for edit in edits:
+            replacement = edit['after']
+            reviewed, edit_audit = await verify_delivery(state, replacement, citations, allow_retrieval=False)
+            if reviewed != replacement or edit_audit.get('status') not in ('verified', 'not_required'):
+                edits = []
+                text += '\n\n修改建议未通过内容核验，请调整要求后重试。'
+                break
         else:
             await assert_run(state)
             edits = [{**edit, 'citations': citations} for edit in edits]
     await verify_public_evidence(citations)
+    # A semantic repair may itself have introduced a URL.
+    if not state.get('draft_article_id') and (review_chat or resume_review):
+        text, _ = article_links(text, citations)
     audit['text_hash'] = hashlib.sha256(text.encode()).hexdigest()
     return {'final_reply': text, 'grounding_audit': audit, 'delivery_evidence': evidence, 'editor_edits': edits,
             'delivery_review': {'phase': 'complete', 'lookup_count': audit.get('lookup_count', 0)}}

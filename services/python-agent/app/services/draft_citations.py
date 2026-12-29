@@ -4,6 +4,7 @@ import re
 from urllib.parse import urlsplit
 
 from markdown_it import MarkdownIt
+from markdown_it.rules_inline import emphasis
 from markdown_it.token import Token
 
 REFERENCE = re.compile(r'\[((?:[a-z][a-z0-9_]*:)?(?:web)?\d+)\]')
@@ -26,6 +27,20 @@ def source_href(source):
     except ValueError:
         pass
     return None
+
+
+def _cjk_emphasis(state, silent):
+    # CommonMark treats the ** in “**夏季（7~8月）**高温” as opening-only.
+    # Let the normal delimiter balancer close it, without rewriting Markdown or code.
+    start = state.pos
+    if not emphasis.tokenize(state, silent):
+        return False
+    if (start and state.src[start:state.pos] == '**'
+            and state.src[start - 1] in '）)】》」』”’：:！？。'
+            and state.pos < state.posMax and '\u3400' <= state.src[state.pos] <= '\u9fff'):
+        for marker in state.delimiters[-2:]:
+            marker.close = True
+    return True
 
 
 def render_cited_markdown(content, citations=(), *, show_citations=True):
@@ -79,6 +94,7 @@ def render_cited_markdown(content, citations=(), *, show_citations=True):
         return True
 
     md = MarkdownIt('commonmark', {'html': False}).enable('table')
+    md.inline.ruler.at('emphasis', _cjk_emphasis)
     md.inline.ruler.before('link', 'evidence_citation', citation_rule)
     tokens = md.parse(content)
     output = []

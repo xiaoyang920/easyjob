@@ -5,6 +5,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from fakes import database_row
 from app.config import settings
 from app.graph.state_factory import create_initial_state
 from app.graph import main_agent, action_runtime
@@ -313,13 +314,15 @@ class ContextReadersTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_history_search_escapes_wildcards_and_returns_original_role(self):
         context = tool_context('search_conversation_history', {'keyword': 'a%b_', 'limit': 1})
-        rows = [SimpleNamespace(_mapping={'message_id': n, 'role': 'assistant', 'content': '原话', 'total_chars': 5000}) for n in (42, 41)]
+        rows = [database_row(message_id=n, role='assistant', content='原话', total_chars=5000,
+                             create_time='2026-12-24 15:18:30') for n in (42, 41)]
         with patch.object(ConversationService, 'require_owner', AsyncMock()), \
              patch.object(db, 'fetch_all', AsyncMock(return_value=rows)) as query:
             output = await self.history(context)
         data = json.loads(output['result'])
         self.assertEqual(query.call_args.args[1]['keyword'], '%a\\%b\\_%')
         self.assertTrue(data['has_more']); self.assertEqual(data['next_before_message_id'], '42')
+        self.assertEqual(data['messages'][0]['create_time'], '2026-12-24 15:18:30')
         self.assertEqual(data['messages'][0]['role'], 'assistant'); self.assertTrue(data['messages'][0]['has_more'])
 
     async def test_task_context_reloads_from_owned_run_after_interruption(self):

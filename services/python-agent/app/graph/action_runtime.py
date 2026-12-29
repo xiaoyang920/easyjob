@@ -165,9 +165,13 @@ async def _execute_tool(state, task, span):
         else:
             detail = result['result']
     status = "done" if result["status"] == "succeeded" else "error"
-    if status == 'done' and task.tool_name in ('read_task_result', 'read_task_results'):
-        titles = (activity_text(item.get('title')) for item in result['citations'][:2])
-        target = '、'.join(filter(None, titles))
+    if task.tool_name in ('read_task_result', 'read_task_results'):
+        if result['status'] == 'insufficient_evidence' and result.get('result_reads') == []:
+            # Only the activity is neutral. Empty reads still cannot support a draft.
+            status = 'no_match'
+        elif status == 'done':
+            titles = (activity_text(item.get('title')) for item in result['citations'][:2])
+            target = '、'.join(filter(None, titles))
     await activity(context, "task", label, status, **({'detail': detail} if detail else {}),
                    **({'target': target} if target else {}))
     result['tool_name'] = task.tool_name

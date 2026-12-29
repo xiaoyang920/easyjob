@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.clients.mysql_client import db
 from app.tools.public_queries import GUARDED_QUERIES, PRIVATE_QUERY_TOOLS, PUBLIC_QUERY_TOOLS, run_only_web_result
+from app.services.article_delivery import present_answer
 from app.services.evidence_verifier import verify_public_evidence
 from app.services.delivery_outcome import incomplete_delivery
 
@@ -195,6 +196,7 @@ class RunHistory:
         self.db, self.verifier = database, verifier
 
     async def history(self, cid, uid, messages, turn_ids=None):
+        messages = [present_answer(message, history=True) for message in messages]
         params = {'cid': cid, 'uid': uid}
         condition = ''
         # Creation columns default to CURRENT_TIMESTAMP in the DB session's

@@ -46,6 +46,7 @@ class AgentState(TypedDict):
     native_semantic_review: NotRequired[bool]
     native_phase_two: NotRequired[bool]
     native_full: NotRequired[bool]
+    native_tool_features: NotRequired[list[str]]
     native_discovered_tools: NotRequired[list[str]]
     native_workflows: NotRequired[list[str]]
     native_draft_request: NotRequired[str]

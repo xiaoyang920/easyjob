@@ -2,6 +2,20 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SseDecoder, readSse, createAgentState, applyAgentEvent, applyAnswerChunk, setRunStatus, restoreAgentState, deliveryReviewWarning } from '../src/utils/agentStream.ts'
 
+test('live and replayed empty reads are neutral while tool failures remain errors', () => {
+  const read = { version: 1, kind: 'activity', step: 'task', taskId: 'r', id: 'r/task', label: '回读任务结果' }
+  const empty = { version: 1, kind: 'result', taskId: 'r', id: 'r/result', text: '在指定范围内没有读到匹配片段。' }
+  const state = createAgentState()
+  applyAgentEvent(state, { ...read, status: 'active' })
+  applyAgentEvent(state, { ...read, status: 'no_match' })
+  setRunStatus(state, 'awaiting')
+  assert.equal(state.activities[0].status, 'no_match')
+  const replay = text => restoreAgentState({ runStatus: 'succeeded',
+    agentEvents: [{ ...read, status: 'error' }, { ...empty, text }] })
+  assert.equal(replay(empty.text).activities[0].status, 'no_match')
+  assert.equal(replay('工具未能返回可用结果。').activities[0].status, 'error')
+})
+
 test('SSE error exposes a valid OpenTelemetry trace identifier', async () => {
   const traceId = '0123456789abcdef'.repeat(2)
   const response = new Response(JSON.stringify({ detail: '连接失败' }), {

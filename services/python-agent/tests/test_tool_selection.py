@@ -94,7 +94,7 @@ class DynamicToolTests(IsolatedAsyncioTestCase):
             offered_prefixes.append(json.dumps(schemas, ensure_ascii=False))
             return schemas
 
-        with patch.object(native, 'native_model', return_value=model), patch.object(native, 'select_schemas', capture), \
+        with patch.object(native, 'native_model', return_value=model), patch('app.graph.tool_router.select_schemas', capture), \
                 patch.object(blog_client, 'read_coins', AsyncMock(return_value={'balance': 137})) as read:
             frames, result = await streamed_graph(state, DirectAnswerStream(), metrics)
         read.assert_awaited_once_with(7)
@@ -114,6 +114,7 @@ class DynamicToolTests(IsolatedAsyncioTestCase):
         counts = [x['deferred_schema_count'] for x in metrics.snapshot()['token_calibration']]
         self.assertGreater(counts[0], 0)
         self.assertEqual([counts[0]] * 3, counts)
+        self.assertEqual({'discovery'}, {x['tool_protocol'] for x in metrics.snapshot()['token_calibration']})
 
     async def test_parallel_business_reads_reuse_and_deduplicate_real_arguments(self):
         state = workflow_state('查余额和订单')

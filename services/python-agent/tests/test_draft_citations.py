@@ -14,6 +14,16 @@ class DraftCitationTests(unittest.TestCase):
     def draft(self, content):
         return SimpleNamespace(title='标题', summary='摘要', content=content)
 
+    def test_chinese_labels_before_prose_preserve_code_ranges_and_evidence(self):
+        content = ('**梅雨季（5~6月）**是雨季[research:web7]。**夏季（7~8月）**高温。'
+                   '**冬季（12~2月）**最冷。\n\n`**示例（1）**保留`\n\n```\n**代码（2）**不动\n```')
+        html = render_draft(self.draft(content), SOURCES)
+        for label in ('梅雨季（5~6月）', '夏季（7~8月）', '冬季（12~2月）'):
+            self.assertIn(f'<strong>{label}</strong>', html)
+        self.assertNotIn('[research:web7]', html)
+        self.assertIn('<code>**示例（1）**保留</code>', html)
+        self.assertIn('<pre><code>**代码（2）**不动', html)
+
     def test_known_ids_become_clickable_superscripts_without_mutating_audited_markdown(self):
         draft = self.draft('学校介绍[research:web7]，平台资料[research:2]。')
         html = render_cited_markdown(draft.content, SOURCES)

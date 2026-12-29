@@ -31,7 +31,7 @@ def _messages(rows, start, *, has_more=False):
 _HISTORY = ('聊天记录', '这次对话', '之前说', '之前问', '我说过', '原话', '上次聊', 'conversation', 'chat history')
 
 
-@agent_tool(label='搜索当前会话历史', capability='conversation_read', visibility='private', keywords=_HISTORY)
+@agent_tool(namespace='conversation', label='搜索当前会话历史', capability='conversation_read', visibility='private', keywords=_HISTORY)
 async def search_conversation_history(
     context: ToolContext,
     keyword: Annotated[str, Field(min_length=1, max_length=100)],
@@ -52,7 +52,7 @@ async def search_conversation_history(
     return _messages(rows[:limit], 0, has_more=len(rows) > limit)
 
 
-@agent_tool(label='读取当前会话原文', capability='conversation_read', visibility='private', keywords=_HISTORY)
+@agent_tool(namespace='conversation', label='读取当前会话原文', capability='conversation_read', visibility='private', keywords=_HISTORY)
 async def read_conversation_messages(
     context: ToolContext,
     message_ids: Annotated[list[BlogId], Field(min_length=1, max_length=6)],

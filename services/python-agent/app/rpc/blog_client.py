@@ -139,6 +139,13 @@ async def read_draft(user_id, article_id):
     return await call('ReadDraft', pb.DraftRequest(identity=identity(user_id), article_id=article_id))
 
 
+async def can_assist_selection(user_id, session_id, version, doc_hash):
+    result = await call('ReadPublic', pb.BlogQuery(
+        identity=identity(user_id), kind='collab_selection', name=str(session_id),
+        cursor=version, names=[doc_hash]))
+    return isinstance(result, dict) and result.get('allowed') is True
+
+
 async def writing_metadata(user_id, ids):
     ids = list(ids)
     if not ids:

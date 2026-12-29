@@ -64,3 +64,43 @@ test('complete text from oversized rich formatting can be summarized but not rep
   assert.equal(context.bodyWrites(), 0)
   assert.equal(context.controller.apply(context.proposal(snapshot)).ok, true)
 })
+
+const { parseEditorProposals } = await import('../src/utils/editorTools.ts')
+
+test('each target needs its own confirmation and undo never makes a used card replayable', () => {
+  const c = fixture()
+  const snapshot = c.controller.read()
+  const [title, body, summary] = parseEditorProposals(['title', 'body', 'summary'].map((target, i) =>
+    ({ ...c.proposal(snapshot, target), id: String(i).repeat(64), after: '新' + target })))
+  assert.equal(c.controller.apply(title).ok, true)
+  assert.deepEqual(c.fields, { title: '新title', summary: '' })
+  assert.equal(c.bodyWrites(), 0)
+  assert.equal(c.controller.undo(title).ok, true)
+  assert.equal(c.controller.apply(title).ok, false)
+  assert.equal(c.controller.apply(body).ok, true)
+  assert.equal(c.bodyWrites(), 1)
+  assert.deepEqual(c.released, [])
+  assert.equal(c.controller.apply(summary).ok, true)
+  assert.deepEqual(c.released, [snapshot.snapshot_id])
+  assert.equal(c.controller.undo(summary).ok, true)
+  assert.deepEqual(c.fields, { title: '原标题', summary: '' })
+  assert.equal(c.controller.apply(summary).ok, false)
+})
+
+test('one applied card cannot authorize a stale sibling or an invalid batch', () => {
+  const c = fixture()
+  const snapshot = c.controller.read()
+  const title = { ...c.proposal(snapshot, 'title'), id: 'a'.repeat(64) }
+  const summary = { ...c.proposal(snapshot), id: 'b'.repeat(64) }
+  const body = { ...c.proposal(snapshot, 'body'), id: 'c'.repeat(64) }
+  for (const other of [{ after: '' }, { snapshotId: crypto.randomUUID() }, { documentId: crypto.randomUUID() },
+    { id: title.id }, { target: 'title' }]) {
+    assert.deepEqual(parseEditorProposals([title, { ...summary, ...other }]), [])
+  }
+  assert.deepEqual(parseEditorProposals([body, { ...title, target: 'selection' }]), [])
+  const [first, second] = parseEditorProposals([title, summary])
+  assert.equal(c.controller.apply(first).ok, true)
+  c.fields.summary = '自己刚写的摘要'
+  assert.equal(c.controller.apply(second).ok, false)
+  assert.equal(c.fields.summary, '自己刚写的摘要')
+})

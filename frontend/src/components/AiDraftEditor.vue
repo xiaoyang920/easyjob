@@ -30,7 +30,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue'
 import { ElDialog, ElMessage } from 'element-plus'
-import { marked } from 'marked'
+import { renderEditorMarkdown } from '@/utils/aiMarkdown'
 import { useAutosizeTextarea } from '@/composables/useAutosizeTextarea'
 import { safeHtml } from '@/utils/safeHtml'
 import { draftBodyHtml, type SourceLink } from '@/utils/citationLinks'
@@ -59,7 +59,7 @@ async function loadEditor() {
 }
 function startEditing() {
   working.value = { ...draft.value }
-  editorHtml.value = draftBodyHtml(safeHtml(draft.value.content_format === 'html' ? draft.value.content : marked.parse(draft.value.content, { breaks: true, gfm: true }) as string), props.citations)
+  editorHtml.value = draftBodyHtml(safeHtml(draft.value.content_format === 'html' ? draft.value.content : renderEditorMarkdown(draft.value.content)), props.citations)
   initialEditorHtml = editorHtml.value
   bodyReady.value = false
   editing.value = true

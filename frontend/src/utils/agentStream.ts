@@ -1,6 +1,6 @@
 import { traceErrorMessage, traceIdFrom } from './traceId.ts'
 
-export type ActivityStatus = 'pending' | 'active' | 'done' | 'paused' | 'error'
+export type ActivityStatus = 'pending' | 'active' | 'done' | 'no_match' | 'paused' | 'error'
 export type RunStatus = 'working' | 'complete' | 'awaiting' | 'cancelled' | 'error'
 
 export interface AgentActivityItem {
@@ -88,6 +88,15 @@ export function applyAgentEvent(state: AgentStreamState, event: Record<string, a
       state.commentary.push(text)
     } else {
       state.timeline.push({ kind: 'result', id, text, taskId: typeof event.taskId === 'string' ? event.taskId : undefined })
+      // Older runs recorded a read miss as an error. Only reinterpret that exact result.
+      if (text === '在指定范围内没有读到匹配片段。' && event.taskId) {
+        const read = state.activities.find(item => item.id === event.taskId + '/task')
+        if (read?.status === 'error' && ['回读任务结果', '批量回读任务结果'].includes(read.label)) {
+          read.status = 'no_match'
+          const task = state.plan.find(item => item.id === event.taskId)
+          if (task?.status === 'error') task.status = 'no_match'
+        }
+      }
     }
   } else if (event.kind === 'plan' && Array.isArray(event.tasks)) {
     const previous = new Map(state.plan.map(task => [task.id, task]))
@@ -102,7 +111,7 @@ export function applyAgentEvent(state: AgentStreamState, event: Record<string, a
     if (newTasks.length) state.timeline.push({ kind: 'plan', id: newTasks[0].id,
       taskIds: newTasks.map((task: AgentPlanTask) => task.id) })
   } else if (event.kind === 'activity' && typeof event.id === 'string' && typeof event.label === 'string') {
-    if (!['active', 'done', 'paused', 'error'].includes(event.status)) return
+    if (!['active', 'done', 'no_match', 'paused', 'error'].includes(event.status)) return
     const timestamp = typeof event.timestamp === 'string' ? Date.parse(event.timestamp) : NaN
     const now = Number.isFinite(timestamp) ? timestamp : Date.now()
     let item = state.activities.find(item => item.id === event.id)

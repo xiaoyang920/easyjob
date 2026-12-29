@@ -38,11 +38,31 @@ def _schema(name, description, args):
     return dict(name=name, description=description, parameters=parameters)
 
 
+def batch_reads(state):
+    return bool(state.get('native_full') and 'batch_read' in state.get('native_tool_features', ()))
+
+
 def select_schemas(state, allowed):
     """Input is already permission-filtered. No message, retry or progress based routing."""
+    if batch_reads(state):
+        schemas = []
+        for schema in allowed:
+            if schema['name'] == 'read_task_result':
+                continue
+            if schema['name'] == 'read_task_results':
+                schema = dict(schema, description='回读公共资料。requests 放 1 至 4 个定位对象，单项也放入数组。取得足够片段后结束回读。')
+            schemas.append(schema)
+        allowed = schemas
     if not settings.DYNAMIC_TOOLS_ENABLED or not state.get('native_full'):
         return allowed
-    labels = [BUSINESS_TOOLS[s['name']].label for s in allowed if s['name'] in BUSINESS_TOOLS]
+    queries = [BUSINESS_TOOLS[s['name']] for s in allowed if s['name'] in BUSINESS_TOOLS]
+    labels = [query.label for query in queries]
+    if 'namespaces' in state.get('native_tool_features', ()):
+        groups = {}
+        for query in queries:
+            groups.setdefault(query.namespace, []).append(query.label)
+        labels = [f'{group}（{"、".join(items)}）' if group else '、'.join(items)
+                  for group, items in groups.items()]
     if not labels:
         return allowed
     return [
@@ -53,11 +73,14 @@ def select_schemas(state, allowed):
     ]
 
 
-def search_receipt(args, allowed):
-    text = SearchArgs.model_validate(args).query.casefold()
+def search_receipt(args, allowed, *, namespaces=False):
+    text = SearchArgs.model_validate(args).query.strip().casefold()
     catalog = {s['name']: s for s in allowed if s['name'] in BUSINESS_TOOLS}
     if text in catalog:
         matches = [catalog[text]]
+    elif namespaces and any(BUSINESS_TOOLS[name].namespace == text for name in catalog):
+        # A namespace is a discovery filter, never an executable alias or a grant.
+        matches = [s for name, s in catalog.items() if BUSINESS_TOOLS[name].namespace == text]
     else:
         matches = [s for name, s in catalog.items() if _matches(BUSINESS_TOOLS[name], text)]
     if not matches:

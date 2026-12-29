@@ -198,6 +198,34 @@ class NativeToolLoopTests(IsolatedAsyncioTestCase):
         self.assertEqual(completed['editor_edits'], json.loads(editor_frame.removeprefix('data:__EDITOR_EDITS__:')))
         self.assertEqual('succeeded', repo.settle.await_args.args[4])
 
+    async def test_collab_document_read_is_limited_to_selection_and_delivers_only_a_proposal(self):
+        from app.services import grounding
+        from test_editor_tools import DOC, SNAP
+
+        state = experiment('润色选中的文字', 'stream')
+        state['editor_context'] = dict(document_id=DOC, snapshot_id=SNAP, title='', content='',
+            selection='要改的原文', body_replaceable=False, content_complete=False,
+            collaboration={'version': 4, 'hash': 'a' * 64})
+        calls = [
+            tool('read_editor', 'read', {'part': 'document'}),
+            tool('propose_editor_edits', 'multiline', {'edits': [
+                {'source_task_id': 'native_1_0', 'target': 'selection', 'replacement': '第一段\n第二段'}]}),
+            tool('propose_editor_edits', 'edit', {'edits': [
+                {'source_task_id': 'native_1_0', 'target': 'selection', 'replacement': '润色后的文字'}]}),
+        ]
+        model = StreamingModel(responses=[[AIMessageChunk(content='', tool_calls=[call])] for call in calls]
+                               + [[AIMessageChunk(content='请确认后应用修改。')]])
+        with patch.object(native, 'get_llm', return_value=model), patch.object(grounding, 'review_text', AsyncMock(return_value=[])):
+            result = await _build_graph().compile().ainvoke(state)
+        self.assertEqual(result['task_results']['native_1_0']['editor_part'], 'selection')
+        blocked = json.loads(tool_receipts(model.requests[2])[-1].content)
+        self.assertEqual(blocked['status'], 'blocked')
+        self.assertIn('换行', blocked['message'])
+        self.assertFalse(result.get('draft_article_id'))
+        [edit] = result['editor_edits']
+        self.assertEqual((edit['documentId'], edit['snapshotId'], edit['target'], edit['before'], edit['after']),
+                         (DOC, SNAP, 'selection', '要改的原文', '润色后的文字'))
+
     async def test_editor_readbacks_redirect_twice_without_falling_back_before_proposal(self):
         from app.services import grounding
         from test_editor_tools import snapshot

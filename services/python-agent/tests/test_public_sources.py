@@ -8,17 +8,13 @@ from unittest.mock import AsyncMock, patch
 from app.graph import native_main_agent as native
 from app.services.public_sources import PublicSources, backfill_public_sources, source_entry
 from app.services.run_service import RunService
-from fakes import RUN_ID, repository
+from fakes import RUN_ID, database_row as row, repository
 from test_native_tool_loop import experiment, pending, tool
 
 
 OLD_RUN = '00000000-0000-4000-8000-000000000001'
 LATER_RUN = '00000000-0000-4000-8000-000000000002'
 STAMP = datetime(2026, 12, 1, 12, 0)
-
-
-def row(**data):
-    return SimpleNamespace(_mapping=data)
 
 
 def public_result(**extra):
