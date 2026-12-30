@@ -322,21 +322,21 @@ defineExpose({ open, close, locate, refresh, total })
 .article-comment-lines { position:absolute; left:0; top:0; height:0; width:100%; z-index:20; pointer-events:none; }
 .article-comment-line { position:absolute; height:2px; border-radius:2px; background:#e9b941; pointer-events:none; color: var(--ej-on-color); }
 .article-content.article-comment-hover { cursor:pointer; }
-.annotation-scope { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 20px; background:#fff1bf; border-bottom:1px solid var(--ej-line); font-size:12px; color: var(--ej-on-color); }
+.annotation-scope { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 20px; background:var(--ej-accent-soft); border-bottom:1px solid var(--ej-hairline); font-size:12px; color: var(--ej-accent); }
 .annotation-scope button { border:0; background:none; padding:4px 0; text-decoration:underline; }
-.annotation-panel { position:fixed; right:20px; bottom:20px; width:380px; max-width:calc(100vw - 24px); z-index:2200; display:flex; flex-direction:column; background:var(--ej-surface,var(--ej-canvas)); color:var(--ej-ink,var(--ej-ink)); border:1px solid var(--ej-ink); border-radius:20px; box-shadow:6px 6px 0 #00000015; font-size:14px; }
+.annotation-panel { position:fixed; right:20px; bottom:20px; width:380px; max-width:calc(100vw - 24px); z-index:2200; display:flex; flex-direction:column; background:var(--ej-surface,var(--ej-canvas)); color:var(--ej-ink,var(--ej-ink)); border:1px solid var(--ej-line); border-radius:12px; box-shadow:var(--ej-shadow-lift); font-size:14px; }
 .annotation-panel button,.annotation-dialog-button,.quote-selection-action { font:inherit; color:inherit; cursor:pointer; }
 .annotation-panel button:disabled,.annotation-dialog-button:disabled { opacity:.45; cursor:not-allowed; }
 .annotation-panel button:focus-visible,.annotation-dialog-button:focus-visible { outline:2px solid var(--ej-ink); outline-offset:3px; border-radius:5px; }
 .annotation-panel .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
-.annotation-header { display:flex; align-items:flex-start; gap:12px; justify-content:space-between; padding:20px; border-bottom:1px solid var(--ej-line); flex-shrink:0; }
-.annotation-header h2 { margin:0; font-size:18px; font-weight:750; }
-.annotation-header h2 span { font-size:13px; border:1px solid var(--ej-ink); border-radius:99px; background:var(--studio-lime,#baff32); padding:1px 7px; margin-left:5px; color: var(--ej-on-color); }
+.annotation-header { display:flex; align-items:flex-start; gap:12px; justify-content:space-between; padding:18px 20px; border-bottom:1px solid var(--ej-hairline); flex-shrink:0; }
+.annotation-header h2 { margin:0; font-size:16px; font-weight:600; }
+.annotation-header h2 span { font-size:12px; border:0; border-radius:99px; background:var(--ej-soft); padding:1px 8px; margin-left:6px; font-weight:500; color: var(--ej-body); }
 .annotation-header p { margin:7px 0 0; font-size:12px; color:var(--ej-muted); }
 .annotation-header > button { border:0; background:none; font-size:26px; line-height:1; padding:0 4px; }
 .annotation-content { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:16px; }
 .annotation-thread { padding:14px; border:1px solid var(--ej-line); border-radius:14px; background:var(--ej-surface); margin-bottom:12px; }
-.annotation-thread.active { border-color:var(--ej-ink); }
+.annotation-thread.active { border-color:var(--ej-accent); }
 .annotation-thread > .comment-quote-preview { margin-top:0; }
 .annotation-author { display:flex; gap:7px; align-items:center; margin-top:14px; font-size:12px; }
 .annotation-author .space-avatar { width: 24px; height: 24px; }
@@ -356,7 +356,7 @@ defineExpose({ open, close, locate, refresh, total })
 .annotation-panel textarea:focus { outline:2px solid var(--ej-ink); outline-offset:2px; }
 .annotation-submit-row { display:flex; justify-content:space-between; align-items:center; margin-top:12px; gap:8px; }
 .annotation-submit-row small { color:var(--ej-muted); }
-.annotation-panel .annotation-primary,.annotation-primary { background:var(--ej-ink,var(--ej-ink)); color:var(--ej-surface,var(--ej-surface)); border:1px solid var(--ej-ink); padding:8px 16px; border-radius:99px; }
+.annotation-panel .annotation-primary,.annotation-primary { background:var(--ej-accent); color:var(--ej-on-accent); border:0; padding:7px 16px; border-radius:6px; }
 .annotation-footer { padding:16px 20px; border-top:1px solid var(--ej-line); font-size:12px; color:var(--ej-muted); }
 .annotation-empty { display:flex; flex-direction:column; align-items:center; padding:40px 8px; text-align:center; color:var(--ej-muted); line-height:1.8; }
 .annotation-empty strong { color:var(--ej-ink); font-size:16px; }
@@ -365,12 +365,12 @@ defineExpose({ open, close, locate, refresh, total })
 .annotation-notice,.annotation-error { padding:10px 12px; background:color-mix(in srgb, #fff0c4 var(--ej-tint), var(--ej-surface)); border-radius:8px; font-size:12px; line-height:1.7; }
 .annotation-error { background:color-mix(in srgb, #fff0e9 var(--ej-tint), var(--ej-surface)); }
 .annotation-load-more { width:100%; border:1px solid var(--ej-line); border-radius:99px; padding:10px; background:transparent; }
-.quote-selection-action { position:fixed; z-index:2300; display:flex; align-items:center; gap:0; padding:3px; max-width:calc(100vw - 24px); border:1px solid var(--ej-ink); border-radius:99px; background:var(--studio-lime,#baff32); color:var(--ej-on-color); box-shadow:3px 3px 0 #0002; font-size:12px; white-space:nowrap; }
+.quote-selection-action { position:fixed; z-index:2300; display:flex; align-items:center; gap:0; padding:3px; max-width:calc(100vw - 24px); border:1px solid var(--ej-line); border-radius:8px; background:var(--ej-surface); color:var(--ej-ink); box-shadow:var(--ej-shadow-lift); font-size:12.5px; white-space:nowrap; }
 .quote-selection-action button{display:flex;align-items:center;gap:6px;padding:6px 10px;border:0;border-radius:99px;background:transparent;font:inherit;color:inherit;cursor:pointer}.quote-selection-action button+button{border-left:1px solid color-mix(in srgb, var(--ej-ink) 15%, transparent);border-radius:0 99px 99px 0}.quote-selection-action button:focus-visible{outline:2px solid var(--ej-ink);outline-offset:1px}
 .quote-selection-action span { font-size:16px; line-height:1; }
 .annotation-backdrop { position:fixed; inset:0; background:#0005; z-index:2199; }
 .annotation-highlight-fallback span { position:fixed; background:#ffc94d55; pointer-events:none; z-index:1; }
-.annotation-dialog-button { padding:8px 16px; margin-left:8px; border:1px solid var(--ej-line); border-radius:99px; background:var(--ej-surface); }
-.annotation-dialog-button.annotation-primary { background:var(--ej-ink); }
+.annotation-dialog-button { padding:7px 16px; margin-left:8px; border:1px solid var(--ej-line); border-radius:6px; background:var(--ej-surface); }
+.annotation-dialog-button.annotation-primary { background:var(--ej-accent); border-color:var(--ej-accent); color:var(--ej-on-accent); }
 @media(max-width:760px) { .annotation-panel { right:12px; bottom:12px; width:calc(100vw - 24px); border-radius:18px; } .annotation-header { padding:16px; } .annotation-content { padding:12px; } .annotation-author time { max-width:98px; line-height:1.4; text-align:right; } }
 </style>

@@ -250,7 +250,7 @@ for (const width of [1440, 390]) {
     await input.fill('全屏时也能问 AI')
     await expect(panel.getByRole('button', { name: '收起 AI 写作助手' })).toBeInViewport()
     await expect(input).toBeInViewport()
-    await expect(panel.getByRole('button', { name: '发送消息', exact: true })).toHaveCSS('background-color', 'rgb(17, 17, 15)')
+    await expect(panel.getByRole('button', { name: '发送消息', exact: true })).toHaveCSS('background-color', 'rgb(30, 128, 255)')
     await expect(panel.locator('.quick-question-item').first()).toHaveCSS('border-radius', '0px')
     const bounds = await panel.boundingBox()
     expect(bounds!.x).toBeGreaterThanOrEqual(0)

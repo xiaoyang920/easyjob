@@ -10,7 +10,7 @@
   --bili-muted: #61666d;
   --bili-border: #e3e5e7;
   --bili-surface: #ffffff;
-  --bili-hover-accent: #00aeec;
+  --bili-hover-accent: var(--ej-accent, #1e80ff);
   --bili-warm-bg: rgba(255, 102, 51, 0.12);
   --bili-warm-fg: #ff6633;
   background: var(--bili-page-bg);
@@ -25,7 +25,7 @@ html.dark #app .home-page {
   --bili-muted: #a0a5b1;
   --bili-border: #2b2e36;
   --bili-surface: #1c1e23;
-  --bili-hover-accent: #52c4ff;
+  --bili-hover-accent: var(--ej-accent, #4096ff);
   --bili-warm-bg: rgba(255, 138, 101, 0.18);
   --bili-warm-fg: #ff9f80;
   background: var(--bili-page-bg);
@@ -112,8 +112,8 @@ html.dark #app .home-page .sort-tab.active { color: #ffffff; border-color: #ffff
 #app .home-page .card-top-right .reading-level-badge { margin: 0; padding: 2px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; background: rgba(17, 17, 15, .72); color: #fff; border: 0; backdrop-filter: blur(4px); }
 #app .home-page .article-title { margin: 0; font-size: 14.5px; line-height: 1.45; font-weight: 500; letter-spacing: 0; color: #18191c; height: calc(14.5px * 1.45 * 2); min-height: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; transition: color 160ms ease; }
 html.dark #app .home-page .article-title { color: #f1f2f5; }
-#app .home-page .article-card:hover .article-title { color: #00aeec; }
-html.dark #app .home-page .article-card:hover .article-title { color: #52c4ff; }
+#app .home-page .article-card:hover .article-title { color: var(--ej-accent); }
+html.dark #app .home-page .article-card:hover .article-title { color: var(--ej-accent); }
 #app .home-page .article-byline { display: flex; align-items: center; color: #9499a0; margin: 0; padding: 0; font-size: 12.5px; line-height: 1.3; justify-content: flex-start; gap: 5px; min-width: 0; }
 #app .home-page .byline-author { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: inherit; font-weight: 400; }
 #app .home-page .article-card:hover .article-byline { color: #61666d; }
@@ -121,7 +121,7 @@ html.dark #app .home-page .article-card:hover .article-byline { color: #cbd0d8; 
 #app .home-page .byline-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #app .home-page .byline-avatar { width: 18px; height: 18px; flex-shrink: 0; border-radius: 50%; object-fit: cover; border: 1px solid rgba(0, 0, 0, .08); }
 #app .home-page .card-arrow { margin-left: auto; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; line-height: 1; opacity: 0.45; transition: opacity 160ms ease, transform 160ms ease; }
-#app .home-page .article-card:hover .card-arrow { opacity: 0.95; transform: translate(1px, -1px); color: var(--bili-hover-accent, #00aeec); }
+#app .home-page .article-card:hover .card-arrow { opacity: 0.95; transform: translate(1px, -1px); color: var(--bili-hover-accent, var(--ej-accent)); }
 #app .home-page .card-arrow:has(.space-icon) { opacity: 1; }
 #app .home-page .studio-reveal { opacity: 0; translate: 0 20px; transition: opacity 600ms ease, translate 700ms var(--ej-ease), transform 300ms ease, box-shadow 350ms ease; }
 #app .home-page .studio-reveal.is-visible { opacity: 1; translate: 0 0; }

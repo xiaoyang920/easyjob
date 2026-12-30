@@ -23,7 +23,7 @@
                   </div>
                   <div class="app-account-body">
                     <div class="app-account-identity">
-                      <RouterLink to="/user-space" class="app-account-name" :aria-label="`${displayName}的个人空间`" title="查看个人空间">{{ displayName }}</RouterLink>
+                      <RouterLink to="/user-space" class="app-account-name" :aria-label="displayName ? `${displayName}的个人空间` : '个人空间'" title="查看个人空间">{{ displayName }}</RouterLink>
                       <span v-if="readingLevel !== undefined" class="app-account-level" :aria-label="`阅读等级 L${readingLevel}`" title="累计有效阅读获得的等级">L{{ readingLevel }}</span>
                     </div>
                     <div class="app-account-stats" aria-label="用户统计">
@@ -267,7 +267,7 @@ function stopCardTiltImmediate() {
 }
 const unread = ref(0)
 const avatarUrl = ref('')
-const displayName = ref('用户')
+const displayName = ref('')
 const fetchedStats = ref<AccountStats>()
 const readingLevel = ref<number>()
 const administrator = ref(false)
@@ -453,7 +453,7 @@ async function syncAccount() {
     administrator.value = false
   }
   accountUserId.value = uid
-  displayName.value = props.nickname || localStorage.getItem('nickName') || '用户'
+  displayName.value = props.nickname || localStorage.getItem('nickName') || ''
   avatarUrl.value = props.avatar || localStorage.getItem('avatar') || ''
   if (!session.signedIn || !signedIn.value) return
   loadAccountProfile()
@@ -519,13 +519,13 @@ onUnmounted(() => {
   transform: translateX(-50%);
   z-index: 40;
   width: 224px;
-  padding: 8px;
-  border: 1px solid var(--ej-ink);
-  border-radius: 16px;
+  padding: 6px;
+  border: 1px solid var(--ej-line);
+  border-radius: 10px;
   background: var(--ej-surface);
   box-shadow: var(--ej-shadow-lift);
   display: grid;
-  gap: 4px;
+  gap: 2px;
 }
 #app .app-create-menu::before { content: ''; position: absolute; inset: -12px 0 auto; height: 12px; }
 #app .app-create-option {
@@ -539,15 +539,15 @@ onUnmounted(() => {
   text-shadow: none;
   transition: background 150ms ease;
 }
-#app .app-create-option:hover { background: var(--ej-canvas); }
+#app .app-create-option:hover { background: var(--ej-soft); }
 #app .app-create-option svg { width: 18px; height: 18px; flex-shrink: 0; color: var(--ej-ink); }
 #app .app-create-option strong { display: block; font-size: 13.5px; font-weight: 700; line-height: 1.25; }
 #app .app-create-option small { display: block; font-size: 11px; color: var(--ej-muted); margin-top: 2px; line-height: 1.3; }
 #app .app-create-option.is-subtle { border-top: 1px solid var(--ej-hairline); margin-top: 2px; padding-top: 10px; border-radius: 0 0 10px 10px; }
 #app .app-mobile-create-row { display: none; }
-#app .app-nav-link { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 48px; padding: 4px 8px; color: var(--ej-ink); text-decoration: none; border: 1px solid transparent; border-radius: 12px; font-size: 11px; line-height: 1.3; transition: background 180ms, transform 250ms var(--studio-spring); }
-#app .app-nav-link:hover { background: var(--ej-surface); transform: translateY(-2px); }
-#app .app-nav-link.is-current { background: var(--studio-lime); border-color: var(--ej-ink); color: var(--ej-on-color); }
+#app .app-nav-link { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 48px; padding: 4px 8px; color: var(--ej-body); text-decoration: none; border: 0; border-radius: 8px; font-size: 11px; line-height: 1.3; transition: background 150ms ease, color 150ms ease; }
+#app .app-nav-link:hover { background: var(--ej-soft); color: var(--ej-ink); transform: none; }
+#app .app-nav-link.is-current { background: var(--ej-accent-soft); border-color: transparent; color: var(--ej-accent); }
 #app .app-account-items { --space-icon-size: 20px; }
 #app .app-nav-icon {
   --space-icon-size: 28px;
@@ -558,11 +558,11 @@ onUnmounted(() => {
   height: var(--space-icon-size);
 }
 #app .app-navigation svg { width: 20px; height: 20px; }
-#app .app-nav-badge { position: absolute; top: -5px; left: calc(100% - 8px); min-width: 15px; padding: 1px 3px; border: 1px solid var(--ej-ink); border-radius: 99px; background: var(--studio-coral); font-size: 9px; line-height: 12px; text-align: center; color: var(--ej-on-color); }
+#app .app-nav-badge { position: absolute; top: -4px; left: calc(100% - 8px); min-width: 15px; padding: 1px 4px; border: 0; border-radius: 99px; background: var(--studio-coral); font-size: 9px; line-height: 12px; text-align: center; color: #ffffff; }
 #app .app-nav-account { position: relative; }
 #app .app-nav-avatar { position: relative; z-index: 2; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ej-ink); cursor: pointer; }
 /* 按钮及外层命中区域不动，只缩放没有指针事件的头像视觉层。 */
-#app .app-nav-avatar-visual { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; border: 1.5px solid var(--ej-ink); border-radius: 50%; background: var(--ej-surface); pointer-events: none; transition: transform 300ms cubic-bezier(.4,0,.2,1), box-shadow 220ms, border-color 220ms; }
+#app .app-nav-avatar-visual { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; border: 1.5px solid var(--ej-line); border-radius: 50%; background: var(--ej-surface); pointer-events: none; transition: transform 300ms cubic-bezier(.4,0,.2,1), box-shadow 220ms, border-color 220ms; }
 #app .app-nav-account.is-open .app-nav-avatar-visual { transform: scale(2); border: 1.5px solid #ffffff; box-shadow: 0 6px 18px rgba(32, 24, 68, 0.28), 0 1px 4px rgba(0, 0, 0, 0.16); }
 #app .app-account-menu { position: absolute; z-index: 1; left: calc(50% - 144px); top: 24px; padding-top: 26px; width: min(288px, calc(100vw - 32px)); perspective: 920px; perspective-origin: 50% 0%; }
 #app .app-account-card-shell { position: relative; transform-origin: 50% -6px; perspective: 920px; perspective-origin: 50% 0%; }
@@ -652,7 +652,7 @@ onUnmounted(() => {
 #app .app-account-body { position: relative; z-index: 1; padding: 0 10px 8px; margin-top: -6px; }
 #app .app-account-identity { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 2px 10px 10px; }
 #app .app-account-name { min-width: 0; color: #1b1924; font-size: 19px; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#app .app-account-level { flex-shrink: 0; padding: 2px 9px; border: 1.5px solid #1b1b18; border-radius: 99px; background: var(--studio-lime); color: #141410; font-size: 11.5px; font-weight: 800; line-height: 1.25; }
+#app .app-account-level { flex-shrink: 0; padding: 2px 8px; border: 0; border-radius: 99px; background: var(--ej-accent-soft); color: var(--ej-accent); font-size: 11px; font-weight: 600; line-height: 1.25; }
 #app .app-account-menu :is(a, button) { display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 12px; font: inherit; font-size: 14px; text-decoration: none; color: #1d1b26; border: 0; border-radius: 10px; background: transparent; text-align: left; cursor: pointer; transition: background 160ms ease, color 160ms ease; }
 #app .app-account-menu :is(a, button):hover { background: rgba(166, 150, 232, 0.14); }
 #app .app-account-identity .app-account-name { display: block; width: auto; padding: 0; border-radius: 0; font-size: 19px; font-weight: 750; line-height: 1.35; text-align: center; }
@@ -744,9 +744,9 @@ html.dark #app .app-account-menu .app-account-logout:hover { background: rgba(24
   #app .app-account-card { max-height: calc(100dvh - 88px); }
   #app .app-account-menu :is(a, button) { padding: 8px 11px; font-size: 13.5px; }
   #app .app-nav-account.is-open .app-nav-avatar-visual { transform: scale(1.25); }
-  #app .app-nav-toggle { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--ej-ink); border-radius: 99px; background: var(--ej-surface); color: var(--ej-ink); font: inherit; font-size: 12px; cursor: pointer; }
+  #app .app-nav-toggle { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid var(--ej-line); border-radius: 6px; background: var(--ej-surface); color: var(--ej-ink); font: inherit; font-size: 12px; cursor: pointer; }
   #app .app-nav-links { display: none; }
-  #app .app-nav-links.is-open { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; position: absolute; right: 0; top: calc(100% + 12px); width: min(330px,calc(100vw - 32px)); padding: 12px; border: 1px solid var(--ej-ink); border-radius: 18px; background: var(--ej-surface); box-shadow: var(--ej-shadow-lift); }
+  #app .app-nav-links.is-open { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; position: absolute; right: 0; top: calc(100% + 12px); width: min(330px,calc(100vw - 32px)); padding: 12px; border: 1px solid var(--ej-line); border-radius: 12px; background: var(--ej-surface); box-shadow: var(--ej-shadow-lift); }
   #app .app-create-menu { display: none; }
   #app .app-mobile-create-row { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 8px; border-top: 1px solid var(--ej-hairline); }
   #app .app-mobile-create-link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--ej-line); background: var(--ej-canvas); color: var(--ej-ink); font-size: 12px; font-weight: 600; text-decoration: none; }

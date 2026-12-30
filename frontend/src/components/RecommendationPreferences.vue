@@ -200,8 +200,8 @@ onUnmounted(() => {
 }
 
 .preference-kind-pill.video {
-  background: rgba(0, 174, 236, 0.12);
-  color: #00aeec;
+  background: var(--ej-accent-soft);
+  color: var(--ej-accent);
 }
 
 .preference-list strong {

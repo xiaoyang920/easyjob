@@ -273,12 +273,14 @@
                       :src="activeSpotlight.video.coverUrl"
                       :alt="activeSpotlight.video.title"
                       class="spotlight-img"
+                      draggable="false"
                     />
                     <img
                       v-else-if="hasArticleCover(activeSpotlight.article)"
                       :src="getImageUrl(activeSpotlight.article.coverImage || activeSpotlight.article.cover)"
                       :alt="activeSpotlight.article.title"
                       class="spotlight-img"
+                      draggable="false"
                       @error="handleCoverError($event, activeSpotlight.article.coverImage || activeSpotlight.article.cover)"
                     />
                     <CoverPlaceholder
@@ -363,6 +365,7 @@
                         }"
                         :alt="entry.article.title"
                         class="article-cover"
+                        draggable="false"
                         @error="handleCoverError($event, entry.article.coverImage || entry.article.cover)"
                       >
                       <CoverPlaceholder
@@ -416,7 +419,7 @@
                       <h3 class="article-title" :title="entry.article.title">{{ entry.article.title }}</h3>
                       <div class="article-byline">
                         <span v-if="(entry.article.likeCount || 0) >= 10" class="bili-warm-tag">高赞</span>
-                        <span class="byline-author">
+                        <span v-if="cardAuthor(entry.article)" class="byline-author">
                           <SpaceAvatar
                             :src="entry.article.authorAvatar"
                             :name="cardAuthor(entry.article)"
@@ -425,8 +428,8 @@
                           />
                           <span class="byline-name">{{ cardAuthor(entry.article) }}</span>
                         </span>
-                        <span class="byline-sep">·</span>
-                        <span class="byline-cat">{{ cardBylineTail(entry.article) }}</span>
+                        <span v-if="cardAuthor(entry.article) && cardBylineTail(entry.article)" class="byline-sep">·</span>
+                        <span v-if="cardBylineTail(entry.article)" class="byline-cat">{{ cardBylineTail(entry.article) }}</span>
                         <span class="card-arrow" aria-hidden="true" style="--space-icon-size: 20px"><SpaceIcon site name="link">↗</SpaceIcon></span>
                       </div>
                     </div>
@@ -565,7 +568,7 @@ const readableOnly = ref(false)
 const currentPage = ref(1)
 const totalPages = ref(0)
 const isLogin = ref(false)
-const nickName = ref('用户')
+const nickName = ref('')
 const avatar = ref('')
 const userStats = ref({
   followingCount: 0,
@@ -810,7 +813,7 @@ function cardBylineTail(article: any): string {
 }
 
 function cardAuthor(article: any): string {
-  return article.authorName || article.nickName || '社区创作者'
+  return String(article.authorName || article.nickName || '').trim()
 }
 
 function articleIdOf(article: { articleId?: string; id?: string }): string {
@@ -991,6 +994,9 @@ function videoDetailRoute(video: ChannelVideo) {
     video.matchStartSec != null && Number.isFinite(video.matchStartSec) && video.matchStartSec >= 0
       ? String(video.matchStartSec)
       : undefined
+  if (activeChannel.value !== 'videos' && matchSec === undefined) {
+    return `/video/${encodeURIComponent(video.id)}`
+  }
   const query: Record<string, string | undefined> =
     activeChannel.value === 'videos'
       ? {
@@ -1001,9 +1007,7 @@ function videoDetailRoute(video: ChannelVideo) {
           vpage: String(videoPage.value),
           t: matchSec,
         }
-      : matchSec !== undefined
-        ? { t: matchSec }
-        : {}
+      : { t: matchSec }
   return {
     name: 'VideoDetail',
     params: { id: video.id },
@@ -1199,10 +1203,10 @@ function init() {
   articleAccount = token ? localStorage.getItem('userId') : null
 
   if (isLogin.value) {
-    nickName.value = storedNickName || '用户'
+    nickName.value = storedNickName || ''
     avatar.value = storedAvatar || ''
   } else {
-    nickName.value = '用户'
+    nickName.value = ''
     avatar.value = ''
   }
 }
@@ -1361,8 +1365,10 @@ async function loadUserInfo() {
     if (!userId) return
     const response = await request.get(`/user/space/${userId}`)
     if (response.code === 200 && response.data) {
-      nickName.value = response.data.nickName || '用户'
-      localStorage.setItem('nickName', response.data.nickName || '用户')
+      if (response.data.nickName) {
+        nickName.value = response.data.nickName
+        localStorage.setItem('nickName', response.data.nickName)
+      }
       if (response.data.avatar) {
         avatar.value = response.data.avatar
         localStorage.setItem('avatar', response.data.avatar)

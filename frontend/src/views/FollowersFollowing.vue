@@ -49,7 +49,7 @@
             @click="goToUserSpace(user.userId)" />
           <div class="user-info" @click="goToUserSpace(user.userId)">
             <div class="user-name">{{ user.nickName }}</div>
-            <div class="user-intro">{{ user.personIntroduction || '这个人很懒，什么都没有留下~' }}</div>
+            <div v-if="user.personIntroduction" class="user-intro">{{ user.personIntroduction }}</div>
           </div>
           <FollowButton :user-id="String(user.userId)" @changed="Object.assign(user,$event)" />
         </div>

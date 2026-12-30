@@ -20,11 +20,11 @@ const percent = computed(() => {
 })
 </script>
 <style scoped>
-.reading-progress { padding: 18px; background: var(--ej-surface); border: 1px solid var(--ej-ink); border-radius: 18px; }
+.reading-progress { padding: 14px 16px; background: var(--ej-surface); border: 1px solid var(--ej-line); border-radius: 10px; }
 .reading-heading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 13px; }
 .reading-heading span, p, small { color: var(--ej-muted); }
-.reading-meter { height: 6px; margin: 14px 0 10px; border-radius: 8px; background: var(--ej-soft); overflow: hidden; }
-.reading-meter i { display: block; height: 100%; background: #bdff39; transition: width .35s ease; color: var(--ej-on-color); }
+.reading-meter { height: 5px; margin: 12px 0 10px; border-radius: 8px; background: var(--ej-soft); overflow: hidden; }
+.reading-meter i { display: block; height: 100%; background: var(--ej-accent); transition: width .35s ease; color: var(--ej-on-accent); }
 p { margin: 0; font-size: 12px; line-height: 1.6; } small { display: block; margin-top: 8px; font-size: 11px; }
 @media (prefers-reduced-motion: reduce) { .reading-meter i { transition: none; } }
 </style>

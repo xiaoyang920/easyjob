@@ -45,6 +45,6 @@ onBeforeUnmount(stop)
 .panel-resize-handle{position:absolute;z-index:2;left:0;top:20px;bottom:20px;width:12px;cursor:col-resize;touch-action:none;outline:none}
 .panel-resize-handle::after{content:'';position:absolute;left:3px;top:50%;width:3px;height:44px;transform:translateY(-50%);border-radius:99px;background:var(--ej-line);transition:background .15s}
 .panel-resize-handle:hover::after,.panel-resize-handle:focus-visible::after,.panel-resize-handle.is-resizing::after{width:4px;background:var(--ej-ink)}
-.panel-resize-handle:focus-visible::after{box-shadow:0 0 0 3px var(--studio-lime,#cbff46)}
+.panel-resize-handle:focus-visible::after{box-shadow:0 0 0 3px var(--ej-accent-soft)}
 :global(html.ej-panel-resizing),:global(html.ej-panel-resizing *){cursor:col-resize!important;user-select:none!important}
 </style>

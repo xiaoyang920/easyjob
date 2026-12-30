@@ -95,9 +95,9 @@
               </div>
               <div class="article-meta">
                 <span v-if="item.requiredLevel > 0" class="reading-level-badge">L{{ item.requiredLevel }} 阅读</span>
-                <div class="author-info" @click.stop="viewUser(item.userId)">
+                <div v-if="item.authorName || item.authorAvatar" class="author-info" @click.stop="viewUser(item.userId)">
                   <SpaceAvatar :src="item.authorAvatar" :name="item.authorName" :user-id="item.userId" alt="" class="author-avatar" />
-                  <span class="author-name">{{ item.authorName || '匿名' }}</span>
+                  <span v-if="item.authorName" class="author-name">{{ item.authorName }}</span>
                 </div>
                 <div class="stats">
                   <span>{{ item.viewCount || 0 }} 浏览</span>
@@ -131,7 +131,7 @@
             <SpaceAvatar :src="item.avatar" :name="item.nickName" :user-id="item.userId" :alt="`${item.nickName || '用户'}的头像`" class="user-avatar" />
             <div class="user-info">
               <h3 class="user-name"><SearchHighlight :text="item.nickName" :keyword="submittedKeyword" /></h3>
-              <p class="user-intro">{{ item.personIntroduction || '这个人很懒，什么都没有留下~' }}</p>
+              <p v-if="item.personIntroduction" class="user-intro">{{ item.personIntroduction }}</p>
               <div class="user-stats">
                 <span>{{ item.followerCount || 0 }} 粉丝</span>
                 <span>{{ item.articleCount || 0 }} 文章</span>

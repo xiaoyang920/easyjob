@@ -74,7 +74,7 @@ onUnmounted(() => {
 #app .recent-search-control input::-webkit-search-cancel-button { appearance: none; }
 #app .recent-search-control .search-btn { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; cursor: pointer; }
 #app .recent-search-control .search-btn svg { width: 18px; height: 18px; }
-#app .search-history-panel { position: absolute; z-index: 30; left: 0; top: calc(100% + 10px); width: 100%; min-width: 230px; padding: 14px 10px 10px; background: var(--ej-surface); border: 1px solid var(--ej-ink); border-radius: 16px; box-shadow: var(--ej-shadow-lift); overflow: hidden; }
+#app .search-history-panel { position: absolute; z-index: 30; left: 0; top: calc(100% + 10px); width: 100%; min-width: 230px; padding: 12px 10px 10px; background: var(--ej-surface); border: 1px solid var(--ej-line); border-radius: 10px; box-shadow: var(--ej-shadow-lift); overflow: hidden; }
 #app .search-history-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 10px; font-size: 12px; font-weight: 650; color: var(--ej-muted); }
 #app .search-history-clear { padding: 4px 6px; background: transparent; border: 0; border-radius: 6px; font: inherit; font-weight: 400; color: var(--ej-muted); cursor: pointer; }
 #app .search-history-clear:hover { color: var(--ej-on-color); background: var(--studio-lime-soft); }

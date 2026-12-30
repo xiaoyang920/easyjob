@@ -1,27 +1,40 @@
 html:root.dark, [data-pendant-preview="night"] {
   color-scheme: dark;
-  --ej-canvas: #1e1d1b;
-  --ej-surface: #292825;
-  --ej-ink: #f2eee5;
-  --ej-body: #d9d4ca;
-  --ej-muted: #b6b0a5;
-  --ej-line: #f2eee54d;
-  --ej-hairline: #f2eee529;
-  --ej-soft: #383630;
-  --ej-sidebar: #24231f;
-  --ej-accent: #c6b7ff;
-  --ej-accent-soft: #3b3159;
-  --ej-shadow: 3px 3px 0 #0008;
-  --ej-shadow-lift: 5px 5px 0 #000a;
-  --ej-texture: #f2eee5;
-  --ej-texture-opacity: .024;
-  --ej-scroll-thumb: #f2eee55c;
-  --ej-glass-rgb: 37 35 32;
-  /* 浅色彩色底只留一层淡色，深色彩色字向浅色提亮，都保留原来的色相 */
-  --ej-coral-text: #ff8f7d;
-  --ej-tint: 16%;
+  --ej-canvas: #141517;
+  --ej-surface: #1c1e23;
+  --ej-ink: #f1f2f5;
+  --ej-on-color: #f1f2f5;
+  --ej-on-accent: #ffffff;
+  --ej-body: #b8bdc7;
+  --ej-muted: #8a909e;
+  --ej-line: #2b2e36;
+  --ej-hairline: #23262e;
+  --ej-soft: #23252a;
+  --ej-sidebar: #181a1f;
+  --ej-accent: #4096ff;
+  --ej-accent-hover: #69b1ff;
+  --ej-accent-soft: #1b2d47;
+  --ej-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --ej-shadow-lift: 0 10px 28px rgba(0, 0, 0, 0.44);
+  --ej-texture: #f1f2f5;
+  --ej-texture-opacity: 0;
+  --ej-scroll-thumb: rgba(241, 242, 245, 0.26);
+  --ej-glass-rgb: 28 30 35;
+  --ej-coral-text: #ff7875;
+  --ej-tint: 18%;
   --ej-shade: 55%;
-  --el-color-primary: #c6b7ff;
+  --studio-coral: #ff5c5c;
+  --studio-coral-soft: #3b2022;
+  --studio-violet: #263859;
+  --studio-lime: #1f3454;
+  --studio-lime-soft: #18273e;
+  --el-color-primary: #4096ff;
+  --el-color-primary-light-3: #2d6ec4;
+  --el-color-primary-light-5: #235394;
+  --el-color-primary-light-7: #1d3c69;
+  --el-color-primary-light-8: #193052;
+  --el-color-primary-light-9: #16253d;
+  --el-color-primary-dark-2: #69b1ff;
   --el-text-color-primary: var(--ej-ink);
   --el-text-color-regular: var(--ej-body);
   --el-text-color-secondary: var(--ej-muted);
@@ -47,6 +60,10 @@ html.dark :is(#app, .writing-ai-panel) {
   --w-e-toolbar-disabled-color: var(--ej-muted);
   --w-e-modal-button-bg-color: var(--ej-surface);
   --w-e-modal-button-border-color: var(--ej-line);
+}
+
+html.dark #app select:not([multiple]):not([size]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23b8bdc7' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 html.dark #app .app-header .header-glass-frost {

@@ -323,7 +323,7 @@ onUnmounted(() => { disposed = true; clearPrivateImage() })
 .customization-layout { display: grid; gap: 28px; }
 .customization-preview { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); gap: 20px; align-items: start; }
 .preview-main, .preview-side { display: grid; gap: 16px; min-width: 0; }
-.preview-card, .customization-options section, .position-row { background: var(--ej-surface); border: 1px solid var(--ej-ink); border-radius: 20px; box-shadow: var(--ej-shadow); }
+.preview-card, .customization-options section, .position-row { background: var(--ej-surface); border: 1px solid var(--ej-line); border-radius: 10px; box-shadow: none; }
 .preview-card { overflow: hidden; }
 .preview-profile { position: relative; padding: 0 24px 24px; }
 .preview-profile:has(.with-pendant) { padding-inline: 34px; }
@@ -338,7 +338,7 @@ onUnmounted(() => { disposed = true; clearPrivateImage() })
 .banner-review-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13px; }
 .artwork-options { display: grid; gap: 6px; margin-bottom: 15px; }
 .artwork-options button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 10px; border: 1px solid var(--ej-line); border-radius: 9px; background: var(--ej-surface); color: var(--ej-ink); text-align: left; }
-.artwork-options button[aria-pressed=true] { border-color: var(--ej-ink); background: var(--ej-accent-soft); }
+.artwork-options button[aria-pressed=true] { border-color: var(--ej-accent); background: var(--ej-accent-soft); }
 .artwork-options small { margin-left: auto; color: var(--ej-muted); white-space: nowrap; }
 /* 选中行底色更深，状态文字用正文色保证可读 */
 .artwork-options button[aria-pressed=true] small { color: var(--ej-body); }
@@ -352,21 +352,21 @@ onUnmounted(() => { disposed = true; clearPrivateImage() })
   border-radius: 8px; padding: 7px 9px; min-width: 0;
 }
 :is(.customization-action, .position-row button, .remove-banner, .remove-artwork) {
-  display: inline-block; padding: 7px 14px; text-decoration: none; border: 1px solid var(--ej-ink); border-radius: 999px; color: var(--ej-ink); background: var(--ej-surface);
+  display: inline-block; padding: 7px 14px; text-decoration: none; border: 0; border-radius: 6px; color: var(--ej-ink); background: var(--ej-soft);
 }
-.customization-action { background: var(--ej-ink); color: var(--ej-surface); }
+.customization-action { background: var(--ej-accent); color: var(--ej-on-accent); }
 .slot-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .shop-link {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 13px;
-  border: 1px solid var(--ej-line); border-radius: 999px; background: var(--ej-canvas);
-  color: var(--ej-ink); font-size: 13px; font-weight: 600; text-decoration: none;
+  border: 1px solid var(--ej-line); border-radius: 6px; background: var(--ej-surface);
+  color: var(--ej-body); font-size: 13px; font-weight: 500; text-decoration: none;
 }
 .shop-link:not(:only-child) { margin-inline-start: auto; }
 .shop-link svg { width: 12px; height: 12px; }
-.shop-link:hover, .shop-link:focus-visible { border-color: var(--ej-ink); background: var(--ej-accent-soft); }
+.shop-link:hover, .shop-link:focus-visible { border-color: var(--ej-accent); background: var(--ej-accent-soft); color: var(--ej-accent); }
 :is(.customization-action, .position-row button, .remove-artwork):disabled, .remove-banner:disabled { opacity: .55; }
-.banner-file { position: relative; display: inline-flex; align-items: center; margin-right: 8px; color: var(--ej-ink); }
-.banner-file span { border: 1px solid var(--ej-ink); border-radius: 999px; padding: 7px 14px; cursor: pointer; }
+.banner-file { position: relative; display: inline-flex; align-items: center; margin-right: 8px; color: var(--ej-on-accent); }
+.banner-file span { border: 0; border-radius: 6px; padding: 7px 14px; background: var(--ej-accent); color: var(--ej-on-accent); cursor: pointer; }
 .banner-file:focus-within span { outline: 2px solid var(--ej-accent); outline-offset: 4px; }
 .banner-file input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 .banner-file:has(input:disabled) span { opacity: .55; cursor: default; }

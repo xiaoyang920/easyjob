@@ -157,11 +157,11 @@ function quoteDraft() {
 
 <style scoped>
 .writing-ai-layer{position:fixed;inset:0;z-index:2100;pointer-events:none;font-family:var(--ej-font,sans-serif);font-size:14px;line-height:1.6;font-weight:400;color:var(--ej-ink);text-align:left}
-.writing-ai-panel{position:absolute;top:88px;right:16px;bottom:16px;width:424px;max-width:min(800px,calc(100% - 24px));min-width:0;overflow:hidden;pointer-events:auto;border:1.5px solid var(--ej-ink);border-radius:20px;background:var(--ej-surface);box-shadow:0 5px 0 #11110f12}
+.writing-ai-panel{position:absolute;top:var(--ej-header-height,72px);right:0;bottom:0;width:424px;max-width:min(800px,calc(100% - 24px));min-width:0;overflow:hidden;pointer-events:auto;border:0;border-left:1px solid var(--ej-line);border-radius:0;background:var(--ej-surface);box-shadow:-4px 0 24px rgba(24,25,28,.06)}
 .writing-ai-resizer{position:absolute;z-index:2;left:0;top:20px;bottom:20px;width:12px;cursor:col-resize;touch-action:none;outline:none}
 .writing-ai-resizer::after{content:'';position:absolute;left:3px;top:50%;width:3px;height:44px;transform:translateY(-50%);border-radius:99px;background:var(--ej-line);transition:background .15s}
 .writing-ai-resizer:hover::after,.writing-ai-resizer:focus-visible::after,.is-resizing .writing-ai-resizer::after{width:4px;background:var(--ej-ink)}
-.writing-ai-resizer:focus-visible{background:var(--studio-lime,#cbff46);border-radius:8px; color: var(--ej-on-color);}
+.writing-ai-resizer:focus-visible{background:var(--ej-accent-soft);border-radius:8px; color: var(--ej-accent);}
 .is-resizing{pointer-events:auto;cursor:col-resize}
 :global(html.writing-ai-resizing),:global(html.writing-ai-resizing *){cursor:col-resize!important;user-select:none!important}
 .writing-ai-backdrop{position:absolute;inset:72px 0 0;background:color-mix(in srgb, var(--ej-ink) 15%, transparent);pointer-events:auto}

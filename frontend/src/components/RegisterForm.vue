@@ -267,24 +267,24 @@ async function handleRegister() {
 }
 
 .register-form :deep(.el-input__wrapper) {
-  padding: 0 16px;
-  height: 52px;
-  background: var(--ej-canvas) !important;
-  border: 1px solid var(--ej-line);
+  padding: 0 14px;
+  height: 46px;
+  background: var(--ej-soft) !important;
+  border: 1px solid transparent;
   box-shadow: none !important;
-  border-radius: 14px;
-  transition: all 0.25s ease;
+  border-radius: 8px;
+  transition: all 0.2s ease;
 }
 
 .register-form :deep(.el-input__wrapper:hover) {
-  border-color: var(--ej-ink);
-  background: var(--ej-surface) !important;
+  border-color: var(--ej-line);
+  background: var(--ej-soft) !important;
 }
 
 .register-form :deep(.el-input__wrapper.is-focus) {
   background: var(--ej-surface) !important;
-  border-color: var(--ej-ink);
-  box-shadow: 3px 3px 0 #11110f14 !important;
+  border-color: var(--ej-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ej-accent) 14%, transparent) !important;
 }
 
 /* 彻底清除输入框内部蓝色 */

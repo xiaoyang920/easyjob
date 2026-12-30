@@ -174,9 +174,9 @@ onUnmounted(() => { observer?.disconnect(); glassObserver?.disconnect(); documen
 /* 磨砂层的染色决定文字可读性：背后是深色封面时，墨色文字仍要看得清；外缘的透镜层染色更淡，保留背景的颜色。
    两层的饱和度都只略微提高：背后的图片更鲜亮，纸色本身不会被推成黄色。 */
 #app .header-glass-frost {
-  background: linear-gradient(180deg, rgb(255 253 247 / .3), rgb(255 253 247 / .4) 30% 70%, rgb(255 253 247 / .3));
-  -webkit-backdrop-filter: blur(6px) saturate(1.3) brightness(1.04);
-  backdrop-filter: blur(6px) saturate(1.3) brightness(1.04);
+  background: linear-gradient(180deg, rgb(255 255 255 / .72), rgb(255 255 255 / .82) 30% 70%, rgb(255 255 255 / .72));
+  -webkit-backdrop-filter: blur(8px) saturate(1.25) brightness(1.02);
+  backdrop-filter: blur(8px) saturate(1.25) brightness(1.02);
 }
 #app .header-glass-rim { display: none; }
 /* 两层的遮罩透明度互补（见 updateLens）：外缘显示透镜层，向内渐变为磨砂层 */
@@ -188,8 +188,8 @@ onUnmounted(() => { observer?.disconnect(); glassObserver?.disconnect(); documen
 /* 透镜层只做极轻的柔化：边缘放大出来的是平滑的拉伸，不会把纸面颗粒拉成一圈刻痕 */
 #app .has-lens .header-glass-rim {
   display: block;
-  background: rgb(255 253 247 / .1);
-  backdrop-filter: url(#ej-header-lens) blur(1.2px) saturate(1.3) brightness(1.04);
+  background: rgb(255 255 255 / .14);
+  backdrop-filter: url(#ej-header-lens) blur(1.2px) saturate(1.25) brightness(1.02);
   -webkit-mask: var(--glass-rim-mask) 0 0 / 100% 100% no-repeat;
   mask: var(--glass-rim-mask) 0 0 / 100% 100% no-repeat;
 }
@@ -225,7 +225,7 @@ onUnmounted(() => { observer?.disconnect(); glassObserver?.disconnect(); documen
   #app :is(.header-glass, .has-lens) .header-glass-rim { display: none; }
 }
 /* 页头里的描边按钮带一层浅色底，压在深色内容上时文字依然清楚；悬停仍用主题的青柠色 */
-#app .app-header .nav-btn:not(.primary):not(:hover) { background: rgb(255 253 247 / .6); }
+#app .app-header .nav-btn:not(.primary):not(:hover) { background: rgb(255 255 255 / .76); }
 #app .app-header .header-glass {
   transition:
     opacity 260ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -253,7 +253,7 @@ html.dark #app .navbar.app-header.is-at-top .nav-btn:not(.primary):not(:hover) {
 #app .navbar.app-header.is-over-banner .home-brand { color: #ffffff; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45); }
 #app .navbar.app-header.is-over-banner .home-brand::before { background: rgba(255, 255, 255, 0.94); color: #18191c; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); }
 #app .navbar.app-header.is-over-banner .home-brand .logo-home { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.36); color: #ffffff; backdrop-filter: blur(8px); }
-#app .navbar.app-header.is-over-banner .home-brand:hover .logo-home { background: var(--studio-lime); color: var(--ej-on-color); border-color: var(--studio-lime); }
+#app .navbar.app-header.is-over-banner .home-brand:hover .logo-home { background: rgba(255, 255, 255, 0.34); color: #ffffff; border-color: rgba(255, 255, 255, 0.72); }
 #app .navbar.app-header.is-over-banner > .search-box { background: rgba(255, 255, 255, 0.88); border-color: rgba(255, 255, 255, 0.72); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16); backdrop-filter: blur(10px); }
 #app .navbar.app-header.is-over-banner > .search-box:focus-within { background: #ffffff; border-color: #ffffff; }
 #app .navbar.app-header.is-over-banner > .search-box input { color: #18191c; }
@@ -268,7 +268,7 @@ html.dark #app .navbar.app-header.is-over-banner > .search-box .search-btn { col
 #app .navbar.app-header.is-over-banner .app-nav-link:hover { background: rgba(255, 255, 255, 0.18); color: #ffffff; }
 #app .navbar.app-header.is-over-banner .app-nav-avatar-visual { border-color: rgba(255, 255, 255, 0.85); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28); }
 #app .navbar.app-header.is-over-banner .theme-mode summary { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.38); color: #ffffff; backdrop-filter: blur(8px); }
-#app .navbar.app-header.is-over-banner .theme-mode summary:hover { background: var(--studio-lime); border-color: var(--studio-lime); color: var(--ej-on-color); }
+#app .navbar.app-header.is-over-banner .theme-mode summary:hover { background: rgba(255, 255, 255, 0.32); border-color: rgba(255, 255, 255, 0.72); color: #ffffff; }
 #app .navbar.app-header.is-over-banner .nav-btn:not(.primary):not(:hover) { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.45); color: #ffffff; backdrop-filter: blur(8px); }
 #app .navbar.app-header.is-over-banner .nav-btn.primary:not(:hover) { background: rgba(255, 255, 255, 0.95); border-color: transparent; color: #18191c; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.22); }
 #app .navbar.app-header.is-over-banner .header-search-toggle,
@@ -290,7 +290,7 @@ html.dark #app .navbar.app-header.is-over-banner > .search-box .search-btn { col
   #app .app-header-right { gap:10px; }
   #app .app-header-tools { position:relative; }
   #app .header-tools-toggle { display:block; font:inherit; font-size:12px; padding:8px 10px; border:1px solid var(--ej-line); border-radius:99px; background:var(--ej-surface); cursor:pointer; white-space:nowrap; flex-shrink:0; }
-  #app .page-header-actions { display:none; position:absolute; top:calc(100% + 12px); right:0; padding:12px; border:1px solid var(--ej-ink); border-radius:14px; background:var(--ej-surface); box-shadow:var(--ej-shadow); white-space:nowrap; }
+  #app .page-header-actions { display:none; position:absolute; top:calc(100% + 12px); right:0; padding:12px; border:1px solid var(--ej-line); border-radius:10px; background:var(--ej-surface); box-shadow:var(--ej-shadow-lift); white-space:nowrap; }
   #app .app-header-tools.open .page-header-actions { display:flex; }
 }
 @media(max-width:768px) {

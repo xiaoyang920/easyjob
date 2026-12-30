@@ -363,24 +363,24 @@ async function handleCodeLogin() {
 }
 
 .login-tabs :deep(.el-input__wrapper) {
-  padding: 0 16px;
-  height: 52px;
-  background: var(--ej-canvas) !important;
-  border: 1px solid var(--ej-line);
+  padding: 0 14px;
+  height: 46px;
+  background: var(--ej-soft) !important;
+  border: 1px solid transparent;
   box-shadow: none !important;
-  border-radius: 14px;
-  transition: all 0.25s ease;
+  border-radius: 8px;
+  transition: all 0.2s ease;
 }
 
 .login-tabs :deep(.el-input__wrapper:hover) {
-  border-color: var(--ej-ink);
-  background: var(--ej-surface) !important;
+  border-color: var(--ej-line);
+  background: var(--ej-soft) !important;
 }
 
 .login-tabs :deep(.el-input__wrapper.is-focus) {
   background: var(--ej-surface) !important;
-  border-color: var(--ej-ink);
-  box-shadow: 3px 3px 0 #11110f14 !important;
+  border-color: var(--ej-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ej-accent) 14%, transparent) !important;
 }
 
 /* 彻底清除输入框内部蓝色 */
@@ -422,20 +422,22 @@ async function handleCodeLogin() {
 .login-tabs :deep(.el-button--primary) {
   background: var(--ej-accent);
   border-color: var(--ej-accent);
-  height: 52px;
+  color: var(--ej-on-accent);
+  height: 46px;
+  border-radius: 8px;
 }
 
 .login-tabs :deep(.el-button--primary:hover) {
-  background: var(--ej-ink);
-  border-color: var(--ej-ink);
+  background: var(--ej-accent-hover);
+  border-color: var(--ej-accent-hover);
+  color: var(--ej-on-accent);
 }
 
-/* 按下时收起偏移阴影，形成“压下去”的反馈 */
 .login-tabs :deep(.el-button--primary:active) {
-  background: var(--studio-lime);
-  color: var(--ej-on-color);
-  box-shadow: 1px 1px 0 var(--ej-ink);
-  transform: translateY(0);
+  background: var(--ej-accent-hover);
+  color: var(--ej-on-accent);
+  box-shadow: none;
+  transform: none;
 }
 
 .login-tabs :deep(.el-button--primary.is-disabled) {

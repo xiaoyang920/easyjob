@@ -669,7 +669,7 @@ onUnmounted(() => {
 .article-rich-editor{position:relative}
 .writing-reference-lines{position:absolute;inset:0;pointer-events:none;z-index:2;overflow:hidden;border-radius:inherit}
 .writing-reference-lines span{position:absolute;height:0;border-bottom:2px solid #86a728;box-shadow:0 1px 0 #d0ff4550}
-.article-rich-editor{--w-e-toolbar-bg-color:var(--ej-surface,#fffdf7);--w-e-textarea-bg-color:var(--ej-surface,#fffdf7);--w-e-toolbar-color:#333;--w-e-toolbar-active-color:#111;--w-e-toolbar-active-bg-color:#e8f6be;--w-e-toolbar-border-color:#e5e3dc;border:1px solid var(--ej-line,var(--ej-line));border-radius:14px;background:var(--ej-surface,var(--ej-canvas));min-width:0}
+.article-rich-editor{--w-e-toolbar-bg-color:var(--ej-surface,#ffffff);--w-e-textarea-bg-color:var(--ej-surface,#ffffff);--w-e-toolbar-color:var(--ej-body);--w-e-toolbar-active-color:var(--ej-accent);--w-e-toolbar-active-bg-color:var(--ej-accent-soft);--w-e-toolbar-border-color:var(--ej-line);border:1px solid var(--ej-line);border-radius:10px;background:var(--ej-surface);min-width:0}
 /* The editor's own .w-e-scroll owns scrolling. Clipping its wrapper hides
    upward-opening selection menus behind the toolbar. */
 .toolbar{border-bottom:1px solid var(--ej-line,var(--ej-line));border-radius:14px 14px 0 0}.editor{height:var(--article-editor-height);border-radius:0 0 14px 14px}

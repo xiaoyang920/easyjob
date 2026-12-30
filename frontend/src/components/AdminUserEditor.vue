@@ -98,5 +98,5 @@ onUnmounted(()=>gate.cancel())
 </style>
 
 <style>
-html .el-dialog.admin-user-dialog{display:flex;flex-direction:column;max-height:calc(100dvh - 40px);margin:20px auto;border:1.5px solid var(--ej-ink);border-radius:22px;background:var(--ej-surface);box-shadow:6px 6px 0 #11110f26}.admin-user-dialog .el-dialog__body{overflow-y:auto;min-height:0;padding:12px 4px}.admin-user-dialog .el-dialog__header,.admin-user-dialog .el-dialog__footer{flex-shrink:0}.admin-user-dialog .el-dialog__footer{border-top:1px solid var(--ej-hairline);padding-top:16px}
+html .el-dialog.admin-user-dialog{display:flex;flex-direction:column;max-height:calc(100dvh - 40px);margin:20px auto;border:1px solid var(--ej-line);border-radius:12px;background:var(--ej-surface);box-shadow:var(--ej-shadow-lift)}.admin-user-dialog .el-dialog__body{overflow-y:auto;min-height:0;padding:12px 4px}.admin-user-dialog .el-dialog__header,.admin-user-dialog .el-dialog__footer{flex-shrink:0}.admin-user-dialog .el-dialog__footer{border-top:1px solid var(--ej-hairline);padding-top:16px}
 </style>

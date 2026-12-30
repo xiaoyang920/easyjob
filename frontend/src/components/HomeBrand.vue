@@ -13,9 +13,9 @@ const route = useRoute()
 <style scoped>
 #app .home-brand { flex-shrink: 0; gap: 9px; text-decoration: none; border-radius: 8px; }
 #app .home-brand:hover { transform: none; }
-#app .home-brand .logo-home { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; padding: 4px 8px; border: 1px solid var(--ej-line); border-radius: 99px; background: var(--ej-surface); color: var(--ej-ink); font-size: 11px; font-weight: 600; letter-spacing: 0; line-height: 1.3; transition: background 180ms, border-color 180ms; }
-#app .home-brand:hover .logo-home { background: var(--studio-lime); color: var(--ej-on-color); border-color: var(--ej-ink); }
-#app .home-brand:focus-visible { outline: 2px solid var(--ej-ink); outline-offset: 5px; }
+#app .home-brand .logo-home { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; padding: 3px 9px; border: 0; border-radius: 99px; background: var(--ej-soft); color: var(--ej-body); font-size: 12px; font-weight: 400; letter-spacing: 0; line-height: 1.3; transition: background 160ms ease, color 160ms ease; }
+#app .home-brand:hover .logo-home { background: var(--ej-accent-soft); color: var(--ej-accent); }
+#app .home-brand:focus-visible { outline: 2px solid var(--ej-accent); outline-offset: 4px; }
 @media (max-width: 480px) {
   #app .home-brand { gap: 7px; }
   #app .home-brand .logo-text { display: none; }

@@ -12,11 +12,11 @@
         <div class="user-info">
           <div class="space-kicker">个人空间</div>
           <div class="username">
-            <span>{{ userInfo.nickName || '加载中...' }}</span>
+            <span v-if="userInfo.nickName">{{ userInfo.nickName }}</span>
             <span v-if="userInfo.role === 2" class="user-badge admin">管理员</span>
             <span v-else class="user-badge">普通用户</span>
           </div>
-          <div class="user-intro">{{ userInfo.personIntroduction || '这个人很懒，什么都没有留下~' }}</div>
+          <div v-if="userInfo.personIntroduction" class="user-intro">{{ userInfo.personIntroduction }}</div>
           <div class="user-stats">
             <div class="stat-item" @click="goToFollowers">
               <span class="stat-value">{{ userInfo.followerCount || 0 }}</span>
@@ -655,9 +655,9 @@ onUnmounted(() => {
 
 <style scoped>
 .user-space-page {
-  --space-accent: #00aeec;
-  --space-accent-hover: #18b8f2;
-  --space-accent-soft: rgba(0, 174, 236, 0.11);
+  --space-accent: var(--ej-accent, #1e80ff);
+  --space-accent-hover: var(--ej-accent-hover, #1171ee);
+  --space-accent-soft: var(--ej-accent-soft, #eaf3ff);
   font-family: var(--ej-font);
   min-height: 100vh;
   position: relative;
@@ -736,8 +736,8 @@ onUnmounted(() => {
 }
 
 .user-badge.admin {
-  background: rgba(251, 114, 153, 0.14);
-  color: #fb7299;
+  background: var(--ej-accent-soft);
+  color: var(--ej-accent);
 }
 
 .user-intro {
@@ -1379,8 +1379,8 @@ onUnmounted(() => {
   padding: 0 18px;
   border: 0;
   border-radius: 6px;
-  background: #00aeec;
-  color: #fff;
+  background: var(--ej-accent);
+  color: var(--ej-on-accent, #fff);
   font-size: 13px;
   font-weight: 500;
   box-shadow: none;
@@ -1389,8 +1389,8 @@ onUnmounted(() => {
 }
 
 #app .user-space-page .relationship-control .follow-btn:hover:not(:disabled) {
-  background: #18b8f2;
-  color: #fff;
+  background: var(--ej-accent-hover);
+  color: var(--ej-on-accent, #fff);
   border-color: transparent;
   box-shadow: none;
   transform: none;

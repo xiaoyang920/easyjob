@@ -370,7 +370,7 @@ const listGate = latestRequest()
 const detailGate = latestRequest()
 
 const videoAuthorDisplay = computed(
-  () => activeVideoAuthorName.value || videoDetail.value?.authorId || '未知作者',
+  () => activeVideoAuthorName.value || videoDetail.value?.authorId || '',
 )
 
 const videoDialogTitle = computed(() => {
@@ -730,7 +730,7 @@ defineExpose({ reload: load })
 
 .type-pills button.active {
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
 }
 
 .creation-review-panel > .review-toolbar button,
@@ -1119,8 +1119,8 @@ th {
 
 .decision-buttons .approve {
   background: var(--studio-lime);
-  border-color: #11110f;
-  color: #11110f;
+  border-color: var(--ej-accent);
+  color: var(--ej-on-color);
 }
 
 .decision-buttons .reject-btn {

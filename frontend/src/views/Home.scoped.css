@@ -9,11 +9,11 @@
 /* 左侧 B 站式圆形图标快捷入口（精选 / 热门） */
 .bili-quick-icons { display:inline-flex; align-items:center; gap:14px; padding-right:4px; }
 .bili-quick-btn { display:inline-flex; flex-direction:column; align-items:center; gap:4px; padding:0; border:0; background:transparent; color:var(--bili-text, #18191c); font:inherit; font-size:12px; font-weight:500; line-height:1.2; cursor:pointer; transition:transform 180ms ease, color 160ms ease; }
-.bili-quick-btn:hover { transform:translateY(-2px); color:#00aeec; }
+.bili-quick-btn:hover { transform:translateY(-2px); color:var(--ej-accent); }
 .bili-quick-btn.active { font-weight:700; }
 .bili-quick-circle { width:38px; height:38px; border-radius:50%; display:grid; place-items:center; color:#ffffff; box-shadow:0 4px 12px rgba(0, 0, 0, 0.12); transition:transform 200ms ease, box-shadow 200ms ease; }
 .bili-quick-btn:hover .bili-quick-circle { transform:scale(1.06); box-shadow:0 6px 16px rgba(0, 0, 0, 0.18); }
-.bili-quick-circle.is-discover { background:linear-gradient(135deg, #25b8ff 0%, #0091ea 100%); }
+.bili-quick-circle.is-discover { background:linear-gradient(135deg, #4096ff 0%, #1e80ff 100%); }
 .bili-quick-circle.is-hot { background:linear-gradient(135deg, #ff7b61 0%, #f04b4b 100%); }
 
 .channel-tabs { display:inline-flex; align-items:center; padding:3px; border-radius:8px; border:0; background:var(--bili-chip-bg, #f1f2f3); gap:2px; }

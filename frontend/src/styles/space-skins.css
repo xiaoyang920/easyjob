@@ -34,44 +34,44 @@ html.dark, [data-pendant-preview="night"] {
   padding: 12px 2px; font-size: 15px; font-weight: 500;
 }
 #app .user-space-page .tabs .tab-item:hover:not(.active) {
-  background: transparent; border-color: transparent; color: #00aeec;
+  background: transparent; border-color: transparent; color: var(--ej-accent);
 }
 #app .user-space-page .tabs .tab-item.active {
-  background: transparent; border-color: transparent; border-bottom-color: #00aeec;
-  color: #00aeec; font-weight: 600; box-shadow: none;
+  background: transparent; border-color: transparent; border-bottom-color: var(--ej-accent);
+  color: var(--ej-accent); font-weight: 600; box-shadow: none;
 }
-#app .user-space-page .tabs .tab-item.active .tab-badge { color: #00aeec; }
+#app .user-space-page .tabs .tab-item.active .tab-badge { color: var(--ej-accent); }
 #app .user-space-page .filter-bar .filter-btn {
   border: 0; border-radius: 6px; background: var(--ej-soft);
   color: var(--ej-body); padding: 5px 14px; font-size: 12.5px; font-weight: 500; box-shadow: none;
 }
 #app .user-space-page .filter-bar .filter-btn:hover:not(.active) {
-  background: var(--ej-soft); border-color: transparent; color: #00aeec;
+  background: var(--ej-soft); border-color: transparent; color: var(--ej-accent);
 }
 #app .user-space-page .filter-bar .filter-btn.active {
-  background: rgba(0, 174, 236, 0.12); border-color: transparent;
-  color: #00aeec; font-weight: 600; box-shadow: none;
+  background: var(--ej-accent-soft); border-color: transparent;
+  color: var(--ej-accent); font-weight: 600; box-shadow: none;
 }
 #app .user-space-page .pagination .page-btn {
-  padding: 7px 16px; border: 1px solid var(--ej-hairline); border-radius: 6px;
+  padding: 7px 16px; border: 1px solid var(--ej-line); border-radius: 6px;
   background: var(--ej-surface); color: var(--ej-body); box-shadow: none; transform: none;
 }
 #app .user-space-page .pagination .page-btn:hover:not(:disabled) {
-  border-color: #00aeec; color: #00aeec; background: rgba(0, 174, 236, 0.08);
+  border-color: var(--ej-accent); color: var(--ej-accent); background: var(--ej-accent-soft);
   box-shadow: none; transform: none;
 }
 #app .user-space-page .space-reading-progress {
-  border: 1px solid var(--ej-hairline); border-radius: 10px;
+  border: 1px solid var(--ej-line); border-radius: 10px;
   background: var(--ej-surface); box-shadow: none;
 }
 #app .space-header .space-profile-card .user-badge { background: var(--ej-soft); text-shadow: none; color: var(--ej-body); border: 0; }
-#app .space-header .space-profile-card .user-badge.admin { background: rgba(251, 114, 153, 0.14); color: #fb7299; }
+#app .space-header .space-profile-card .user-badge.admin { background: var(--ej-accent-soft); color: var(--ej-accent); }
 #app .space-header .space-profile-card .header-actions .action-btn {
-  border: 1px solid var(--ej-hairline); border-radius: 6px; background: var(--ej-surface);
+  border: 1px solid var(--ej-line); border-radius: 6px; background: var(--ej-surface);
   color: var(--ej-body); box-shadow: none; transform: none;
 }
 #app .space-header .space-profile-card .header-actions .action-btn:hover:not(:disabled) {
-  border-color: #00aeec; background: rgba(0, 174, 236, 0.11); color: #00aeec;
+  border-color: var(--ej-accent); background: var(--ej-accent-soft); color: var(--ej-accent);
   box-shadow: none; transform: none;
 }
 #app .space-header .space-profile-card .user-intro { color: var(--ej-muted); }

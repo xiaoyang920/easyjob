@@ -6,9 +6,9 @@
   .el-select *, .el-input *, .el-pagination *
 )) {
   appearance: none;
-  padding: 8px 14px;
+  padding: 7px 14px;
   border: 1px solid var(--ej-line);
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--ej-surface);
   color: var(--ej-ink);
   font: inherit;
@@ -20,7 +20,7 @@
   [aria-label], [role="option"], [role="tab"], [role="menuitem"], .el-button,
   .w-e-bar *, .w-e-hover-bar *, .w-e-modal *, .w-e-select-list *, [data-slate-editor] *,
   .el-select *, .el-input *, .el-pagination *
-)):where(:hover:not(:disabled)) { background: var(--studio-lime-soft); color: var(--ej-on-color); border-color: var(--ej-ink); }
+)):where(:hover:not(:disabled)) { background: var(--ej-accent-soft); color: var(--ej-accent); border-color: color-mix(in srgb, var(--ej-accent) 32%, var(--ej-line)); }
 
 /* Explicit shared primitive; no dependency on the page's DOM ancestry. */
 .ej-button {
@@ -30,11 +30,11 @@
   justify-content: center;
   gap: 7px;
   max-width: 100%;
-  min-height: 38px;
-  padding: 8px 16px;
-  border: 1px solid var(--ej-line);
-  border-radius: 999px;
-  background: var(--ej-surface);
+  min-height: 36px;
+  padding: 7px 16px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--ej-soft);
   color: var(--ej-ink);
   font: inherit;
   font-size: 13px;
@@ -46,14 +46,14 @@
   cursor: pointer;
   transition: background .16s, border-color .16s, color .16s;
 }
-.ej-button--small { min-height: 32px; padding: 6px 12px; font-size: 12px; }
-.ej-button--primary { background: var(--ej-ink); border-color: var(--ej-ink); color: var(--ej-surface); }
-.ej-button--quiet { background: transparent; border-color: transparent; color: var(--ej-muted); }
-.ej-button--danger { color: color-mix(in srgb, #a43b2e var(--ej-shade), var(--ej-ink)); }
-.ej-button:hover:not(:disabled) { background: var(--studio-lime-soft); border-color: var(--ej-ink); color: var(--ej-on-color); }
-.ej-button--primary:hover:not(:disabled) { background: var(--studio-lime); color: var(--ej-on-color); }
-.ej-button--danger:hover:not(:disabled) { background: var(--studio-coral-soft); color: var(--ej-on-color); }
-.ej-button:focus-visible { outline: 2px solid var(--ej-ink); outline-offset: 3px; }
+.ej-button--small { min-height: 30px; padding: 5px 12px; font-size: 12px; }
+.ej-button--primary { background: var(--ej-accent); border-color: var(--ej-accent); color: var(--ej-on-accent); }
+.ej-button--quiet { background: transparent; border-color: transparent; color: var(--ej-body); }
+.ej-button--danger { color: var(--ej-coral-text); }
+.ej-button:hover:not(:disabled) { background: color-mix(in srgb, var(--ej-ink) 8%, var(--ej-soft)); border-color: transparent; color: var(--ej-ink); }
+.ej-button--primary:hover:not(:disabled) { background: var(--ej-accent-hover); border-color: var(--ej-accent-hover); color: var(--ej-on-accent); }
+.ej-button--danger:hover:not(:disabled) { background: var(--studio-coral-soft); color: var(--ej-coral-text); }
+.ej-button:focus-visible { outline: 2px solid var(--ej-accent); outline-offset: 2px; }
 .ej-button:disabled { opacity: .45; cursor: not-allowed; }
 .ej-button > svg { width: 15px; height: 15px; flex-shrink: 0; }
 @media (prefers-reduced-motion: reduce) { .ej-button { transition: none; } }
