@@ -7,17 +7,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.core.Ordered;
-import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.HexFormat;
-import java.util.List;
 import java.util.UUID;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
@@ -27,21 +22,12 @@ import org.springframework.http.server.reactive.ServerHttpRequest;
 @Component
 @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name="easyjob.auth.enabled",havingValue="false")
 public class EdgeFilter implements GlobalFilter, Ordered {
-    private static final DefaultRedisScript<Long> LIMIT = new DefaultRedisScript<>("""
-        local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end
-        if n>tonumber(ARGV[1]) then return 0 end; return 1
-        """, Long.class);
-    private final ReactiveStringRedisTemplate redis;
+    private final GatewayLimits limits;
     private final javax.crypto.SecretKey key;
-    private final int apiLimit, authLimit, aiLimit;
-    public EdgeFilter(ReactiveStringRedisTemplate redis, @Value("${easyjob.jwt.secret-key}") String secret,
-            @Value("${easyjob.gateway.api-per-minute:300}") int api,
-            @Value("${easyjob.gateway.auth-per-minute:20}") int auth,
-            @Value("${easyjob.gateway.ai-per-minute:12}") int ai) {
-        this.redis=redis; key=Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-        apiLimit=api;authLimit=auth;aiLimit=ai;
-        if (secret.getBytes(StandardCharsets.UTF_8).length<64 || api<1 || auth<1 || ai<1)
-            throw new IllegalArgumentException("Gateway JWT / rate limit configuration invalid");
+    public EdgeFilter(GatewayLimits limits, @Value("${easyjob.jwt.secret-key}") String secret) {
+        this.limits=limits; key=Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        if (secret.getBytes(StandardCharsets.UTF_8).length<64)
+            throw new IllegalArgumentException("Gateway JWT configuration invalid");
     }
     @Override public int getOrder() { return -200; }
     @Override public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
@@ -78,38 +64,22 @@ public class EdgeFilter implements GlobalFilter, Ordered {
             }
         }).build();
         ServerWebExchange clean=exchange.mutate().request(request).build();
-        if (path.startsWith("/uploads/")) return chain.filter(clean);
         String ip=exchange.getRequest().getRemoteAddress()==null?"unknown":exchange.getRequest().getRemoteAddress().getAddress().getHostAddress();
         String principal=uid==null?"ip:"+ip:"user:"+uid;
-        // Background monitoring and reconnects must not exhaust the budget for
-        // user actions such as searching, saving, cancelling or opening a page.
-        boolean observation="GET".equals(request.getMethod().name()) && (
-                path.equals("/api/agent/run-overview") || path.equals("/api/notification/unread-count")
-                || path.equals("/api/chat/total-unread-count") || path.matches("/api/agent/runs/[^/]+")
-                || path.matches("/api/agent/conversations/[^/]+/run"));
-        String bucket=path.startsWith("/api/auth/")?"auth":observation?"observe":"api";
-        int limit=bucket.equals("auth")?authLimit:apiLimit;
-        // Stop/status/reconnect use the general budget so an exhausted AI budget cannot trap a running task.
-        boolean aiStart=path.matches("/api/agent/chat(/stream|/resume|/resume/stream)?");
-        Mono<Boolean> admitted=allow(bucket,principal,limit);
-        if (aiStart) admitted=admitted.flatMap(ok -> ok?allow("ai",principal,aiLimit):Mono.just(false));
-        return admitted.switchIfEmpty(Mono.error(new IllegalStateException("Empty limiter result")))
-            .flatMap(ok -> ok?chain.filter(clean):reject(clean,HttpStatus.TOO_MANY_REQUESTS,"请求过于频繁，请稍后重试"))
-            .onErrorResume(error -> reject(clean,HttpStatus.SERVICE_UNAVAILABLE,"请求校验服务暂不可用"));
-    }
-    private Mono<Boolean> allow(String bucket,String principal,int limit) {
-        String digest;
-        try { digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(principal.getBytes(StandardCharsets.UTF_8))); }
-        catch (Exception e) { return Mono.error(e); }
-        return redis.execute(LIMIT,List.of("gateway:limit:"+bucket+":"+digest),List.of(Integer.toString(limit)))
-            .next().map(value -> value==1);
+        Mono<Void> personal = path.startsWith("/uploads/") ? Mono.empty() : limits.business(clean, principal, false);
+        return personal.then(limits.capacity(clean)).thenReturn(clean)
+            .onErrorResume(error -> (error instanceof GatewayLimits.Exceeded
+                ? reject(clean,HttpStatus.TOO_MANY_REQUESTS,"请求过于频繁，请稍后重试")
+                : reject(clean,HttpStatus.SERVICE_UNAVAILABLE,"请求校验服务暂不可用")).then(Mono.empty()))
+            .flatMap(chain::filter);
     }
     static Mono<Void> reject(ServerWebExchange exchange,HttpStatus status,String message) {
         if (exchange.getResponse().isCommitted()) return Mono.empty();
         exchange.getResponse().setStatusCode(status);
         exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
         exchange.getResponse().getHeaders().setCacheControl("no-store");
-        if (status==HttpStatus.TOO_MANY_REQUESTS) exchange.getResponse().getHeaders().set("Retry-After","60");
+        if (status==HttpStatus.TOO_MANY_REQUESTS && !exchange.getResponse().getHeaders().containsKey("Retry-After"))
+            exchange.getResponse().getHeaders().set("Retry-After","60");
         byte[] body=("{\"code\":"+status.value()+",\"message\":\""+message+"\",\"data\":null}").getBytes(StandardCharsets.UTF_8);
         return exchange.getResponse().writeWith(Mono.just(exchange.getResponse().bufferFactory().wrap(body)));
     }

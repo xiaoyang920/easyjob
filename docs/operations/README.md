@@ -6,6 +6,7 @@
 - [迁移说明](migrations/README.md)
 - [DeepSeek 余额邮件预警](deepseek-balance-alert.md)
 - [容器部署与备份恢复](deployment.md)
+- [网关限流与本地 Docker 压测报告](gateway-load.md)
 - [文章分批向量化与线程池配置](embedding-pool.md)
 - [本机开发服务](local-startup.md)
 - [Excel 导出启动和验收](excel-service.md)

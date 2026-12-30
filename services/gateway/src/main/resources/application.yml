@@ -71,6 +71,13 @@ easyjob:
   jwt:
     secret-key: ${JWT_SECRET_KEY}
   gateway:
+    blog-read-qps: ${GATEWAY_BLOG_READ_QPS:300}
+    blog-write-qps: ${GATEWAY_BLOG_WRITE_QPS:50}
+    auth-qps: ${GATEWAY_AUTH_QPS:50}
+    media-qps: ${GATEWAY_MEDIA_QPS:75}
+    agent-qps: ${GATEWAY_AGENT_QPS:25}
+    search-qps: ${GATEWAY_SEARCH_QPS:175}
+    api-burst: ${GATEWAY_API_BURST:35}
     api-per-minute: ${GATEWAY_API_LIMIT:300}
     auth-per-minute: ${GATEWAY_AUTH_LIMIT:20}
     refresh-per-minute: ${GATEWAY_REFRESH_LIMIT:120}

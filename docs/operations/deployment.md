@@ -75,6 +75,32 @@ docker compose --env-file deploy/.env -f deploy/compose.yml -f deploy/compose.pr
 
 Nginx 向网关传递其连接来源地址，网关只从配置的 Web 代理地址接收这个字段。若 Nginx 前面还有 TLS 或 CDN 代理，需要在 Nginx 配置 `set_real_ip_from` 和 `real_ip_header`，仅信任实际代理地址及其覆盖写入的头。否则网关拿到的是代理地址。在独立部署中可用 `GATEWAY_TRUSTED_CLIENT_IP_PROXIES` 配置直接连接网关且负责覆盖写入 `X-Easyjob-Client-IP` 的代理 IP 列表。网关在登录后的聊天提交中只传递签名的城市标签，原始 IP 不传给模型。
 
+## 网关限流
+
+网关使用 Spring Cloud Gateway 的 `RequestRateLimiter` 和 `RedisRateLimiter`。在鉴权前后分别调用过滤器，同一个逻辑配额跨路由、跨实例共享。每分钟 N 次表示每秒补充 N 个令牌，每次消耗 60 个，默认能积累一分钟额度，普通 API 的突发量单独设定。令牌按 Redis 的秒级时间补充，任意滑动 60 秒内的请求总数可能超过 N。配置依据和测试边界见[本地压测报告](gateway-load.md)。
+
+- 统一鉴权前，每个来源 IP 的入口速率为 `max(3 × GATEWAY_API_LIMIT, GATEWAY_AUTH_LIMIT)`，默认每分钟 900 次。
+- 鉴权后按已校验的用户 ID 或匿名 IP 分配。普通请求和后台状态轮询各有独立的 `GATEWAY_API_LIMIT` 配额，默认各 300 次。认证接口默认使用 `GATEWAY_AUTH_LIMIT=20`。登录与续签规则见下节。
+- AI 开始、流式对话和恢复请求先消耗普通配额，再消耗 `GATEWAY_AI_LIMIT`（默认 12 次）。取消不消耗 AI 配额。
+- 普通 API 的 `GATEWAY_API_BURST` 默认 35 次，实际突发量取它和每分钟配额的较小值。设定值至少要能容纳一秒补充量，调高每分钟配额时需同步核对。后台轮询和认证不使用此突发值。
+- 两种鉴权模式都在个人限流后、签名和转发前检查所属服务的共享桶。每个桶按秒补充，最多积累一秒额度，每次消耗一个令牌。网关健康检查不经过业务路由。WebSocket 和 SSE 只计建连，HLS 分片各自计一次请求。
+
+| 网关路由和用途 | 配置项 | 跨实例合计 QPS |
+|---|---|---:|
+| 博客读，含列表、推荐、视频评论读取、博客 WebSocket、文章浏览上报 | `GATEWAY_BLOG_READ_QPS` | 300 |
+| 博客写，含保存、发布和评论 | `GATEWAY_BLOG_WRITE_QPS` | 50 |
+| 认证和账号管理 | `GATEWAY_AUTH_QPS` | 50 |
+| 媒体上传、播放和视频检索 | `GATEWAY_MEDIA_QPS` | 75 |
+| Agent HTTP 和浏览器 WebSocket | `GATEWAY_AGENT_QPS` | 25 |
+| 站内搜索子额度，包含在博客额度内 | `GATEWAY_SEARCH_QPS` | 175 |
+
+按匹配的网关路由归类。博客的 GET、HEAD、OPTIONS 和 POST `/api/article/{数字ID}/view` 走读桶，其他方法走写桶。`/api/search` 及子路径先检查搜索桶，再检查博客桶。后者拒绝时不退还已用的搜索额度。网关内部的会话校验和服务间直连调用不经过这些路由桶。各桶互不借用，个人和来源限制仍可能先触发。
+
+升级时请将原 `GATEWAY_GLOBAL_QPS` 迁移为上表中各服务的正整数配置。旧变量已停用。默认独立额度合计 500 QPS，搜索不叠加。该值没有经过全部服务同时满载的验证，生产部署前应按实际负载设定。
+
+- 超限返回 JSON 429，秒级共享桶提示 `Retry-After: 1`，原有分钟配额仍提示 `Retry-After: 60`。Redis 故障或没有有效的剩余令牌数时返回 503。保持框架的限流响应头功能开启，网关在内部读取剩余令牌数，以识别 Redis 异常时的默认放行结果。
+- Redis 键为 `request_rate_limiter.{easyjob-配额名.身份摘要}.*`。集群限流使用固定身份，所有副本必须共用 Redis 且配置一致。滚动发布期间旧版总桶和新版服务桶会并存，避免长时间混跑。
+
 ## 多人协作时的登录限流
 
 网关按客户端 IP 在 Redis 计数，所有实例共享。直连时使用连接地址。只有受信 Web 代理发送的单个合法 IP 地址才能替代连接地址，代理必须覆盖写入 `X-Easyjob-Client-IP`。如果多名用户共用一个办公出口，网关仍会把他们计入同一份配额。

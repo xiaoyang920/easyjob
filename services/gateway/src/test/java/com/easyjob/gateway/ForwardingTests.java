@@ -59,7 +59,7 @@ class ForwardingTests {
         props.add("spring.cloud.gateway.server.webflux.routes[0].uri",()->"http://127.0.0.1:"+upstream.getAddress().getPort());
         props.add("spring.cloud.gateway.server.webflux.routes[0].predicates[0]",()->"Path=/api/**");
     }
-    @SuppressWarnings("unchecked") void allow() { when(redis.execute(any(),anyList(),anyList())).thenReturn((Flux)Flux.just(1L)); }
+    @SuppressWarnings("unchecked") void allow() { when(redis.execute(any(),anyList(),anyList())).thenReturn((Flux)Flux.just(java.util.List.of(1L, 60L))); }
     @Test void firstSseFrameArrivesBeforeUpstreamFinishes() {
         allow();long start=System.nanoTime();
         ServerSentEvent<String> first=WebClient.create("http://127.0.0.1:"+port).get().uri("/api/stream").retrieve()

@@ -40,11 +40,11 @@ class DirectAgentTests {
         server.createContext("/internal/auth/session/check",exchange->{checks.incrementAndGet();byte[] bytes=("{\"code\":200,\"data\":{\"userId\":\"7\",\"sid\":\""+"a".repeat(64)+"\",\"version\":2,\"roles\":[\"1\"]}}").getBytes(StandardCharsets.UTF_8);exchange.getResponseHeaders().set("Content-Type","application/json");exchange.sendResponseHeaders(200,bytes.length);exchange.getResponseBody().write(bytes);exchange.close();});
         server.start();
         try {
-            ReactiveStringRedisTemplate redis=mock(ReactiveStringRedisTemplate.class);when(redis.execute(any(),anyList(),anyList())).thenReturn(Flux.just(1L));
+            ReactiveStringRedisTemplate redis=mock(ReactiveStringRedisTemplate.class);when(redis.execute(any(),anyList(),anyList())).thenReturn(Flux.just(java.util.List.of(1L, 60L)));
             String base="http://127.0.0.1:"+server.getAddress().getPort();
             ClientLocation location = mock(ClientLocation.class);
             when(location.resolve(any())).thenReturn("中国 / 浙江省 / 杭州市");
-            UnifiedIdentityFilter filter=new UnifiedIdentityFilter(redis,base,base+"/jwks","easyjob-auth",file.toString(),"s".repeat(48),300,20,12,location);
+            UnifiedIdentityFilter filter=new UnifiedIdentityFilter(TestLimits.create(redis),base,base+"/jwks","easyjob-auth",file.toString(),"s".repeat(48),location);
             Principal p=new IdentityTokens.Principal("7","a".repeat(64),2,List.of());
             String access=IdentityTokens.issue(IdentityTokens.encoder(authKey),authKey.getKeyID(),"easyjob-auth","easyjob-api",IdentityTokens.ACCESS,p,60,null,null,null);
             NimbusJwtDecoder decoder=IdentityTokens.decoder(gatewayKey.toPublicJWK(),"easyjob-gateway","easyjob-agent",IdentityTokens.INTERNAL);
