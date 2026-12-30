@@ -1,7 +1,8 @@
 import { paragraphStyle } from './paragraphStyle.ts'
+import { isolateLines, toggleCodeBlockLines } from './lineFormat.ts'
 import { clipboardTemplate } from '../../utils/clipboardTemplate.ts'
 import Code from '@tiptap/extension-code'
-import { getSchema, Node as ExtensionNode } from '@tiptap/core'
+import { Extension, getSchema, Node as ExtensionNode } from '@tiptap/core'
 import { StarterKit } from '@tiptap/starter-kit'
 import { TableKit } from '@tiptap/extension-table'
 import { DOMParser, DOMSerializer, type Node } from '@tiptap/pm/model'
@@ -32,6 +33,16 @@ const image = ExtensionNode.create({
     return ['img', HTMLAttributes]
   },
 })
+const codeBlockShortcut = Extension.create({
+  name: 'codeBlockMultiLineShortcut',
+  priority: 200,
+  addKeyboardShortcuts() {
+    return {
+      'Mod-Alt-c': () =>
+        this.editor.chain().command(isolateLines).command(toggleCodeBlockLines).run(),
+    }
+  },
+})
 export const schemaVersion = 3
 export function extensions() {
   return [
@@ -42,6 +53,7 @@ export function extensions() {
     }),
     Code.extend({ excludes: '' }),
     paragraphStyle,
+    codeBlockShortcut,
     image,
     TableKit.configure({ table: { cellMinWidth: 96 } }),
   ]

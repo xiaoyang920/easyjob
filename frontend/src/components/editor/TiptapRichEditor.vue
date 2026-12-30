@@ -115,7 +115,7 @@
 </template>
 
 <script setup lang="ts">
-import { isolateLines } from '@/editor/tiptap/lineFormat'
+import { isolateLines, toggleCodeBlockLines } from '@/editor/tiptap/lineFormat'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
@@ -265,8 +265,10 @@ defineExpose({
 })
 function setHeading(event: Event) {
   const level = Number((event.target as HTMLSelectElement).value) as 0 | 1 | 2 | 3 | 4 | 5 | 6
-  const chain = current().chain().focus().command(isolateLines)
+  const e = current()
+  const chain = e.chain().focus().command(isolateLines)
   if (level) chain.setHeading({ level }).run()
+  else if (e.isActive('codeBlock')) chain.command(toggleCodeBlockLines).run()
   else chain.setParagraph().run()
 }
 function keepSelection(ev: MouseEvent) {
@@ -319,7 +321,7 @@ const tools = [
     label: '代码块',
     mark: 'codeBlock',
     text: '</>',
-    action: () => current().chain().focus().command(isolateLines).toggleCodeBlock().run(),
+    action: () => current().chain().focus().command(isolateLines).command(toggleCodeBlockLines).run(),
   },
   { label: '上传图片', icon: Picture, action: () => fileInput.value?.click() },
   { label: '撤销', icon: RefreshLeft, action: () => current().chain().focus().undo().run() },
@@ -564,15 +566,41 @@ svg {
   padding-left: 1.5em;
 }
 :deep(.ProseMirror blockquote) {
-  border-left: 3px solid var(--ej-muted);
+  border-left: 3px solid var(--ej-line);
   margin: 12px 0;
-  padding-left: 16px;
+  padding: 10px 16px;
+  background: var(--ej-sidebar);
+  color: var(--ej-body);
+  border-radius: 0 6px 6px 0;
 }
 :deep(.ProseMirror pre) {
-  padding: 16px;
-  border-radius: 10px;
-  background: var(--ej-canvas);
+  margin: 14px 0;
+  padding: 16px 18px;
+  border-radius: 8px;
+  border: 1px solid rgba(24, 25, 28, 0.08);
+  background: var(--code-bg, #17171a);
+  color: var(--code-text, #e8e4da);
+  font-family: var(--code-font, "JetBrains Mono", "Fira Code", Consolas, Monaco, monospace);
+  font-size: 13.5px;
+  line-height: 1.7;
   white-space: pre-wrap;
+  overflow-x: auto;
+}
+:deep(.ProseMirror pre code) {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  border-radius: 0;
+  font-family: inherit;
+  font-size: inherit;
+}
+:deep(.ProseMirror :not(pre) > code) {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ej-soft);
+  color: var(--ej-ink);
+  font-family: var(--code-font, "JetBrains Mono", "Fira Code", Consolas, Monaco, monospace);
+  font-size: 0.88em;
 }
 :deep(.ProseMirror .tableWrapper) {
   overflow-x: auto;
@@ -598,8 +626,8 @@ svg {
   font-size: 0.93em;
 }
 :deep(.ProseMirror th:not(.selectedCell)) {
-  background: var(--ej-canvas);
-  font-weight: 700;
+  background: var(--ej-sidebar);
+  font-weight: 600;
 }
 .tiptap-editor :deep(.ProseMirror :is(td, th) p:last-child) {
   margin: 0;
@@ -608,7 +636,7 @@ svg {
   text-decoration: underline;
 }
 :deep(.ai-reference) {
-  text-decoration: underline 2px #89ab30;
+  text-decoration: underline 2px var(--ej-accent);
   text-underline-offset: 4px;
 }
 :deep(.ProseMirror-selectednode) {
@@ -720,10 +748,10 @@ svg {
   width: max-content;
   max-width: calc(100vw - 24px);
   z-index: 100;
-  box-shadow: var(--ej-shadow);
+  box-shadow: var(--ej-shadow-lift);
   padding: 4px;
-  border: 1px solid var(--ej-ink);
-  border-radius: 14px;
+  border: 1px solid var(--ej-line);
+  border-radius: 10px;
 }
 @media (max-width: 767px) {
   .paper:not(.fullscreen) .toolbar {

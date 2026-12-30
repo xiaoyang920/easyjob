@@ -487,3 +487,30 @@ test('Tab indents code lines and list items, Escape then Tab leaves the body', a
   await page.keyboard.press('Tab')
   await expect(root).not.toBeFocused()
 })
+
+test('code block toolbar merges multi-line selection into one block and splits cleanly back', async ({
+  page,
+}) => {
+  const { root } = await open(page, '<h2>标题</h2><p>1231</p><p>31231</p><p>后续段落</p>')
+  await root.evaluate((el) => {
+    const ps = el.querySelectorAll('p')
+    const range = document.createRange()
+    range.setStart(ps[0]!.firstChild!, 0)
+    range.setEnd(ps[1]!.firstChild!, ps[1]!.firstChild!.textContent!.length)
+    const sel = window.getSelection()!
+    sel.removeAllRanges()
+    sel.addRange(range)
+  })
+  await page.getByRole('button', { name: '代码块', exact: true }).click()
+  await expect(root.locator('pre')).toHaveCount(1)
+  await expect(root.locator('pre code')).toHaveJSProperty('textContent', '1231\n31231')
+  await expect(root.locator('p')).toHaveText(['后续段落'])
+
+  await page.getByRole('button', { name: '代码块', exact: true }).click()
+  await expect(root.locator('pre')).toHaveCount(0)
+  await expect(root.locator('p')).toHaveText(['1231', '31231', '后续段落'])
+
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(root.locator('pre')).toHaveCount(1)
+  await expect(root.locator('pre code')).toHaveJSProperty('textContent', '1231\n31231')
+})

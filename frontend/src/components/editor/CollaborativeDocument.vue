@@ -271,7 +271,7 @@
   </main>
 </template>
 <script setup lang="ts">
-import { isolateLines } from '@/editor/tiptap/lineFormat'
+import { isolateLines, toggleCodeBlockLines } from '@/editor/tiptap/lineFormat'
 import { selectedText } from '@/collab/commentRange'
 import {
   watch,
@@ -484,11 +484,11 @@ function format(
   const e = editor.value
   if (!e?.isEditable || e.view.composing) return
   const chain = e.chain().focus()
-  if (
-    ['toggleOrderedList', 'toggleBulletList', 'toggleBlockquote', 'toggleCodeBlock'].includes(
-      command,
-    )
-  )
+  if (command === 'toggleCodeBlock') {
+    chain.command(isolateLines).command(toggleCodeBlockLines).run()
+    return
+  }
+  if (['toggleOrderedList', 'toggleBulletList', 'toggleBlockquote'].includes(command))
     chain.command(isolateLines)
   chain[command]().run()
 }
@@ -665,7 +665,7 @@ function download(copy?: string) {
   font-size: 12px;
   padding: 10px 16px;
   border-block: 1px solid var(--ej-line);
-  background: var(--ej-canvas);
+  background: var(--ej-sidebar);
   max-height: 24vh;
   flex-shrink: 0;
   overflow: auto;
@@ -870,7 +870,44 @@ function download(copy?: string) {
   margin: 0;
 }
 .network :deep(th) {
-  background: var(--ej-canvas);
+  background: var(--ej-sidebar);
+}
+.network :deep(.ProseMirror pre) {
+  margin: 14px 0;
+  padding: 16px 18px;
+  border-radius: 8px;
+  border: 1px solid rgba(24, 25, 28, 0.08);
+  background: var(--code-bg, #17171a);
+  color: var(--code-text, #e8e4da);
+  font-family: var(--code-font, "JetBrains Mono", "Fira Code", Consolas, Monaco, monospace);
+  font-size: 13.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+.network :deep(.ProseMirror pre code) {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  border-radius: 0;
+  font-family: inherit;
+  font-size: inherit;
+}
+.network :deep(.ProseMirror :not(pre) > code) {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ej-soft);
+  color: var(--ej-ink);
+  font-family: var(--code-font, "JetBrains Mono", "Fira Code", Consolas, Monaco, monospace);
+  font-size: 0.88em;
+}
+.network :deep(.ProseMirror blockquote) {
+  border-left: 3px solid var(--ej-line);
+  margin: 12px 0;
+  padding: 10px 16px;
+  background: var(--ej-sidebar);
+  color: var(--ej-body);
+  border-radius: 0 6px 6px 0;
 }
 .network :deep(.selectedCell) {
   background: var(--ej-accent-soft);

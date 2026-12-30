@@ -121,7 +121,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { isolateLines } from '@/editor/tiptap/lineFormat'
+import { isolateLines, toggleCodeBlockLines } from '@/editor/tiptap/lineFormat'
 import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import {
   Table,
@@ -321,8 +321,11 @@ function format(key: string) {
   if (targetsSelection()) chain.command(isolateLines)
   else chain.setTextSelection(pos + (type === 'blockquote' ? 2 : 1))
   if (type === 'blockquote' && key !== 'blockquote') chain.toggleBlockquote()
-  if (key === 'paragraph') chain.setParagraph()
-  if (key === 'codeBlock') chain.toggleCodeBlock()
+  if (key === 'paragraph') {
+    if (type === 'codeBlock') chain.command(toggleCodeBlockLines)
+    else chain.setParagraph()
+  }
+  if (key === 'codeBlock') chain.command(toggleCodeBlockLines)
   if (key === 'blockquote') chain.toggleBlockquote()
   if (key === 'orderedList') chain.toggleOrderedList()
   if (key === 'bulletList') chain.toggleBulletList()

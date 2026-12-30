@@ -1,4 +1,4 @@
-import { isolateLines } from '@/editor/tiptap/lineFormat'
+import { isolateLines, toggleCodeBlockLines } from '@/editor/tiptap/lineFormat'
 import { computed, nextTick, ref, type Ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { Editor } from '@tiptap/core'
@@ -108,7 +108,7 @@ export function useEditorCommands(
     if (key === 'ul') chain.toggleBulletList()
     if (key === 'ol') chain.toggleOrderedList()
     if (key === 'quote') chain.toggleBlockquote()
-    if (key === 'code') chain.toggleCodeBlock()
+    if (key === 'code') chain.command(toggleCodeBlockLines)
     if (key === 'hr') chain.setHorizontalRule()
     chain.run()
     e.view.dispatch(closeHistory(e.state.tr))
