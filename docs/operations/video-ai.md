@@ -33,7 +33,7 @@
 }
 ```
 
-`modes` 表示实际处理方式，`asr` 为语音转写，`ocr` 为中英文画面文字，`vision` 为可选的视觉模型描述。`summaryMode` 为 `extract` 时显示「内容摘录」，章节来自时间轴分组，关键词来自词频。`model` 是模型生成，`empty` 表示无证据。建议按 `kind` 分开展示字幕和画面，不把画面文字当成旁白。自动转写可能会听错专有名词，保留回放入口。
+`modes` 表示实际处理方式，`asr` 表示有语音转写片段，`ocr` 为中英文画面文字，`vision` 为可选的视觉模型描述。`summaryMode` 为 `extract` 时显示「内容摘录」，每章取一条代表性原文，点击标题跳转到该片段，关键词来自词频。`model` 是模型生成，`empty` 表示无证据。建议按 `kind` 分开展示字幕和画面，不把画面文字当成旁白。自动转写可能会听错专有名词，保留回放入口。
 
 ## 播放、提问与转草稿
 
@@ -76,7 +76,7 @@ const saved = (await request.post('/article/create', preview.draft)).data
 
 1. 运行至 `089_video_analysis.sql` 的迁移。重建 `migrate`（与 `agent` 共用镜像）、`media` 和 `gateway`，更新 `agent`。数据库中现有视频保留原始状态。启用服务后会排队处理所有转码完成的视频，包括历史素材和私密视频。按需规划 CPU 与磁盘。
 2. 在不提交的部署环境中为 `VIDEO_AI_TOKEN` 设置独立随机长密钥，合并 `deploy/video-ai.yml`。沿用本地原有项目名和覆盖文件。构建 `video-ai` 并启动。此服务没有宿主机端口或媒体卷，只有媒体服务从本地存储或 MinIO 读取转码后的 MP4 并通过内网发送。`VIDEO_AI_URL` 指向内部服务。未启用时未分析的视频返回 `disabled`。
-3. 默认使用 CPU int8 的 faster-whisper `base`，首次需要下载权重到 `video-models` 卷，离线部署请预置缓存。`VIDEO_ASR_MODEL` 可换成容器内本地模型路径，`VIDEO_ASR_LANGUAGE=zh` 可固定中文。Tesseract 在容器内识别简体中文和英语。每个视频最多采样 96 个候选时间点，去重后处理最多 24 张关键帧。两小时上限与转码一致，超过 5000 个片段或 15 万字符的分析任务会失败。任务在 RabbitMQ 的 `.analysis` 队列串行消费，每个实例并发 1，异常最多尝试 3 次。
+3. 默认使用 CPU int8 的 faster-whisper `base`，首次需要下载权重到 `video-models` 卷，离线部署请预置缓存。`VIDEO_ASR_MODEL` 可换成容器内本地模型路径，`VIDEO_ASR_LANGUAGE=zh` 可固定中文。Tesseract 在容器内识别简体中文和英语。短视频约每 2 秒取帧，全片最多采样 24 帧，跳过近似画面。配置 `VIDEO_CHAT_MODEL` 时，有画面文字的视频会在生成摘要前额外请求一次模型筛选行号，服务只采纳原帧中存在的行。两小时上限与转码一致，超过 5000 个片段或 15 万字符的分析任务会失败。任务在 RabbitMQ 的 `.analysis` 队列串行消费，每个实例并发 1，异常最多尝试 3 次。
 4. 默认不向外部模型发送内容。可选的 `VIDEO_MODEL_BASE` 为兼容 OpenAI 接口的服务根地址（含 `/v1`），`VIDEO_MODEL_KEY` 为对应凭证。分别设置 `VIDEO_CHAT_MODEL`、`VIDEO_VISION_MODEL`、`VIDEO_EMBEDDING_MODEL` 启用生成、图像描述、单视频向量排序。配置后该服务会收到相应的片段、问题或图片，可能包含私密视频，务必使用获准处理这些资料的端点。配置变化不会自动重算已完成的历史结果。
 5. 站内助手使用 `search_videos(query)` 和 `read_video(video_id, at_sec?)`。`VIDEO_PUBLIC_GATEWAY` 指向站内网关，只调用匿名公开接口。私密视频不进入这里。ES 的 `easyjob-videos-v1` 使用 `nested` 保存公开片段，按视频去重，返回最佳匹配时间。ES 账号需要读取和更新 mapping 的权限。检索结果仍按 MySQL 的公开状态与审核版本校验。MySQL 降级搜索仅支持标题、简介和分类。
 6. 投稿资料与识别结果分别保存。识别不会修改投稿、审核版本或作者标签。私密分析结果留在媒体库。撤回、下架后作者仍可查看，其他人无法继续读取。删除素材会清空分析结果。已下载的内容无法收回。

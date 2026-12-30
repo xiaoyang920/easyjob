@@ -1,13 +1,16 @@
 """Analyze a transcoded MP4, never an arbitrary URL or the original upload."""
 import functools
 import io
+import math
 import os
+import re
 import subprocess
 
 import av
 import numpy as np
+from PIL import ImageOps
 
-from .language import chat, describe, vector_index
+from .language import chat, describe, select_frame_lines, vector_index
 
 
 @functools.lru_cache(maxsize=1)
@@ -44,8 +47,17 @@ def frames(path, duration):
         stream = video.streams.video[0]
         stream.thread_count = 2
         previous = None
-        count = 0
-        for at in np.linspace(0, max(0, duration-0.2), min(96, max(1, int(duration/4)+1))):
+        # Sample inside scenes instead of repeatedly hitting transitions at 0, 4, 8 ... seconds.
+        # Spread the OCR budget over the whole video, even when every frame changes.
+        samples = min(24, max(1, math.ceil(duration / 2)))
+        interval = duration / samples
+        for i in range(samples):
+            at = (i + 0.5) * interval
+            if i == 0:
+                at = min(at, 2)
+            elif i == samples - 1:
+                at = max(at, duration - 2)
+            at = min(at, max(0, duration - 0.2))
             video.seek(int(at * av.time_base), backward=True)
             frame = next((f for f in video.decode(stream) if f.time is not None and f.time >= at), None)
             if frame is None:
@@ -55,19 +67,69 @@ def frames(path, duration):
             if previous is not None and np.mean(np.abs(previous-thumb)) < 5:
                 continue
             previous = thumb
-            img.thumbnail((1000, 700))
+            img.thumbnail((1600, 900))
             yield round(frame.time, 2), img
-            count += 1
-            if count >= 24:
-                return
 
 
-def read_frame(img):
+def clean_line(words):
+    # Logos beside a heading are often read as one or two letters with a large gap.
+    first, confidence, left, width, height = words[0]
+    if len(words) > 1:
+        gap = words[1][2] - left - width
+        if re.fullmatch(r"[A-Za-z]{1,2}", first) and confidence < 85 and gap >= height:
+            words = words[1:]
+    line = " ".join(w[0] for w in words)
+    line = re.sub(r"(?<!\S)(?:[©®●◉○✓✔]+(?!\s*\d{4})|[{(][oO0])(?=\s|$)", "、", line)
+    line = line.strip(" 、")
+    line = re.sub(r"^(?:[_】)”]+\s+|O (?=[一-鿿]{3,}))", "", line)
+    line = re.sub(r"(?<=[一-鿿])\s+e{2,}$", "", line)
+    if "【" in line and "】" not in line:
+        line = line.replace("【", "").replace(" J，", "，")
+    line = re.sub(r"\s+", " ", line).strip()
+    return re.sub(r"(?<=[一-鿿]) (?=[一-鿿])| (?=[，。？！、；：,.!?])|(?<=[，。？！、；：]) (?=[一-鿿])", "", line)
+
+
+def ocr_lines(tsv):
+    """Keep OCR line boundaries for evidence selection and suppress low-confidence UI fragments."""
+    lines = {}
+    for row in tsv.splitlines():
+        fields = row.split("\t", 11)
+        if len(fields) != 12 or fields[0] != "5":
+            continue
+        word = fields[11].strip()
+        confidence = float(fields[10])
+        if not word:
+            continue
+        lines.setdefault(tuple(fields[1:5]), []).append(
+            (word, confidence, int(fields[6]), int(fields[8]), int(fields[9])))
+
+    result = {}
+    for words in lines.values():
+        score = sum(w[1] for w in words) / len(words)
+        if score < 65:
+            continue
+        line = clean_line(words)
+        if not re.search(r"\w", line):
+            continue
+        if len(line) == 1 and line.isascii():
+            continue
+        if score < 90 and re.fullmatch(r"[a-zA-Z]{1,2}|[a-z]{3}", line):
+            continue
+        result[line] = max(score, result.get(line, 0))
+    # Prefer confident lines on dense screens, but allow lower scores on blurry, sparse frames.
+    threshold = 85 if sum(s >= 85 for s in result.values()) >= 3 else 65
+    return [line for line, score in result.items() if score >= threshold]
+
+
+def read_frame(img, timeout=25):
     buf = io.BytesIO()
-    img.save(buf, "PNG")
-    result = subprocess.run(["tesseract", "stdin", "stdout", "-l", "chi_sim+eng"],
-                            input=buf.getvalue(), capture_output=True, timeout=12, check=True)
-    return " ".join(result.stdout.decode().split())[:400]
+    gray = img.convert("L")
+    if np.median(np.asarray(gray.resize((48, 27)))) < 115:
+        gray = ImageOps.invert(gray)
+    gray.save(buf, "PNG")
+    result = subprocess.run(["tesseract", "stdin", "stdout", "-l", "chi_sim+eng", "tsv"],
+                            input=buf.getvalue(), capture_output=True, timeout=timeout, check=True)
+    return "\n".join(ocr_lines(result.stdout.decode()))[:600]
 
 
 def inspect_frame(payload, offset):
@@ -89,7 +151,7 @@ def inspect_frame(payload, offset):
         image = img.to_image()
     image.thumbnail((1200, 800))
     try:
-        text = read_frame(image)
+        text = read_frame(image, timeout=3)
     except (OSError, subprocess.SubprocessError):
         text = ""
     description = chat("描述当前画面和可见文字，不要推测不可见部分。", {}, image, timeout=5)
@@ -103,8 +165,8 @@ def analyze(path):
             raise ValueError("invalid duration or stream")
         has_audio = bool(video.streams.audio)
     cues = list(speech(path, duration)) if has_audio else []
-    modes = ["asr"] if has_audio else []
-    last = ""
+    modes = ["asr"] if cues else []
+    visual = []
     for at, img in frames(path, duration):
         try:
             text = read_frame(img)
@@ -115,12 +177,11 @@ def analyze(path):
         label = chat("用一句话描述可见画面，提取有意义的文字或操作。", {"秒": at}, img)[:250]
         if label and "vision" not in modes:
             modes.append("vision")
-        combined = " ".join(filter(None, (text, label)))
-        if combined and combined != last:
-            cues.append(dict(startSec=at, endSec=round(min(duration, at+4), 2), text=combined, kind="frame"))
-        last = combined
-    if not modes:
+        if text or label:
+            visual.append((at, text.splitlines(), label))
+    if not modes and not has_audio:
         raise RuntimeError("No analyzer available")
+    cues.extend(select_frame_lines(visual, duration))
     cues.sort(key=lambda c: c["startSec"])
     if len(cues) > 5000 or sum(len(c["text"]) for c in cues) > 150000:
         raise ValueError("transcript exceeds document budget")
