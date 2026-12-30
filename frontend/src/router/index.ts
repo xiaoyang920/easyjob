@@ -1,4 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { isChunkLoadError, recoverFromChunkError, setPendingRoutePath } from '@/utils/chunkRecovery'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -141,6 +143,7 @@ const router = createRouter({
 
 // 路由守卫 - 需要登录的页面
 router.beforeEach((to, _from, next) => {
+  setPendingRoutePath(to.fullPath)
   const token = localStorage.getItem('token')
   const needAuth = ['AccountSecurity', 'AdminConsole', 'CreateArticle', 'EditArticle', 'SubmitVideo', 'CollabDraft', 'DraftBox', 'EditProfile', 'SpaceCustomization', 'FollowersFollowing', 'Chat', 'AiChat', 'MemoryManagement', 'AiPlugins', 'AiPluginCallback', 'Notifications']
   
@@ -150,6 +153,18 @@ router.beforeEach((to, _from, next) => {
     next({ path: '/', query: { login: 'true', redirect } })
   } else {
     next()
+  }
+})
+
+router.afterEach(() => {
+  setPendingRoutePath(null)
+})
+
+router.onError((error, to) => {
+  setPendingRoutePath(null)
+  if (!isChunkLoadError(error)) return
+  if (!recoverFromChunkError(to?.fullPath)) {
+    ElMessage.warning('页面资源已更新，请刷新浏览器后重试')
   }
 })
 

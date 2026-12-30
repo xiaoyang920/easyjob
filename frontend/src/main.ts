@@ -11,6 +11,7 @@ import 'element-plus/theme-chalk/el-notification.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import lazyload from './directives/lazyload'
 import { startAuthRenewal } from './utils/authSession'
+import { getPendingRoutePath, recoverFromChunkError } from './utils/chunkRecovery'
 import { eventBus, EVENT_AUTH_CHANGED, EVENT_AUTH_EXPIRED } from './utils/eventBus'
 import { useSessionStore } from './stores/session'
 
@@ -30,6 +31,10 @@ window.addEventListener('storage', event => {
 app.config.errorHandler = (error, _component, context) => {
   console.error('[EasyJob] 页面运行异常', context, error)
 }
+window.addEventListener('vite:preloadError', event => {
+  const target = getPendingRoutePath() || window.location.href
+  if (recoverFromChunkError(target)) event.preventDefault()
+})
 window.addEventListener('unhandledrejection', event => {
   console.error('[EasyJob] 异步操作异常', event.reason)
 })
