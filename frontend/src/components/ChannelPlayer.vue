@@ -996,20 +996,20 @@ defineExpose({
 
 <style scoped>
 .bili-player {
-  --bili-blue: #00aeec;
-  --bili-blue-hover: #18b8f2;
+  --bili-blue: var(--ej-accent, #1e80ff);
+  --bili-blue-hover: var(--ej-accent-hover, #1171ee);
   min-width: 0;
   width: 100%;
-  border-radius: 6px;
+  border-radius: 0;
   overflow: visible;
   background: var(--ej-surface);
-  box-shadow: 0 0 8px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
 }
 
 .poster,
 .player-failed,
 .player-stage {
-  border-radius: 6px 6px 0 0;
+  border-radius: 0;
   overflow: hidden;
 }
 
@@ -1172,7 +1172,7 @@ defineExpose({
 .danmaku-bullet.is-mine {
   padding: 1px 8px;
   border-radius: 4px;
-  border: 1.5px solid #00aeec;
+  border: 1.5px solid var(--bili-blue);
   background: rgba(0, 0, 0, 0.28);
 }
 
@@ -1446,8 +1446,8 @@ defineExpose({
   min-height: 46px;
   padding: 7px 14px;
   background: var(--ej-surface);
-  border-top: 1px solid var(--ej-hairline);
-  border-radius: 0 0 6px 6px;
+  border-top: 0;
+  border-radius: 0;
 }
 
 .footer-status {
@@ -1475,33 +1475,33 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 28px;
+  width: 28px;
+  height: 26px;
   padding: 0;
-  border: 1.5px solid var(--ej-muted);
-  border-radius: 6px;
+  border: 1.5px solid var(--ej-body);
+  border-radius: 5px;
   background: transparent;
-  color: var(--ej-muted);
+  color: var(--ej-body);
   font: inherit;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 500;
   cursor: pointer;
   flex-shrink: 0;
-  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+  transition: border-color 140ms ease, color 140ms ease;
 }
 
 .dm-toggle-btn.active {
-  border-color: var(--bili-blue);
-  color: var(--bili-blue);
-  background: rgba(0, 174, 236, 0.08);
+  border-color: var(--ej-body);
+  color: var(--ej-ink);
+  background: transparent;
 }
 
 .dm-toggle-dot {
   position: absolute;
-  right: -3px;
-  bottom: -3px;
-  width: 8px;
-  height: 8px;
+  right: -4px;
+  bottom: -4px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: var(--ej-muted);
   border: 1.5px solid var(--ej-surface);
@@ -1602,7 +1602,7 @@ defineExpose({
   flex: 1;
   max-width: 480px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--ej-soft);
 }
 
@@ -1728,16 +1728,16 @@ defineExpose({
   align-items: center;
   justify-content: center;
   height: 100%;
-  min-width: 64px;
+  min-width: 62px;
   padding: 0 16px;
   margin: 0;
   border: 0;
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 6px 6px 0;
   background: var(--bili-blue);
   color: #fff;
   font: inherit;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
   cursor: pointer;
   white-space: nowrap;
   transition: background 150ms ease;

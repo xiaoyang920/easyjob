@@ -4,21 +4,24 @@
       <RouterLink
         class="bili-cover-link"
         :to="to"
+        draggable="false"
         :aria-label="'观看视频：' + video.title"
-        @click="$emit('select')"
+        @click="handleSelect"
         @pointerenter="previewAfterDelay"
         @pointerleave="stopPreview"
         @pointercancel="stopPreview"
       >
         <div class="bili-cover">
-          <img class="bili-cover-img" :src="video.coverUrl" alt="" loading="lazy" />
+          <img class="bili-cover-img" :src="video.coverUrl" alt="" loading="lazy" draggable="false" />
           <video
             v-if="previewing"
+            ref="previewVideoRef"
             :src="video.streamUrl"
             muted
             autoplay
             playsinline
             loop
+            preload="metadata"
             aria-hidden="true"
             @error="stopPreview"
           />
@@ -78,7 +81,7 @@
       </div>
     </div>
 
-    <RouterLink class="bili-info-link" :to="to" tabindex="-1" @click="$emit('select')">
+    <RouterLink class="bili-info-link" :to="to" tabindex="-1" draggable="false" @click="handleSelect">
       <div class="bili-info">
         <h3 class="bili-title" :title="video.title">{{ video.title }}</h3>
         <div class="bili-meta">
@@ -86,9 +89,11 @@
             {{ recommendationReason }}
           </span>
           <span v-else-if="resolvedAuthorName" class="bili-up-badge" aria-hidden="true">UP</span>
-          <span v-else class="bili-topic-badge">{{ video.topic }}</span>
-          <span class="bili-author-line">
-            {{ resolvedAuthorName || '社区创作者' }}<template v-if="publishedDate"> · {{ publishedDate }}</template>
+          <span v-else-if="video.topic" class="bili-topic-badge">{{ video.topic }}</span>
+          <span v-if="resolvedAuthorName || publishedDate" class="bili-author-line">
+            <template v-if="resolvedAuthorName">{{ resolvedAuthorName }}</template>
+            <template v-if="resolvedAuthorName && publishedDate"> · </template>
+            <template v-if="publishedDate">{{ publishedDate }}</template>
           </span>
         </div>
       </div>
@@ -128,6 +133,7 @@ const resolvedAuthorName = computed(() => props.authorName || props.video.author
 const publishedDate = computed(() => dateLabel(props.video.publishedAt))
 
 const previewing = ref(false)
+const previewVideoRef = ref<HTMLVideoElement>()
 const menuOpen = ref(false)
 let timer: number | undefined
 
@@ -141,7 +147,18 @@ function onFeedbackCommand(kind: string) {
 
 function stopPreview() {
   window.clearTimeout(timer)
+  const el = previewVideoRef.value
+  if (el) {
+    el.pause()
+    el.removeAttribute('src')
+    el.load()
+  }
   previewing.value = false
+}
+
+function handleSelect() {
+  stopPreview()
+  emit('select')
 }
 
 function previewAfterDelay(e: PointerEvent) {
@@ -284,7 +301,7 @@ onBeforeUnmount(stopPreview)
   z-index: 2;
   padding: 2px 7px;
   border-radius: 4px;
-  background: rgba(0, 174, 236, 0.9);
+  background: var(--ej-accent, #1e80ff);
   color: #ffffff;
   font-size: 10.5px;
   font-weight: 650;
@@ -383,7 +400,7 @@ onBeforeUnmount(stopPreview)
 }
 
 .bili-video-item:hover .bili-title {
-  color: var(--bili-hover-accent, #00aeec);
+  color: var(--bili-hover-accent, var(--ej-accent));
 }
 
 .bili-meta {
@@ -430,10 +447,10 @@ onBeforeUnmount(stopPreview)
   flex-shrink: 0;
   padding: 1px 5px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--studio-lime) calc(var(--ej-tint) * 0.42), var(--ej-surface));
-  color: var(--ej-ink);
+  background: var(--ej-soft);
+  color: var(--ej-body);
   font-size: 10.5px;
-  font-weight: 650;
+  font-weight: 500;
   line-height: 1.25;
 }
 

@@ -469,25 +469,26 @@ defineExpose({ focusInput })
 }
 
 .video-ai-drawer {
-  --bili-blue: #00aeec;
-  --bili-blue-hover: #18b8f2;
-  --bili-blue-soft: rgba(0, 174, 236, 0.11);
+  --bili-blue: var(--ej-accent, #1e80ff);
+  --bili-blue-hover: var(--ej-accent-hover, #1171ee);
+  --bili-blue-soft: var(--ej-accent-soft, #eaf3ff);
   position: fixed;
   z-index: 2000;
-  top: calc(var(--ej-header-height, 72px) + 16px);
-  right: 16px;
-  bottom: 16px;
-  width: min(440px, calc(100vw - 24px));
+  top: var(--ej-header-height, 72px);
+  right: 0;
+  bottom: 0;
+  width: min(440px, 100vw);
   max-width: min(800px, calc(100vw - 24px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1.5px solid var(--ej-ink);
-  border-radius: 18px;
+  border: 0;
+  border-left: 1px solid var(--ej-line);
+  border-radius: 0;
   background: var(--ej-surface);
   color: var(--ej-ink);
   font-family: var(--ej-font);
-  box-shadow: 0 12px 36px rgba(17, 17, 15, 0.14), 0 4px 0 rgba(17, 17, 15, 0.08);
+  box-shadow: -4px 0 24px rgba(24, 25, 28, 0.06);
   outline: none;
 }
 
@@ -530,16 +531,16 @@ defineExpose({ focusInput })
 }
 
 .drawer-brand-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  width: auto;
+  height: auto;
+  border-radius: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: var(--studio-lime, #cbff46);
-  color: var(--ej-on-color, #11110f);
-  border: 1px solid var(--ej-ink);
+  background: transparent;
+  color: var(--ej-body);
+  border: 0;
 }
 
 .drawer-title-group {
@@ -598,58 +599,65 @@ defineExpose({ focusInput })
 }
 
 .analysis-status-pill {
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ej-ink) 8%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--ej-muted);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 400;
   white-space: nowrap;
 }
 
 .analysis-status-pill.ready {
-  background: var(--bili-blue-soft);
-  color: var(--bili-blue);
+  background: transparent;
+  color: var(--ej-muted);
 }
 
 .analysis-status-pill.failed {
-  background: rgba(240, 75, 75, 0.12);
-  color: #dc2626;
+  background: transparent;
+  color: var(--ej-coral-text, #dc2626);
 }
 
 .drawer-tabs-bar {
-  padding: 10px 16px 0 18px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--ej-line);
   flex-shrink: 0;
 }
 
 .drawer-tabs {
   display: flex;
-  gap: 4px;
-  padding: 3px;
-  border-radius: 8px;
-  background: var(--ej-soft);
+  gap: 22px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .drawer-tabs button {
-  flex: 1;
-  padding: 6px 8px;
+  flex: 0 0 auto;
+  padding: 9px 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   background: transparent;
-  color: var(--ej-muted);
+  color: var(--ej-body);
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 13.5px;
+  font-weight: 400;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.drawer-tabs button:hover:not(.active) {
+  color: var(--ej-ink);
 }
 
 .drawer-tabs button.active {
-  background: var(--ej-surface);
+  background: transparent;
   color: var(--bili-blue);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  border-bottom-color: var(--bili-blue);
+  font-weight: 500;
+  box-shadow: none;
 }
 
 .drawer-body {
@@ -750,31 +758,37 @@ defineExpose({ focusInput })
 .qa-empty-welcome {
   display: grid;
   gap: 12px;
-  padding: 14px;
-  border-radius: 12px;
-  background: var(--ej-canvas);
-  border: 1px solid var(--ej-hairline);
+  padding: 4px 0;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
 }
 
 .qa-welcome-lead {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 13.5px;
+  line-height: 1.65;
   color: var(--ej-muted);
 }
 
 .qa-list {
   display: grid;
-  gap: 12px;
+  gap: 18px;
 }
 
 .qa-item {
   display: grid;
   gap: 8px;
-  padding: 12px 13px;
-  border-radius: 10px;
-  background: var(--ej-canvas);
-  border: 1px solid var(--ej-hairline);
+  padding: 0 0 16px;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--ej-hairline);
+}
+
+.qa-item:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
 }
 
 .qa-q {
@@ -982,19 +996,18 @@ defineExpose({ focusInput })
 
 .prompt-btn {
   padding: 6px 11px;
-  border-radius: 8px;
-  border: 1px solid var(--ej-hairline);
+  border-radius: 6px;
+  border: 0;
   background: var(--ej-soft);
-  color: var(--ej-ink);
+  color: var(--ej-body);
   font: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition: background 140ms ease, color 140ms ease;
 }
 
 .prompt-btn:hover:not(:disabled) {
   background: var(--bili-blue-soft);
-  border-color: rgba(0, 174, 236, 0.35);
   color: var(--bili-blue);
 }
 
@@ -1014,18 +1027,20 @@ defineExpose({ focusInput })
   resize: vertical;
   min-height: 68px;
   max-height: 180px;
-  padding: 9px 11px;
-  border: 1px solid var(--ej-hairline);
-  border-radius: 10px;
-  background: var(--ej-canvas);
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--ej-soft);
   color: var(--ej-ink);
   font: inherit;
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 1.55;
   outline: none;
+  transition: background 140ms ease, border-color 140ms ease;
 }
 
 .ask-form textarea:focus {
+  background: var(--ej-surface);
   border-color: var(--bili-blue);
 }
 
@@ -1094,20 +1109,21 @@ defineExpose({ focusInput })
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 6px 12px;
-  border: 1px solid var(--bili-blue);
-  border-radius: 7px;
-  background: var(--ej-surface);
-  color: var(--bili-blue);
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ej-body);
   font: inherit;
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 400;
   cursor: pointer;
-  transition: background 140ms ease;
+  transition: background 140ms ease, color 140ms ease;
 }
 
 .article-draft-btn:hover:not(:disabled) {
-  background: var(--bili-blue-soft);
+  background: var(--ej-soft);
+  color: var(--bili-blue);
 }
 
 .article-draft-btn:disabled {

@@ -74,9 +74,9 @@
 
           <!-- Open Description & Soft Pill Tags -->
           <section class="bili-desc-section" aria-label="视频简介与标签">
-            <div class="desc-text-wrap">
+            <div v-if="video.summary" class="desc-text-wrap">
               <p class="desc-text" :class="{ clamped: !descExpanded && isLongSummary }">
-                {{ video.summary || '作者暂未填写视频简介。' }}
+                {{ video.summary }}
               </p>
               <button
                 v-if="isLongSummary"
@@ -171,9 +171,14 @@
 
             <div class="up-info">
               <div class="up-name-row">
-                <RouterLink :to="'/user-space/' + video.authorId" class="up-name">
+                <RouterLink
+                  v-if="authorDisplayName"
+                  :to="'/user-space/' + video.authorId"
+                  class="up-name"
+                >
                   {{ authorDisplayName }}
                 </RouterLink>
+                <span v-else-if="authorLoading" class="up-name-skel" aria-hidden="true" />
                 <RouterLink
                   :to="'/user-space/' + video.authorId"
                   class="up-msg-link"
@@ -182,7 +187,7 @@
                   <span>{{ isOwnVideo ? '我的空间' : '发消息' }}</span>
                 </RouterLink>
               </div>
-              <p class="up-bio" :title="authorBio">{{ authorBio }}</p>
+              <p v-if="authorBio" class="up-bio" :title="authorBio">{{ authorBio }}</p>
               <div class="up-actions">
                 <template v-if="!isOwnVideo">
                   <FollowButton
@@ -313,9 +318,9 @@
                   </div>
                   <div class="rel-meta">
                     <h3 class="rel-title" :title="item.title">{{ item.title }}</h3>
-                    <div class="rel-up">
+                    <div v-if="authorNames[item.authorId]" class="rel-up">
                       <span class="up-tag">UP</span>
-                      <span>{{ authorNames[item.authorId] || item.topic }}</span>
+                      <span>{{ authorNames[item.authorId] }}</span>
                     </div>
                     <div class="rel-stats">
                       <span class="rel-stat-piece">
@@ -358,9 +363,9 @@
                   </div>
                   <div class="rel-meta">
                     <h3 class="rel-title" :title="art.title">{{ art.title }}</h3>
-                    <div class="rel-up">
+                    <div v-if="art.authorName || art.nickName" class="rel-up">
                       <span class="up-tag">UP</span>
-                      <span>{{ art.authorName || art.nickName || '社区作者' }}</span>
+                      <span>{{ art.authorName || art.nickName }}</span>
                     </div>
                     <div class="rel-stats">
                       <span class="rel-stat-piece">
@@ -627,6 +632,7 @@ const relatedVideos = ref<ChannelVideo[]>([])
 const recommendedArticles = ref<any[]>([])
 const authorNames = ref<Record<string, string>>({})
 const authorProfile = ref<AuthorProfile | null>(null)
+const authorLoading = ref(false)
 const authorFollowerCount = ref<number | null>(null)
 const viewerProfile = ref<AuthorProfile | null>(null)
 const loading = ref(true)
@@ -715,13 +721,11 @@ const isOwnVideo = computed(
 )
 
 const authorDisplayName = computed(() => {
-  if (!video.value) return '社区创作者'
-  return authorProfile.value?.nickName || authorNames.value[video.value.authorId] || '社区创作者'
+  if (!video.value) return ''
+  return String(authorProfile.value?.nickName || authorNames.value[video.value.authorId] || '').trim()
 })
 
-const authorBio = computed(
-  () => authorProfile.value?.personIntroduction?.trim() || '分享技术实践与创作日常',
-)
+const authorBio = computed(() => authorProfile.value?.personIntroduction?.trim() || '')
 
 const publishedDisplay = computed(() => {
   if (!video.value?.publishedAt) return ''
@@ -1389,52 +1393,57 @@ async function handleCopy() {
 }
 
 async function loadExtras(current: ChannelVideo, run: ReturnType<typeof requests.begin>) {
-  const [relatedRes, profileRes] = await Promise.all([
-    request
-      .get<VideoPage>('/media/videos', {
-        params: { relatedTo: current.id, page: 1 },
+  authorLoading.value = true
+  try {
+    const [relatedRes, profileRes] = await Promise.all([
+      request
+        .get<VideoPage>('/media/videos', {
+          params: { relatedTo: current.id, page: 1 },
+          signal: run.signal,
+        })
+        .catch(() => null),
+      request
+        .get<AuthorProfile>('/user/space/' + current.authorId, { signal: run.signal })
+        .catch(() => null),
+    ])
+    if (!run.isCurrent()) return
+
+    const others = (relatedRes?.data?.items || []).filter((item) => item.id !== current.id).slice(0, 10)
+    relatedVideos.value = others
+
+    if (profileRes?.data && typeof profileRes.data === 'object') {
+      authorProfile.value = profileRes.data
+      if (typeof profileRes.data.followerCount === 'number') {
+        authorFollowerCount.value = profileRes.data.followerCount
+      }
+    }
+
+    // If fewer than 4 related videos exist, complement the right rail with real community articles
+    if (others.length < 4) {
+      const needed = Math.max(4, 6 - others.length)
+      request
+        .get('/article/list', { params: { page: 1, size: needed, sort: 'latest' }, signal: run.signal })
+        .then((res) => {
+          if (run.isCurrent() && Array.isArray(res.data?.records)) {
+            recommendedArticles.value = res.data.records.slice(0, needed)
+          }
+        })
+        .catch(() => {})
+    }
+
+    const ids = [...new Set([current.authorId, ...others.map((v) => v.authorId)].filter(Boolean))].join(',')
+    if (!ids) return
+    try {
+      const res = await request.get<Record<string, string>>('/user/space/names', {
+        params: { ids },
         signal: run.signal,
       })
-      .catch(() => null),
-    request
-      .get<AuthorProfile>('/user/space/' + current.authorId, { signal: run.signal })
-      .catch(() => null),
-  ])
-  if (!run.isCurrent()) return
-
-  const others = (relatedRes?.data?.items || []).filter((item) => item.id !== current.id).slice(0, 10)
-  relatedVideos.value = others
-
-  if (profileRes?.data && typeof profileRes.data === 'object') {
-    authorProfile.value = profileRes.data
-    if (typeof profileRes.data.followerCount === 'number') {
-      authorFollowerCount.value = profileRes.data.followerCount
+      if (run.isCurrent()) authorNames.value = res.data || {}
+    } catch {
+      // Author names are optional.
     }
-  }
-
-  // If fewer than 4 related videos exist, complement the right rail with real community articles
-  if (others.length < 4) {
-    const needed = Math.max(4, 6 - others.length)
-    request
-      .get('/article/list', { params: { page: 1, size: needed, sort: 'latest' }, signal: run.signal })
-      .then((res) => {
-        if (run.isCurrent() && Array.isArray(res.data?.records)) {
-          recommendedArticles.value = res.data.records.slice(0, needed)
-        }
-      })
-      .catch(() => {})
-  }
-
-  const ids = [...new Set([current.authorId, ...others.map((v) => v.authorId)].filter(Boolean))].join(',')
-  if (!ids) return
-  try {
-    const res = await request.get<Record<string, string>>('/user/space/names', {
-      params: { ids },
-      signal: run.signal,
-    })
-    if (run.isCurrent()) authorNames.value = res.data || {}
-  } catch {
-    // Author names are optional.
+  } finally {
+    if (run.isCurrent()) authorLoading.value = false
   }
 }
 
@@ -1447,6 +1456,7 @@ async function load() {
   recommendedArticles.value = []
   authorNames.value = {}
   authorProfile.value = null
+  authorLoading.value = false
   authorFollowerCount.value = null
   copied.value = false
   descExpanded.value = false
@@ -1508,16 +1518,15 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .watch-page {
-  --bili-blue: #00aeec;
-  --bili-blue-hover: #18b8f2;
-  --bili-blue-soft: rgba(0, 174, 236, 0.11);
-  --bili-pink: #fb7299;
+  --bili-blue: var(--ej-accent, #1e80ff);
+  --bili-blue-hover: var(--ej-accent-hover, #1171ee);
+  --bili-blue-soft: var(--ej-accent-soft, #eaf3ff);
+  --bili-pink: var(--ej-accent, #1e80ff);
   min-height: 100vh;
   background: var(--ej-canvas);
   color: var(--ej-ink);
   font-family: var(--ej-font);
-  /* Generous clearance below fixed floating glass AppHeader */
-  padding: calc(var(--ej-header-height, 72px) + 28px) clamp(20px, 3.2vw, 48px) 80px;
+  padding: calc(var(--ej-header-height, 72px) + 14px) clamp(20px, 3vw, 40px) 80px;
   transition: padding-right 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -1544,7 +1553,7 @@ onBeforeUnmount(() => {
 }
 
 .watch-shell {
-  max-width: 1400px;
+  max-width: 1248px;
   margin: 0 auto;
 }
 
@@ -1647,12 +1656,12 @@ onBeforeUnmount(() => {
 }
 
 .stat-subtle-tag {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--ej-soft);
-  color: var(--ej-body);
-  font-size: 11px;
-  font-weight: 600;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ej-muted);
+  font-size: 13px;
+  font-weight: 400;
 }
 
 /* Player wrapper */
@@ -1899,9 +1908,9 @@ onBeforeUnmount(() => {
 }
 
 .tag-chip.is-topic {
-  background: var(--bili-blue-soft);
-  color: var(--bili-blue);
-  font-weight: 550;
+  background: var(--ej-soft);
+  color: var(--ej-body);
+  font-weight: 400;
 }
 
 /* Right Rail */
@@ -1967,6 +1976,14 @@ onBeforeUnmount(() => {
   color: var(--bili-blue);
 }
 
+.up-name-skel {
+  display: inline-block;
+  width: 72px;
+  height: 15px;
+  border-radius: 4px;
+  background: var(--ej-soft);
+}
+
 .up-msg-link {
   display: inline-flex;
   align-items: center;
@@ -2018,13 +2035,13 @@ onBeforeUnmount(() => {
 }
 
 .up-btn-secondary {
-  border: 1px solid var(--bili-pink);
-  background: transparent;
-  color: var(--bili-pink);
+  border: 0;
+  background: var(--ej-soft);
+  color: var(--ej-ink);
 }
 
 .up-btn-secondary:hover {
-  background: rgba(251, 114, 153, 0.08);
+  background: color-mix(in srgb, var(--ej-ink) 8%, var(--ej-soft));
 }
 
 .up-btn-primary {
@@ -2037,69 +2054,75 @@ onBeforeUnmount(() => {
   background: var(--bili-blue-hover);
 }
 
-/* 问 AI 侧边栏入口按钮 */
+/* 问 AI 侧边栏入口按钮 — 与弹幕列表保持完全一致的极简无边框浅灰条 */
 .ask-video-ai-btn {
   width: 100%;
+  min-height: 44px;
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 11px 14px;
-  border: 1.5px solid var(--ej-ink);
-  border-radius: 12px;
-  background: var(--ej-surface);
+  gap: 8px;
+  padding: 0 14px 0 16px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--ej-soft);
   color: var(--ej-ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  box-shadow: 0 3px 0 rgba(17, 17, 15, 0.08);
-  transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease, border-color 160ms ease;
+  box-shadow: none;
+  transition: background 150ms ease, color 150ms ease;
 }
 
 .ask-video-ai-btn:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 0 rgba(17, 17, 15, 0.12);
+  background: color-mix(in srgb, var(--ej-ink) 6%, var(--ej-soft));
 }
 
 .ask-video-ai-btn.active {
-  background: color-mix(in srgb, var(--studio-lime, #cbff46) 24%, var(--ej-surface));
-  box-shadow: 0 2px 0 rgba(17, 17, 15, 0.1);
+  background: var(--bili-blue-soft);
+  color: var(--bili-blue);
 }
 
 .ask-ai-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: auto;
+  height: auto;
+  border-radius: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: var(--studio-lime, #cbff46);
-  color: var(--ej-on-color, #11110f);
-  border: 1px solid var(--ej-ink);
+  background: transparent;
+  color: var(--ej-body);
+  border: 0;
+}
+
+.ask-video-ai-btn.active .ask-ai-icon {
+  color: var(--bili-blue);
 }
 
 .ask-ai-copy {
   flex: 1;
   min-width: 0;
-  display: grid;
-  gap: 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .ask-ai-title-row {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 7px;
+  flex-shrink: 0;
 }
 
 .ask-ai-label {
   font-size: 14.5px;
-  font-weight: 650;
-  line-height: 1.25;
-  color: var(--ej-ink);
+  font-weight: 400;
+  line-height: 1.3;
+  color: inherit;
 }
 
 .ask-ai-sub {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ej-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2109,12 +2132,12 @@ onBeforeUnmount(() => {
 .ask-ai-arrow {
   flex-shrink: 0;
   color: var(--ej-muted);
-  transition: transform 160ms ease, color 160ms ease;
+  transition: color 150ms ease;
 }
 
 .ask-video-ai-btn:hover .ask-ai-arrow,
 .ask-video-ai-btn.active .ask-ai-arrow {
-  color: var(--ej-ink);
+  color: var(--bili-blue);
 }
 
 /* Soft Neutral Collapsible Bar (Bilibili Danmaku Bar aesthetic) */
@@ -2594,8 +2617,8 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 8px 12px;
   border-radius: 6px;
-  background: rgba(0, 174, 236, 0.08);
-  color: #0086b8;
+  background: var(--ej-accent-soft);
+  color: var(--ej-accent);
   font-size: 13px;
 }
 
@@ -3034,18 +3057,18 @@ onBeforeUnmount(() => {
   padding: 0 14px;
   border: 0;
   border-radius: 6px;
-  background: #00aeec;
-  color: #fff;
+  background: var(--ej-accent);
+  color: var(--ej-on-accent, #fff);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
   box-shadow: none;
   transform: none;
   transition: background 150ms ease;
 }
 
 #app .watch-page .up-follow .follow-btn:hover:not(:disabled) {
-  background: #18b8f2;
-  color: #fff;
+  background: var(--ej-accent-hover);
+  color: var(--ej-on-accent, #fff);
   border-color: transparent;
   box-shadow: none;
   transform: none;

@@ -1615,17 +1615,17 @@ audio {
 
 .status-badge.processing {
   background: #ffdb8f;
-  color: #11110f;
+  color: var(--ej-on-color);
 }
 
 .status-badge.queued {
   background: #e5dfff;
-  color: #11110f;
+  color: var(--ej-on-color);
 }
 
 .status-badge.failed {
   background: #ffb3a3;
-  color: #11110f;
+  color: var(--ej-on-color);
 }
 
 .duration-badge,

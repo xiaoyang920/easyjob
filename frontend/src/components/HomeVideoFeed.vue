@@ -104,9 +104,11 @@
           <h3 class="bili-title" :title="video.title">{{ video.title }}</h3>
           <div class="bili-meta">
             <span v-if="names[video.authorId]" class="bili-up-badge" aria-hidden="true">UP</span>
-            <span v-else class="bili-topic-badge">{{ video.topic }}</span>
-            <span class="bili-author-line">
-              {{ names[video.authorId] || '社区创作者' }} · {{ dateLabel(video.publishedAt) }}
+            <span v-else-if="video.topic" class="bili-topic-badge">{{ video.topic }}</span>
+            <span v-if="names[video.authorId] || dateLabel(video.publishedAt)" class="bili-author-line">
+              <template v-if="names[video.authorId]">{{ names[video.authorId] }}</template>
+              <template v-if="names[video.authorId] && dateLabel(video.publishedAt)"> · </template>
+              <template v-if="dateLabel(video.publishedAt)">{{ dateLabel(video.publishedAt) }}</template>
             </span>
           </div>
         </div>
@@ -386,7 +388,7 @@ onBeforeUnmount(() => {
 
 .bili-media-link:hover {
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   transform: translateY(-1px);
 }
 
@@ -417,7 +419,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   border: 1.5px solid var(--ej-ink);
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   font: inherit;
   font-size: 13px;
   font-weight: 700;

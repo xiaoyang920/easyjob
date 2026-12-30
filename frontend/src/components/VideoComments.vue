@@ -88,14 +88,14 @@
             <SpaceAvatar
               class="c-avatar"
               :src="standaloneTargetRoot.avatar"
-              :name="standaloneTargetRoot.nickname || '用户'"
+              :name="standaloneTargetRoot.nickname || ''"
               :user-id="standaloneTargetRoot.userId"
             />
           </RouterLink>
           <div class="c-body">
             <div class="c-user-line">
-              <RouterLink :to="'/user-space/' + standaloneTargetRoot.userId" class="c-name">
-                {{ standaloneTargetRoot.nickname || '社区用户' }}
+              <RouterLink v-if="standaloneTargetRoot.nickname" :to="'/user-space/' + standaloneTargetRoot.userId" class="c-name">
+                {{ standaloneTargetRoot.nickname }}
               </RouterLink>
               <span v-if="standaloneTargetRoot.userId === videoAuthorId" class="up-pill">UP</span>
               <span v-if="standaloneTargetRoot.pinned" class="pin-pill">置顶</span>
@@ -134,14 +134,14 @@
                   <SpaceAvatar
                     class="r-avatar"
                     :src="rep.avatar"
-                    :name="rep.nickname || '用户'"
+                    :name="rep.nickname || ''"
                     :user-id="rep.userId"
                   />
                 </RouterLink>
                 <div class="r-body">
                   <div class="r-content-line">
-                    <RouterLink :to="'/user-space/' + rep.userId" class="c-name">
-                      {{ rep.nickname || '社区用户' }}
+                    <RouterLink v-if="rep.nickname" :to="'/user-space/' + rep.userId" class="c-name">
+                      {{ rep.nickname }}
                     </RouterLink>
                     <span v-if="rep.userId === videoAuthorId" class="up-pill">UP</span>
                     <span v-if="rep.replyTo && rep.replyTo !== standaloneTargetRoot.id && rep.replyNickname" class="reply-target">
@@ -192,15 +192,15 @@
           <SpaceAvatar
             class="c-avatar"
             :src="item.avatar"
-            :name="item.nickname || '用户'"
+            :name="item.nickname || ''"
             :user-id="item.userId"
           />
         </RouterLink>
 
         <div class="c-body">
           <div class="c-user-line">
-            <RouterLink :to="'/user-space/' + item.userId" class="c-name">
-              {{ item.nickname || '社区用户' }}
+            <RouterLink v-if="item.nickname" :to="'/user-space/' + item.userId" class="c-name">
+              {{ item.nickname }}
             </RouterLink>
             <span v-if="item.userId === videoAuthorId" class="up-pill">UP</span>
             <span v-if="item.pinned" class="pin-pill">置顶</span>
@@ -278,14 +278,14 @@
                   <SpaceAvatar
                     class="r-avatar"
                     :src="rep.avatar"
-                    :name="rep.nickname || '用户'"
+                    :name="rep.nickname || ''"
                     :user-id="rep.userId"
                   />
                 </RouterLink>
                 <div class="r-body">
                   <div class="r-content-line">
-                    <RouterLink :to="'/user-space/' + rep.userId" class="c-name">
-                      {{ rep.nickname || '社区用户' }}
+                    <RouterLink v-if="rep.nickname" :to="'/user-space/' + rep.userId" class="c-name">
+                      {{ rep.nickname }}
                     </RouterLink>
                     <span v-if="rep.userId === videoAuthorId" class="up-pill">UP</span>
                     <span v-if="rep.replyTo && rep.replyTo !== item.id && rep.replyNickname" class="reply-target">
@@ -496,7 +496,7 @@ const canPin = computed(
 )
 const replyPlaceholder = computed(() => {
   const target = activeReplyTarget.value
-  return target ? `回复 @${target.nickname || '社区用户'}：` : '输入回复内容'
+  return target?.nickname ? `回复 @${target.nickname}：` : '输入回复内容'
 })
 
 function canDelete(c: VideoComment): boolean {
@@ -929,8 +929,8 @@ defineExpose({
   gap: 12px;
   padding: 9px 14px;
   border-radius: 6px;
-  background: rgba(0, 174, 236, 0.09);
-  color: #0086b8;
+  background: var(--ej-accent-soft);
+  color: var(--ej-accent);
   font-size: 13px;
 }
 
@@ -1008,7 +1008,7 @@ defineExpose({
 
 .composer-form textarea:focus,
 .inline-reply-form textarea:focus {
-  border-color: #00aeec;
+  border-color: var(--ej-accent);
 }
 
 .composer-foot {
@@ -1028,11 +1028,11 @@ defineExpose({
   padding: 6px 18px;
   border: 0;
   border-radius: 6px;
-  background: #00aeec;
-  color: #fff;
+  background: var(--ej-accent);
+  color: var(--ej-on-accent, #fff);
   font: inherit;
   font-size: 13.5px;
-  font-weight: 500;
+  font-weight: 400;
   cursor: pointer;
   white-space: nowrap;
   transition: background 140ms ease;
@@ -1044,7 +1044,7 @@ defineExpose({
 }
 
 .bili-submit-btn:hover:not(:disabled) {
-  background: #18b8f2;
+  background: var(--ej-accent-hover);
 }
 
 .bili-submit-btn:disabled {
@@ -1085,7 +1085,7 @@ defineExpose({
 
 .comment-item.highlighted,
 .reply-item.highlighted {
-  background: rgba(0, 174, 236, 0.08);
+  background: var(--ej-accent-soft);
   border-radius: 8px;
   padding-inline: 10px;
 }
@@ -1132,26 +1132,26 @@ defineExpose({
 }
 
 .c-name:hover {
-  color: #00aeec;
+  color: var(--ej-accent);
 }
 
 .up-pill {
   padding: 0 4px;
   border-radius: 3px;
-  background: rgba(251, 114, 153, 0.14);
-  color: #fb7299;
+  background: var(--ej-accent-soft);
+  color: var(--ej-accent);
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.5;
 }
 
 .pin-pill {
   padding: 0 5px;
   border-radius: 3px;
-  background: rgba(0, 174, 236, 0.12);
-  color: #00aeec;
+  background: var(--ej-accent-soft);
+  color: var(--ej-accent);
   font-size: 10.5px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.55;
 }
 
@@ -1193,7 +1193,7 @@ defineExpose({
 
 .c-act-btn:hover:not(:disabled),
 .c-act-btn.active {
-  color: #00aeec;
+  color: var(--ej-accent);
 }
 
 .c-act-btn.danger:hover:not(:disabled) {
@@ -1225,7 +1225,7 @@ defineExpose({
 }
 
 .expand-replies-btn:hover {
-  color: #00aeec;
+  color: var(--ej-accent);
 }
 
 .replies-box {
@@ -1266,7 +1266,7 @@ defineExpose({
 }
 
 .reply-target {
-  color: #00aeec;
+  color: var(--ej-accent);
   margin-right: 2px;
 }
 
@@ -1301,7 +1301,7 @@ defineExpose({
 }
 
 .pager-link:hover:not(:disabled) {
-  color: #00aeec;
+  color: var(--ej-accent);
 }
 
 .pager-link:disabled {
@@ -1333,8 +1333,8 @@ defineExpose({
 }
 
 .page-btn:hover:not(:disabled) {
-  border-color: #00aeec;
-  color: #00aeec;
+  border-color: var(--ej-accent);
+  color: var(--ej-accent);
 }
 
 .page-btn:disabled {

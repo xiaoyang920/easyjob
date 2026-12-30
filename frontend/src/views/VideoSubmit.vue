@@ -1914,7 +1914,7 @@ onBeforeUnmount(() => {
   border-radius: 16px;
   border: 1.5px solid var(--ej-ink);
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   display: grid;
   place-items: center;
 }
@@ -2322,8 +2322,8 @@ progress {
 
 .mini-btn.accent {
   background: var(--studio-lime);
-  border-color: #11110f;
-  color: #11110f;
+  border-color: var(--ej-accent);
+  color: var(--ej-on-color);
 }
 
 .mini-btn:disabled {
@@ -2545,8 +2545,8 @@ progress {
 
 .topic-chip.active {
   background: var(--studio-lime);
-  border-color: #11110f;
-  color: #11110f;
+  border-color: var(--ej-accent);
+  color: var(--ej-on-color);
 }
 
 .topic-chip:disabled {
@@ -2644,7 +2644,7 @@ progress {
 
 .btn-primary {
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
 }
 
 .btn-secondary {
@@ -2719,8 +2719,8 @@ button:disabled {
 }
 
 .analysis-chip.ready {
-  background: rgba(0, 174, 236, 0.12);
-  color: #00aeec;
+  background: var(--ej-accent-soft);
+  color: var(--ej-accent);
 }
 
 .analysis-chip.failed {

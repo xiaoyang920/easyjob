@@ -120,6 +120,9 @@ test('guest reads public analysis, polls queued->ready, separates speech vs fram
     if (pathname === `/api/media/${videoId}/content/cover`) {
       return route.fulfill({ contentType: 'image/png', body: png })
     }
+    if (pathname === `/api/media/${videoId}/content/stream`) {
+      return new Promise(() => {})
+    }
     if (pathname === '/api/media/videos') {
       return route.fulfill({ json: { code: 200, data: { items: [], more: false, total: 0 } } })
     }
@@ -182,6 +185,9 @@ test('ready analysis with empty segments displays exact message', async ({ page 
     }
     if (pathname === `/api/media/${videoId}/content/cover`) {
       return route.fulfill({ contentType: 'image/png', body: png })
+    }
+    if (pathname === `/api/media/${videoId}/content/stream`) {
+      return new Promise(() => {})
     }
     if (pathname === '/api/media/videos') {
       return route.fulfill({ json: { code: 200, data: { items: [], more: false, total: 0 } } })
@@ -291,6 +297,9 @@ test('author retries failed analysis, asks with sanitization & 0s citation, hand
       return route.fulfill({ contentType: 'image/png', body: png })
     }
     if (pathname === `/api/media/${videoId}/content/stream`) {
+      return new Promise(() => {})
+    }
+    if (pathname === `/api/media/${videoId}/content/stream`) {
       return route.fulfill({ status: 204 })
     }
     if (pathname === '/api/media/videos') {
@@ -357,6 +366,7 @@ test('author retries failed analysis, asks with sanitization & 0s citation, hand
 test('Ask AI button toggles resizable side drawer with drag, keyboard resize, double-click reset, and Escape close', async ({
   page,
 }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.route('**/api/**', async (route) => {
     const { pathname } = new URL(route.request().url())
@@ -368,6 +378,9 @@ test('Ask AI button toggles resizable side drawer with drag, keyboard resize, do
     }
     if (pathname === `/api/media/${videoId}/content/cover`) {
       return route.fulfill({ contentType: 'image/png', body: png })
+    }
+    if (pathname === `/api/media/${videoId}/content/stream`) {
+      return new Promise(() => {})
     }
     if (pathname === '/api/media/videos') {
       return route.fulfill({ json: { code: 200, data: { items: [], more: false, total: 0 } } })

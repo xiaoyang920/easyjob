@@ -400,7 +400,7 @@ defineExpose({ seekTo, togglePlay })
   border-radius: 50%;
   border: 2px solid #11110f;
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -547,13 +547,13 @@ defineExpose({ seekTo, togglePlay })
 
 .ctrl-icon.primary {
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   border-color: var(--studio-lime);
 }
 
 .ctrl-icon:hover {
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   border-color: var(--studio-lime);
 }
 
@@ -583,7 +583,7 @@ defineExpose({ seekTo, togglePlay })
 
 .ctrl-pill.active {
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   border-color: var(--studio-lime);
 }
 

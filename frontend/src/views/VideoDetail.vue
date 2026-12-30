@@ -602,7 +602,7 @@ function openRelated(id: string) {
   border-radius: 999px;
   border: 1px solid var(--ej-ink);
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   font-size: 12px;
   font-weight: 750;
 }
@@ -653,7 +653,7 @@ function openRelated(id: string) {
   font-weight: 800;
   font-size: 15px;
   border: 1.5px solid var(--ej-ink);
-  color: #11110f;
+  color: var(--ej-on-color);
   background: var(--studio-coral-soft);
 }
 
@@ -713,7 +713,7 @@ function openRelated(id: string) {
 .act-btn:hover,
 .btn-lime {
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   border-color: var(--ej-ink);
 }
 
@@ -732,7 +732,7 @@ function openRelated(id: string) {
 
 .act-btn.active {
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   border-color: var(--ej-ink);
 }
 
@@ -812,7 +812,7 @@ function openRelated(id: string) {
 
 .chapter-card.active .chapter-time {
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
 }
 
 .chapter-time {
@@ -1028,7 +1028,7 @@ function openRelated(id: string) {
   display: grid;
   place-items: center;
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   border: 1.5px solid var(--ej-ink);
 }
 
@@ -1091,7 +1091,7 @@ function openRelated(id: string) {
 
 .prompt-chip:hover {
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   border-color: var(--ej-ink);
 }
 
@@ -1151,7 +1151,7 @@ function openRelated(id: string) {
   border-radius: 999px;
   border: 1px solid var(--ej-ink);
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   font: inherit;
   font-size: 11px;
   font-weight: 750;
@@ -1187,7 +1187,7 @@ function openRelated(id: string) {
   border-radius: 50%;
   border: 1px solid var(--ej-ink);
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   display: grid;
   place-items: center;
   cursor: pointer;

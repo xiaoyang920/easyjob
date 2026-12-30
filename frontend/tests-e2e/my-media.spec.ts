@@ -32,7 +32,7 @@ test('private library resumes a validated prefix and sends only the tail', async
     await route.fulfill({ json: { code: 200, data } })
   })
   await page.goto('/my-media')
-  await expect(page.getByRole('button', { name: '上传文件' })).toHaveCSS('background-color', 'rgb(200, 255, 61)')
+  await expect(page.getByRole('button', { name: '上传文件' })).toHaveCSS('background-color', 'rgb(219, 234, 255)')
   await expect(page.getByRole('button', { name: '继续上传' })).toBeVisible()
   const upload = async (file: Buffer) => {
     const pending = page.waitForEvent('filechooser')

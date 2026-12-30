@@ -554,8 +554,8 @@ h2 {
 }
 .mini-btn.accent {
   background: var(--studio-lime);
-  border-color: #11110f;
-  color: #11110f;
+  border-color: var(--ej-accent);
+  color: var(--ej-on-color);
 }
 .cover-preview-box {
   position: relative;
@@ -590,7 +590,7 @@ h2 {
   padding: 3px 8px;
   border-radius: 6px;
   background: var(--studio-lime);
-  color: #11110f;
+  color: var(--ej-on-color);
   font-size: 11px;
   font-weight: 750;
 }
@@ -699,8 +699,8 @@ footer {
 .confirm,
 .publish:hover {
   background: var(--studio-lime);
-  border-color: #11110f;
-  color: #11110f;
+  border-color: var(--ej-accent);
+  color: var(--ej-on-color);
 }
 .withdraw,
 [role='alert'] {
