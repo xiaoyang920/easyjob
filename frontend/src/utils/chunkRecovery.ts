@@ -1,14 +1,16 @@
+import { ref } from 'vue'
+
 const RELOAD_KEY = 'easyjob:chunk-reload'
 const RELOAD_COOLDOWN_MS = 15_000
 
-let pendingRoutePath: string | null = null
+const pendingRoutePath = ref<string | null>(null)
 
 export function setPendingRoutePath(path: string | null) {
-  pendingRoutePath = path
+  pendingRoutePath.value = path
 }
 
 export function getPendingRoutePath(): string | null {
-  return pendingRoutePath
+  return pendingRoutePath.value
 }
 
 export function isChunkLoadError(error: unknown): boolean {
@@ -30,7 +32,7 @@ export function recoverFromChunkError(
   navigate: (url: string) => void = (url) => window.location.assign(url),
   now: number = Date.now(),
 ): boolean {
-  const url = targetUrl || pendingRoutePath || window.location.href
+  const url = targetUrl || getPendingRoutePath() || window.location.href
   try {
     const raw = sessionStorage.getItem(RELOAD_KEY)
     if (raw) {

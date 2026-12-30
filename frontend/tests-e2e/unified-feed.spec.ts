@@ -213,6 +213,67 @@ test('unified recommendation feed uses single request per channel, preserves bac
   await expect.poll(() => legacyArticleListCalls).toBe(1)
 })
 
+test('home video opens from the cover or title without starting a hover stream, even with a slow detail chunk', async ({ page }) => {
+  await page.setViewportSize({ width: 1468, height: 719 })
+  await page.routeWebSocket(/\/ws\//, () => {})
+  await page.addInitScript(() => {
+    localStorage.setItem('userId', '42')
+    localStorage.setItem('token', 'qa.' + btoa(JSON.stringify({ sub: '42', exp: Date.now() / 1000 + 3600 })) + '.test')
+  })
+  let streams = 0
+  await page.route('**/api/**', route => {
+    const { pathname } = new URL(route.request().url())
+    if (pathname === videoA.streamUrl) {
+      streams++
+      return route.abort()
+    }
+    if (pathname.endsWith('/content/cover')) return route.fulfill({ contentType: 'image/png', body: png })
+    const ok = (data: unknown) => route.fulfill({ json: { code: 200, data } })
+    if (pathname === '/api/recommendation/feed') return ok({
+      page: 1, size: 12, more: false, sources: { article: 'mysql', video: 'mysql' },
+      items: [
+        { kind: 'video', id: videoA.id, item: videoA, reason: '与你近期观看相关' },
+        { kind: 'article', id: articleA.articleId, item: articleA },
+      ],
+    })
+    if (pathname === '/api/media/videos/' + videoA.id) return ok(videoA)
+    if (pathname.endsWith('/analysis')) return ok({ status: 'disabled' })
+    if (pathname.endsWith('/comments') || pathname.endsWith('/danmaku')) return ok({ items: [], total: 0 })
+    return ok([])
+  })
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/views/VideoWatch.vue', async route => {
+    await delayed
+    await route.continue()
+  }, { times: 1 })
+  await page.goto('/')
+  const cover = page.getByRole('link', { name: '观看视频：' + videoA.title })
+  const path = '/video/' + videoA.id
+  await expect(cover).toHaveAttribute('href', path)
+  await expect(page.getByRole('button', { name: `调整《${videoA.title}》的推荐` })).toBeVisible()
+  await cover.hover()
+  // Stay on the cover beyond the shared card's 400 ms preview delay.
+  await page.waitForTimeout(650)
+  expect(streams).toBe(0)
+  try {
+    await cover.click({ position: { x: 74, y: 146 } })
+    const status = page.locator('.bili-video-item').getByRole('status')
+    await expect(status).toBeVisible()
+    const direct = status.getByRole('link', { name: '直接打开' })
+    await expect(direct).toHaveAttribute('href', path)
+    await direct.click()
+    await expect(page).toHaveURL(path)
+  } finally {
+    release()
+  }
+  await expect(page).toHaveURL(path)
+  await expect(page.locator('h1').first()).toContainText(videoA.title)
+  await page.goBack()
+  await page.locator('.bili-info-link').getByText(videoA.title).click()
+  await expect(page).toHaveURL(path)
+})
+
 test('signed-in user submits video negative feedback and restores both video and article feedback from RecommendationPreferences', async ({
   page,
 }) => {

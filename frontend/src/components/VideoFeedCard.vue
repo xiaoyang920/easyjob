@@ -57,6 +57,12 @@
         </div>
       </RouterLink>
 
+      <div v-if="opening" class="bili-opening" role="status">
+        正在打开视频…
+        <!-- A full navigation can recover when the SPA's lazy import is stuck. -->
+        <a v-if="slowNavigation" :href="router.resolve(to).href">直接打开</a>
+      </div>
+
       <div v-if="allowFeedback" class="bili-card-top-right" @click.stop @keydown.stop>
         <el-dropdown
           trigger="click"
@@ -102,8 +108,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
-import type { RouteLocationRaw } from 'vue-router'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter, type RouteLocationRaw } from 'vue-router'
+import { getPendingRoutePath } from '@/utils/chunkRecovery'
 import { dateLabel, runtime, type ChannelVideo } from '@/utils/videoChannel'
 import type { RecommendationFeedbackKind } from '@/utils/unifiedFeed'
 
@@ -111,6 +118,7 @@ const props = defineProps<{
   video: ChannelVideo & { authorName?: string | null }
   authorName?: string
   to: RouteLocationRaw
+  disableHoverPreview?: boolean
   showTypeBadge?: boolean
   recommendationReason?: string
   allowFeedback?: boolean
@@ -131,6 +139,19 @@ const hasMatchSec = computed(
 
 const resolvedAuthorName = computed(() => props.authorName || props.video.authorName || '')
 const publishedDate = computed(() => dateLabel(props.video.publishedAt))
+
+const router = useRouter()
+const opening = computed(() => {
+  const pending = getPendingRoutePath()
+  return !!pending && pending === router.resolve(props.to).fullPath
+})
+const slowNavigation = ref(false)
+watch(opening, (pending, _, onCleanup) => {
+  slowNavigation.value = false
+  if (!pending) return
+  const timeout = window.setTimeout(() => { slowNavigation.value = true }, 3000)
+  onCleanup(() => window.clearTimeout(timeout))
+})
 
 const previewing = ref(false)
 const previewVideoRef = ref<HTMLVideoElement>()
@@ -162,6 +183,7 @@ function handleSelect() {
 }
 
 function previewAfterDelay(e: PointerEvent) {
+  if (props.disableHoverPreview || opening.value) return
   stopPreview()
   if (e.pointerType !== 'mouse' || matchMedia('(prefers-reduced-motion: reduce)').matches) return
   timer = window.setTimeout(() => {
@@ -218,6 +240,28 @@ onBeforeUnmount(stopPreview)
 
 .bili-video-item:hover .bili-cover-img {
   transform: scale(1.04);
+}
+
+.bili-opening {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 48%);
+  color: white;
+  font-size: 14px;
+  pointer-events: none;
+}
+
+.bili-opening a {
+  padding: 6px;
+  color: inherit;
+  text-decoration: underline;
+  pointer-events: auto;
 }
 
 .bili-cover video {

@@ -336,6 +336,7 @@
                     :video="entry.video"
                     :author-name="entry.video.authorName || videoNames[entry.video.authorId]"
                     :to="videoDetailRoute(entry.video)"
+                    disable-hover-preview
                     :show-type-badge="activeChannel === 'all'"
                     :recommendation-reason="entry.recommendationReason"
                     :allow-feedback="isLogin && isRecommendMode"
