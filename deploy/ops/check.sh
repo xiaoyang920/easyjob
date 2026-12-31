@@ -14,7 +14,4 @@ sys.exit(bool(required-healthy))'
 "${dc[@]}" exec -T rabbitmq rabbitmqctl -q list_queues name consumers messages_ready messages_unacknowledged |
     awk '$1=="easyjob.agent.favorites.changed.v1"{print "favorites consumers, ready, unacked:",$2,$3,$4; ok=$2>0} END{exit !ok}'
 "${dc[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=socket -uroot -Nse "SHOW GLOBAL STATUS LIKE \"Aborted_connects\"; SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=\"easyjob\""'
-url=${EASYJOB_PUBLIC_ORIGIN:-https://easyjob.xiaoyanga.xyz}
-curl -fsS --max-time 12 "$url/health" | grep -q ok
-curl -fsS --max-time 15 "$url/api/media/videos?page=1&size=1" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("video feed",d.get("code"));sys.exit(not isinstance(d.get("data"),dict))'
-echo 'Public checks passed'
+bash deploy/ops/public-check.sh
