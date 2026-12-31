@@ -13,6 +13,7 @@ from fastapi import HTTPException, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
+from app.services.browser_progress import BrowserProgress
 from app.services.logging_config import get_logger
 
 ID = r'^[A-Za-z0-9_-]{43}$'
@@ -129,11 +130,13 @@ class Link:
     active_origin: str | None = None
     pending_entry: dict | None = None
     navigation: list[dict] = field(default_factory=list)
+    progress: BrowserProgress = field(default_factory=BrowserProgress, repr=False)
 
     def live(self):
         return time.monotonic() < self.expires and not self.revoked.is_set()
 
     def clear_observations(self):
+        self.progress = BrowserProgress()
         self.pending_entry = None
         self.navigation.clear()
         self.snapshot = None
@@ -167,9 +170,9 @@ class Link:
             current['entry'] = entry
         elif previous and page_location(previous) == page_location(current) and previous.get('entry'):
             current['entry'] = previous['entry']
-        if kind in ('fill', 'press', 'keypress', 'click', 'visual_click'):
+        if kind in ('fill', 'press', 'keypress', 'visual_click'):
             self.navigation.clear()
-        if self.navigation and self.navigation[-1]['tabId'] == tab_id:
+        if self.navigation and page_location(self.navigation[-1])[:3] == page_location(current)[:3]:
             self.navigation.pop()
         self.navigation.append(current)
         del self.navigation[:-6]
@@ -681,6 +684,8 @@ async def browser_tool(state):
     try:
         await assert_run(state)
         kind = name.removeprefix('browser_')
+        if link.progress.stalled and kind in ('scroll', 'click', 'open', 'switch', 'tabs'):
+            return outcome('已停止重复浏览，请根据已读内容回答。', 'browsing_stalled')
         direction = scroll_direction(args['dy']) if kind == 'scroll' else None
         if direction in stalled_scroll_directions(link):
             return outcome('连续滚动没有读到新内容。请使用已读结果，或选择明确的其他操作。', 'scroll_stalled')
@@ -689,6 +694,8 @@ async def browser_tool(state):
                            'observe_limit', succeeded=True)
         if name in MULTI_TAB_TOOLS and not link.multi_tab:
             return outcome('请重新加载浏览器扩展并授权整个浏览器会话。')
+        if kind == 'switch' and not any(row.get('id') == args['tabId'] for row in link.tabs or []):
+            return outcome('目标不在已读取的标签页列表中，请先核对列表。', 'target_unavailable')
         if kind == 'tabs' and link.tabs is not None and time.monotonic() - link.tabs_read_at < 5:
             return outcome('刚刚已取得标签页列表，请使用 browser_context.latest_tabs。找到目标就切换；'
                            '没有目标且能确定网站地址就打开网页，不要连续重复列出标签页。',
@@ -868,6 +875,7 @@ async def browser_tool(state):
                 if code != 'wait_unchanged':
                     unchanged = (kind == 'observe' or code == 'page_refreshed') and previous == current
                     link.unchanged_observations = link.unchanged_observations + 1 if unchanged else 0
+                link.progress.record(reply.snapshot, kind, code)
                 link.remember_page(reply.snapshot, kind, args)
                 link.snapshot = reply.snapshot
             if len(encoded) <= 13000:
@@ -876,6 +884,8 @@ async def browser_tool(state):
                     link.results.pop(next(iter(link.results)))
             if kind == 'observe' and link.unchanged_observations:
                 return outcome('已读取，页面内容和可操作控件没有变化。', 'page_unchanged', succeeded=True)
+            if kind != 'tabs' and link.progress.stalled:
+                return outcome('多次返回已读内容，已停止重复浏览并转入总结。', 'browsing_stalled', succeeded=True)
             message = {'filled': '已填写并核对输入控件的值。新快照已返回。',
                        'key_pressed': '已向目标控件派发按键并读取新页面。是否提交成功以页面反馈为准，不要重复发送。',
                        'tabs': '已返回标签页列表。匹配目标后切换；没有目标且地址明确时直接打开网页。',
@@ -892,8 +902,9 @@ async def browser_tool(state):
                        'wait_unchanged': '等待结束，页面在这段时间内没有可见变化。',
                        'observe': '已读取当前页面。',
                        'open': '已打开目标页面。',
+                       'click': '已打开链接并读取页面。',
                        'switch': '已切换到目标标签页。',
-                       'scroll': '已滚动并读到新的可见内容。',
+                       'scroll': '已滚动，回到了已读内容。' if link.progress.revisits else '已滚动并读到新的可见内容。',
                        'scroll_unchanged': '页面已滚动，但可见内容没有变化。',
                        'clicked': '已点击按钮并读回页面，业务结果以页面反馈为准。',
                        'opened_tab': '已打开目标页面。' if kind == 'open' else '已点击并切到新标签页。'}.get(
