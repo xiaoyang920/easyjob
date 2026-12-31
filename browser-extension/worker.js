@@ -26,42 +26,38 @@ function badge(text, title = '在 EasyJob 聊天页连接浏览器') {
 function refreshControlIndicator(retriesRemaining = 3) {
   indicatorUpdate = indicatorUpdate.then(async () => {
     const session = active
-    const target = session?.ready && Date.now() < session.expires
-      ? usableTab(await getTab(session.tabId), session) : null
-    const keepTabId = target && active === session && session.tabId === target.id && !target.pinned ? target.id : null
-
-    const groups = await chrome.tabGroups.query({ title: CONTROL_GROUP_TITLE, color: 'purple' }).catch(() => [])
-    let keptGroupId = null
-    for (const group of groups) {
-      const members = await chrome.tabs.query({ groupId: group.id }).catch(() => [])
-      const keepHere = keepTabId !== null && keptGroupId === null && members.some(item => item.id === keepTabId)
-      const toUngroup = members.filter(item => !keepHere || item.id !== keepTabId).map(item => item.id)
-      if (toUngroup.length) await chrome.tabs.ungroup(toUngroup)
-      if (keepHere) keptGroupId = group.id
-    }
-
-    if (keptGroupId !== null) {
-      await chrome.storage.local.set({ controlGroup: { tabId: keepTabId, groupId: keptGroupId } })
+    // Only manage tabs we grouped ourselves. A user may have named another group identically.
+    const { controlGroup } = await chrome.storage.local.get('controlGroup')
+    const previous = new Set(controlGroup?.tabIds ?? [controlGroup?.tabId])
+    const group = controlGroup && await chrome.tabGroups.get(controlGroup.groupId).catch(() => null)
+    const owned = group?.title === CONTROL_GROUP_TITLE && group.color === 'purple'
+    const tabs = await chrome.tabs.query({})
+    const windowId = session?.windowId ?? tabs.find(t => t.id === session?.tabId)?.windowId
+    const targets = session?.ready && active === session && Date.now() < session.expires
+      ? tabs.filter(t => t.windowId === windowId && !t.pinned && session.navigationOrigins.has(t.id) &&
+          usableTab(t, session) && (t.groupId === chrome.tabGroups.TAB_GROUP_ID_NONE ||
+            (owned && t.groupId === group.id && previous.has(t.id))))
+      : []
+    const ids = targets.map(t => t.id)
+    const remove = owned ? tabs.filter(t => t.groupId === group.id && previous.has(t.id) && !ids.includes(t.id)) : []
+    if (remove.length) await chrome.tabs.ungroup(remove.map(t => t.id))
+    if (!ids.length) {
+      await chrome.storage.local.remove('controlGroup')
       return
     }
-    await chrome.storage.local.remove('controlGroup')
-
-    // Grouping a pinned or already grouped tab would change the user's layout.
-    if (keepTabId === null) return
-    const fresh = usableTab(await getTab(keepTabId), session)
-    if (!fresh || active !== session || session.tabId !== fresh.id || fresh.pinned ||
-        fresh.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) return
-    const groupId = await chrome.tabs.group({ tabIds: fresh.id, createProperties: { windowId: fresh.windowId } })
-    try {
-      await chrome.tabGroups.update(groupId, { title: CONTROL_GROUP_TITLE, color: 'purple' })
-      if (active !== session || session.tabId !== fresh.id) {
-        if ((await getTab(fresh.id))?.groupId === groupId) await chrome.tabs.ungroup(fresh.id)
-        return
+    const additions = targets.filter(t => t.groupId === chrome.tabGroups.TAB_GROUP_ID_NONE).map(t => t.id)
+    if (additions.length === ids.length) {
+      const groupId = await chrome.tabs.group({ tabIds: ids, createProperties: { windowId } })
+      try {
+        await chrome.tabGroups.update(groupId, { title: CONTROL_GROUP_TITLE, color: 'purple' })
+        await chrome.storage.local.set({ controlGroup: { tabIds: ids, groupId } })
+      } catch (error) {
+        await chrome.tabs.ungroup(ids).catch(() => {})
+        throw error
       }
-      await chrome.storage.local.set({ controlGroup: { tabId: fresh.id, groupId } })
-    } catch (error) {
-      if ((await getTab(fresh.id))?.groupId === groupId) await chrome.tabs.ungroup(fresh.id)
-      throw error
+    } else {
+      if (additions.length) await chrome.tabs.group({ tabIds: additions, groupId: group.id })
+      await chrome.storage.local.set({ controlGroup: { tabIds: ids, groupId: group.id } })
     }
   }).catch(error => {
     const message = error?.message || String(error)
@@ -264,7 +260,7 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
     active.shot = null
     void releaseCapture(active)
   }
-  if (active?.tabId === tabId && (info.url || info.status === 'complete')) refreshControlIndicator()
+  if (active?.navigationOrigins.has(tabId) && (info.url || info.status === 'complete')) refreshControlIndicator()
 })
 chrome.permissions.onRemoved.addListener(() => {
   const session = active
@@ -581,6 +577,21 @@ async function followPopup(session, deadline) {
   return ['user_takeover', 'origin_confirmation'].includes(observed.status) ? observed : { status: 'clicked' }
 }
 
+// Reuse only tabs already held by this session. Never adopt an unrelated user tab on open.
+async function taskTab(session, url, parent, deadline) {
+  const windowId = parent?.windowId ?? session.windowId
+  const tabs = await chrome.tabs.query(Number.isInteger(windowId) ? { windowId } : {})
+  const matches = tabs.filter(tab => session.navigationOrigins.get(tab.id) === url.origin &&
+    !tab.incognito && !tab.pinned && httpUrl(tab.pendingUrl || tab.url)?.href === url.href)
+  if (active !== session || session.paused || Date.now() >= deadline) return null
+  const existing = matches.find(tab => tab.id === session.tabId) ?? matches[0]
+  if (existing) return existing
+  const tab = await chrome.tabs.create({ url: url.href, active: false,
+    ...(Number.isInteger(windowId) ? { windowId } : {}), ...(parent ? { openerTabId: parent.id } : {}) })
+  session.navigationOrigins.set(tab.id, url.origin)
+  return tab
+}
+
 async function grantTarget(session, action, deadline) {
   const url = httpUrl(action.url)
   if (!session.scoped || !url || url.origin !== action.origin || url.origin === session.site) return { status: 'denied' }
@@ -683,9 +694,8 @@ async function operate(session, command) {
       const parent = await getTab(session.tabId)
       if (session.paused) return { status: 'user_takeover' }
       if (active !== session || Date.now() >= command.deadlineMs) return { status: 'denied' }
-      tab = await chrome.tabs.create({ url: url.href, active: false,
-        ...(parent ? { windowId: parent.windowId, openerTabId: parent.id } : {}) })
-      session.navigationOrigins.set(tab.id, url.origin)
+      tab = await taskTab(session, url, parent, command.deadlineMs)
+      if (!tab) return { status: session.paused ? 'user_takeover' : 'denied' }
     } else {
       tab = session.tabs.has(action.tabId) && usableTab(await getTab(action.tabId), session)
       if (!tab || session.tabs.get(action.tabId) !== httpUrl(tab.url).origin ||
@@ -752,8 +762,8 @@ async function operate(session, command) {
     if (session.paused) return { status: 'user_takeover' }
     if (active !== session || Date.now() >= command.deadlineMs || !url || url.origin !== session.origin ||
         session.documentId !== result.documentId) return { status: 'stale_snapshot' }
-    const tab = await chrome.tabs.create({ url: url.href, active: false, windowId: current.windowId, openerTabId: sourceTab })
-    session.navigationOrigins.set(tab.id, url.origin)
+    const tab = await taskTab(session, url, current, command.deadlineMs)
+    if (!tab) return { status: session.paused ? 'user_takeover' : 'denied' }
     const observed = await observeTab(session, tab.id, command.deadlineMs, true)
     return observed.status === 'ok' ? { ...observed, status: 'opened_tab' } : observed
   }

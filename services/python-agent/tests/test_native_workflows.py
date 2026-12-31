@@ -543,3 +543,27 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
         observation.assert_awaited_once()
         self.assertIn('重新读取的内容', model_invoke.await_args.args[0][1].content)
         self.assertEqual('接管后已核对当前页面。', result['final_reply'])
+
+    async def test_browser_grant_reads_once_then_follows_exact_cross_origin_entry_with_consent(self):
+        state = workflow_state('查看学籍', browser_session_id='connected',
+            browser_authorization={'origin': 'https://www.example.org', 'outcome': 'allowed'},
+            native_browser_task={'goal': '查看学籍', 'step': 0})
+        link = SimpleNamespace(snapshot=None, tabs=None, results={}, multi_tab=True, vision=False,
+            supports_resume=True, last_action=None, scroll_stalls={}, submitted_preview=lambda: [],
+            scoped=True, allowed_origins={'https://www.example.org'}, unchanged_observations=2)
+        url = 'https://my.example.org/'
+        invoke = AsyncMock(return_value=AIMessage(content='', tool_calls=[tool('browser_open', 'open', {'url': url})]))
+        model = SimpleNamespace(bind_tools=Mock(return_value=SimpleNamespace(ainvoke=invoke)))
+        with patch.object(browser_control.browser, 'for_run', return_value=link), patch.object(native_browser, 'get_llm', return_value=model):
+            first = await native_browser.native_browser_node(state)
+            self.assertEqual('browser_observe', first['plan']['tasks'][0]['tool_name'])
+            link.snapshot = {'id': 'snap', 'externalLinks': [{'label': '学籍查询', 'url': url}]}
+            request = await native_browser.native_browser_node(state | first)
+            self.assertEqual('request_browser', request['main_action'])
+            self.assertEqual(url, request['browser_request']['url'])
+            self.assertNotIn('browser_observe', [s['name'] for s in model.bind_tools.call_args.args[0]])
+            self.assertIn(url, invoke.await_args.args[0][1].content)
+            link.snapshot = {'id': 'login', 'authChallenge': True}
+            pause = await native_browser.native_browser_node(state | request)
+            self.assertEqual('browser_handover', pause['plan']['tasks'][0]['tool_name'])
+            invoke.assert_awaited_once()

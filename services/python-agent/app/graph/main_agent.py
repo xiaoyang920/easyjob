@@ -298,7 +298,7 @@ BOUNDARY_REASONS = {
     'context_budget': '当前资料超出处理预算，请收窄任务或指定要使用的资料。',
     'action_contract': '本轮动作格式未通过校验，已停止执行。请重新描述目标后再试。',
     'browser_reply_unavailable': '浏览器操作已返回页面资料，但未能整理出可靠的答复。可以继续读取当前页面，已执行的操作无需再做一次。',
-    'browser_observe_limit': '当前页面反复读取后没有变化，本轮已停止原地刷新。若目标表单位于其他位置，可以打开对应的编辑区后继续。',
+    'browser_observe_limit': '连续读取后页面没有变化，暂时无法继续。请查看任务页，确认是否需要登录、验证或切换到目标页面。',
     'browser_user_takeover': USER_TAKEOVER,
     'decision_after_retrieval': '检索已返回候选资料，但后续处理未能继续，本次请求尚未完成。检索进度已保留，可以重试。',
     'task_limit': '已达到本次任务数量上限，请收窄范围后继续。',

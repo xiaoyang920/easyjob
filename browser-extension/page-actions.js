@@ -136,12 +136,18 @@ async function pageAction(origin, action, deadline, controlId, runId) {
     node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true,
       clientX: x, clientY: y, button: 0 }))
   }
-  function linkUrl(node) {
+  function linkUrl(node, includeExternal = false) {
     try {
       if (!visible(node) || node.hasAttribute('download')) return null
       const url = new URL(node.href)
       const path = decodeURIComponent(url.pathname)
-      if (url.origin !== origin || url.username || url.password || destructivePath.test(path)) return null
+      if (url.username || url.password || destructivePath.test(path)) return null
+      if (url.origin !== origin) {
+        // Discovery only. Keep credentials, query parameters and fragments out of the model context.
+        if (!includeExternal || url.protocol !== 'https:' || url.search || url.hash ||
+            url.href.length > 180 || sensitive.test(path) || /[\da-z_-]{32,}/i.test(path)) return null
+        return url
+      }
       if (url.search) {
         const params = [...url.searchParams]
         if (sensitiveQueryPath.test(path) || params.length > 4 || new Set(url.searchParams.keys()).size !== params.length ||
@@ -332,12 +338,19 @@ async function pageAction(origin, action, deadline, controlId, runId) {
     return inputs.map(field => [field, field.value ?? field.textContent, field.checked])
   }
   function snapshot() {
-    const nodes = new Map(), links = [], fields = [], buttons = []
+    const nodes = new Map(), links = [], externalLinks = [], fields = [], buttons = []
     for (const node of queryAll('a[href]')) {
-      if (links.length >= 18) break
-      const url = linkUrl(node)
+      if (links.length >= 18 && externalLinks.length >= 12) break
+      const url = linkUrl(node, true)
       const label = compact(node.innerText || node.getAttribute('aria-label'), 90)
       if (!url || !label) continue
+      if (url.origin !== origin) {
+        if (externalLinks.length < 12 && !externalLinks.some(item => item.url === url.href && item.label === label)) {
+          externalLinks.push({ label, url: url.href })
+        }
+        continue
+      }
+      if (links.length >= 18) continue
       const id = 'l' + links.length
       nodes.set(id, { node, href: url.href, label, target: linkTarget(node) })
       links.push({ id, label, path: url.pathname + url.hash })
@@ -386,8 +399,23 @@ async function pageAction(origin, action, deadline, controlId, runId) {
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
     globalThis.easyJobBrowserSnapshot = { id, href: location.href, nodes }
     const scroll = scrollInfo()
-    return { status: 'ok', snapshot: { id, origin, path: location.pathname + location.hash,
-      title: compact(document.title, 120), links, fields, buttons, ...(scroll ? { scroll } : {}), text: text.join('\n') } }
+    const visibleText = text.join('\n')
+    const authChallenge = queryAll('input[type="password"],input[autocomplete="one-time-code"]').some(visible) ||
+      /扫码登录|扫码登陆|请扫描二维码登录|请完成(?:安全|人机)验证|请输入(?:短信|图形)验证码/.test(visibleText)
+    const snapshotData = { id, origin, path: location.pathname + location.hash,
+      title: compact(document.title, 120), links, fields, buttons, ...(scroll ? { scroll } : {}),
+      ...(authChallenge ? { authChallenge: true } : {}), text: visibleText }
+    // Leave room for the worker and service envelopes under the 13k observation cap.
+    if (externalLinks.length) {
+      let room = 12000 - JSON.stringify(snapshotData).length
+      snapshotData.externalLinks = externalLinks.filter(link => {
+        const size = JSON.stringify(link).length + 3
+        if (size > room) return false
+        room -= size
+        return true
+      })
+    }
+    return { status: 'ok', snapshot: snapshotData }
   }
   function scrollInfo() {
     const isScrollable = node => node instanceof HTMLElement && node.clientHeight >= 48 &&

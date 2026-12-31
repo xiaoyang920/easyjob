@@ -704,7 +704,7 @@ test('clears the EasyJob AI tab group across child tabs and disconnects', async 
     return { groupCount: groups.length, memberIds: members.map(tab => tab.id), activeTabId: active.tabId }
   })
   assert.equal(afterSwitch.groupCount, 1)
-  assert.deepEqual(afterSwitch.memberIds, [afterSwitch.activeTabId])
+  assert.deepEqual(new Set(afterSwitch.memberIds), new Set([snapshot.tabId, afterSwitch.activeTabId]))
 
   await worker.evaluate(async () => {
     stop(active)
@@ -828,4 +828,41 @@ test('chat detects the bundled extension over a separate read-free channel', { t
     for (const socket of sockets.clients) socket.terminate()
     sockets.close()
   }
+})
+
+test('scoped opens reuse the exact task URL and keep other paths and unrelated tabs separate', async () => {
+  await worker.evaluate(origin => {
+    active.scoped = true
+    active.allowedOrigins = new Set([origin])
+    active.targets = new Map()
+  }, origin)
+  const first = await action({ kind: 'observe' })
+  const before = context.pages().length
+  const repeated = await action({ kind: 'open', url: origin })
+  assert.equal(repeated.snapshot.tabId, first.snapshot.tabId)
+  assert.equal(context.pages().length, before)
+  const second = await action({ kind: 'open', url: origin + '/chat?page=1' })
+  assert.notEqual(second.snapshot.tabId, first.snapshot.tabId)
+  assert.equal((await action({ kind: 'open', url: origin })).snapshot.tabId, first.snapshot.tabId)
+  assert.equal(context.pages().length, before + 1)
+})
+
+test('external HTTPS entries require authorization and login controls request handover', async () => {
+  await page.evaluate(() => {
+    document.body.innerHTML = '<a href="/degree">学历查询</a> <a href="https://my.example.org/">学籍查询</a>' +
+      '<a href="https://my.example.org/login?token=private">敏感入口</a>' +
+      '<input type="password" value="do-not-include">'
+  })
+  await worker.evaluate(origin => {
+    active.scoped = true
+    active.allowedOrigins = new Set([origin])
+    active.targets = new Map()
+  }, origin)
+  const { snapshot } = await action({ kind: 'observe' })
+  assert.deepEqual(snapshot.links.map(item => item.label), ['学历查询'])
+  assert.deepEqual(snapshot.externalLinks, [{ label: '学籍查询', url: 'https://my.example.org/' }])
+  assert.equal(snapshot.authChallenge, true)
+  assert.doesNotMatch(JSON.stringify(snapshot), /do-not-include|token=private/)
+  assert.equal((await action({ kind: 'open', url: snapshot.externalLinks[0].url })).status, 'denied')
+  assert.equal(page.url(), origin + '/')
 })
