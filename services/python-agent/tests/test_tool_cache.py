@@ -324,7 +324,7 @@ async def check_lease(case, redis):
 @unittest.skipUnless(os.getenv('EASYJOB_TOOL_CACHE_REDIS_TEST') == '1', 'requires isolated Redis')
 class RedisToolCacheTests(unittest.IsolatedAsyncioTestCase):
     async def test_redis_scripts(self):
-        client = Redis(host='127.0.0.1', port=6379, decode_responses=True)
+        client = Redis(host='127.0.0.1', port=int(os.getenv('EASYJOB_TEST_REDIS_PORT', '6379')), decode_responses=True)
         self.addAsyncCleanup(client.aclose, close_connection_pool=True)
         with patch.object(settings, 'TOOL_CACHE_ENABLED', True):
             await check_concurrency(self, client)

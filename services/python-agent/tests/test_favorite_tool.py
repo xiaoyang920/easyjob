@@ -58,6 +58,14 @@ class FavoriteTests(unittest.IsolatedAsyncioTestCase):
     async def read(self, context=None, page=1):
         return (await get_my_favorites.handler(context or self.context, page=page)).data
 
+    async def test_missing_consumer_dependency_fails_startup_only_when_enabled(self):
+        with patch.dict('sys.modules', {'aio_pika': None}), patch.object(settings, 'RABBITMQ_HOST', 'rabbitmq'):
+            async with AsyncExitStack() as cleanup:
+                with self.assertRaises(ImportError):
+                    events.start_consumer(cleanup)
+                with patch.object(settings, 'FAVORITES_ENABLED', False):
+                    events.start_consumer(cleanup)
+
     async def test_both_main_interfaces_and_private_result(self):
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import SimpleSpanProcessor

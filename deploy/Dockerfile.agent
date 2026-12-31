@@ -12,7 +12,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 ARG AGENT_REQUIREMENTS=requirements.txt
 COPY services/python-agent/requirements.txt services/python-agent/requirements-tracing.txt services/python-agent/requirements-gemini.txt ./
-RUN pip install --no-cache-dir -r "$AGENT_REQUIREMENTS" && pip check && useradd -u 10001 -m app
+RUN pip install --no-cache-dir -r "$AGENT_REQUIREMENTS" && pip check \
+    && python -c "import aio_pika" && useradd -u 10001 -m app
 RUN --mount=from=lark-cli,source=/lark-cli.tar.gz,target=/tmp/lark-cli.tar.gz \
     install -d /usr/local/share/licenses/lark-cli \
     && tar -xzf /tmp/lark-cli.tar.gz -C /usr/local/bin --no-same-owner lark-cli \

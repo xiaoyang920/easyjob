@@ -50,12 +50,11 @@ async def consume(message, redis):
     await message.ack()
 
 
-async def _listen(redis):
-    import aio_pika
+async def _listen(redis, connect):
     delay = 1
     while True:
         try:
-            connection = await aio_pika.connect(
+            connection = await connect(
                 host=settings.RABBITMQ_HOST, port=settings.RABBITMQ_PORT,
                 login=settings.RABBITMQ_USERNAME, password=settings.RABBITMQ_PASSWORD,
                 virtualhost=settings.RABBITMQ_VHOST, timeout=5)
@@ -82,5 +81,7 @@ async def stop_consumer(task):
 def start_consumer(cleanup):
     if (settings.FAVORITES_ENABLED and settings.PRIVATE_TOOLS_ENABLED and settings.TOOL_CACHE_ENABLED
             and settings.RABBITMQ_HOST and tool_cache.redis is not None):
-        task = asyncio.create_task(_listen(tool_cache.redis), name='favorites-invalidation')
+        # Fail during startup if the image is incomplete. Broker outages still retry.
+        from aio_pika import connect
+        task = asyncio.create_task(_listen(tool_cache.redis, connect), name='favorites-invalidation')
         cleanup.push_async_callback(stop_consumer, task)

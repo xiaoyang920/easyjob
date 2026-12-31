@@ -2,6 +2,8 @@
 #    uv pip compile --python-version 3.12 --universal requirements-gemini.in -o requirements-gemini.txt
 a2a-sdk==0.3.26
     # via nacos-sdk-python
+aio-pika==9.5.5
+    # via -r requirements.in
 aiofiles==24.1.0
     # via
     #   alibabacloud-credentials
@@ -18,6 +20,8 @@ aiomysql==0.3.2
     # via
     #   -r requirements.in
     #   databases
+aiormq==6.8.1
+    # via aio-pika
 aiosignal==1.4.0
     # via aiohttp
 alibabacloud-credentials==1.0.12
@@ -94,6 +98,7 @@ colorama==0.4.6 ; sys_platform == 'win32'
     #   uvicorn
 cryptography==50.0.2
     # via
+    #   -r requirements.in
     #   alibabacloud-tea-openapi
     #   google-auth
     #   pyjwt
@@ -115,6 +120,8 @@ elastic-transport==8.17.1
     # via elasticsearch
 elasticsearch==8.19.3
     # via -r requirements.in
+exceptiongroup==1.3.2
+    # via aio-pika
 fastapi==0.135.2
     # via -r requirements.in
 filetype==1.2.0
@@ -357,6 +364,8 @@ packaging==25.0
     #   langsmith
     #   marshmallow
     #   opentelemetry-instrumentation
+pamqp==3.3.0
+    # via aiormq
 pillow==10.4.0
     # via -r requirements.in
 propcache==0.4.1
@@ -512,6 +521,7 @@ typing-extensions==4.15.0
     #   aiosignal
     #   anyio
     #   elasticsearch
+    #   exceptiongroup
     #   fastapi
     #   google-genai
     #   grpcio
@@ -580,7 +590,10 @@ xxhash==3.6.0
     #   langgraph
     #   langsmith
 yarl==1.23.0
-    # via aiohttp
+    # via
+    #   aio-pika
+    #   aiohttp
+    #   aiormq
 zhipuai==2.1.5.20250825
     # via -r requirements.in
 zstandard==0.25.0
