@@ -98,6 +98,9 @@ async def _execute_tool(state, task, span):
         from app.services.browser_control import browser
         if link := browser.for_run(context):
             origin = (link.snapshot or {}).get('origin') or link.active_origin
+            if task.tool_name == 'browser_switch':
+                origin = next((tab.get('origin') for tab in link.tabs or []
+                               if tab.get('id') == task.tool_args.get('tabId')), None)
     await runtime.assert_run(context)
     target = tool_activity_target(task.tool_name, task.tool_args, origin)
     await activity(context, "task", label, **({'target': target} if target else {}))

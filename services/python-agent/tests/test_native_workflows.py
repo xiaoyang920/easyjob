@@ -567,3 +567,48 @@ class NativeWorkflowTests(IsolatedAsyncioTestCase):
             pause = await native_browser.native_browser_node(state | request)
             self.assertEqual('browser_handover', pause['plan']['tasks'][0]['tool_name'])
             invoke.assert_awaited_once()
+
+    async def test_navigation_loop_forces_summary_before_repeated_switch(self):
+        state = workflow_state('报告入口标题和域名', native_browser_task={'goal': '核对入口', 'step': 5})
+        a = {'tabId': 4, 'origin': 'https://a.example.org', 'path': '/', 'title': '首页'}
+        b = {'tabId': 8, 'origin': 'https://b.example.org', 'path': '/landing', 'title': '档案'}
+        link = browser_control.Link({}, 7, multi_tab=True, scoped=True, allowed_origins={a['origin'], b['origin']})
+        link.tabs = [{'id': 4, 'selected': True}, {'id': 8, 'selected': False}]
+        link.pending_entry = {'url': b['origin'] + '/', 'labels': ['查询']}
+        for page, kind in [(b, 'observe'), (a, 'switch'), (a, 'observe'), (b, 'switch')]:
+            link.remember_page(page, kind, {})
+            link.snapshot = page
+        self.assertEqual([False, True], [tab['selected'] for tab in link.tabs])
+        self.assertEqual(b['origin'], link.active_origin)
+        invoke = AsyncMock(side_effect=[
+            AIMessage(content='', tool_calls=[tool('browser_switch', 'sw', {'tabId': 4})]),
+            AIMessage(content='档案 b.example.org')])
+        model = SimpleNamespace(bind_tools=Mock(return_value=SimpleNamespace(ainvoke=invoke)), ainvoke=invoke)
+        with patch.object(browser_control.browser, 'for_run', return_value=link), patch.object(native_browser, 'get_llm', return_value=model):
+            blocked = await native_browser.native_browser_node(state)
+            self.assertEqual('native_browser', blocked['main_action'])
+            self.assertNotIn('plan', blocked)
+            done = await native_browser.native_browser_node(state | blocked)
+        model.bind_tools.assert_called_once()
+        view = json.loads(invoke.await_args.args[0][1].content)['browser_context']
+        self.assertEqual('档案', view['latest_page']['title'])
+        self.assertEqual(['查询'], view['visited_pages'][-1]['entry_labels'])
+        self.assertEqual('档案 b.example.org', done['native_browser_summary']['text'])
+
+    def test_redirect_reopen_and_switch_to_self_blocked_without_collapsing_distinct_destinations(self):
+        link = browser_control.Link({}, 7)
+        link.pending_entry = {'url': 'https://b.example.org/', 'labels': ['查询']}
+        page = {'tabId': 8, 'origin': 'https://b.example.org', 'path': '/landing', 'title': '档案'}
+        link.remember_page(page, 'observe', {})
+        def guard(name, **args):
+            return native_browser.navigation_guard(link, native_browser.tool_call_adapter.validate_python(
+                {'name': name, 'args': args}))
+        for suffix in ('', '/', '/landing'):
+            self.assertTrue(guard('browser_open', url=page['origin'] + suffix))
+        for suffix in ('/landing/', '/landing?q=1', '/other'):
+            self.assertIsNone(guard('browser_open', url=page['origin'] + suffix))
+        self.assertTrue(guard('browser_switch', tabId=8))
+        self.assertIsNone(guard('browser_switch', tabId=7))
+        link.clear_observations()
+        self.assertFalse(link.navigation)
+        self.assertIsNone(guard('browser_open', url=page['origin']))

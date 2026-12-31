@@ -50,7 +50,10 @@ async def authorize_browser(state):
         return authorization_result(state, origin, 'unavailable')
     link.allowed_origins.add(origin)
     link.active_origin = origin
+    labels = [item['label'] for item in (link.snapshot or {}).get('externalLinks', [])
+              if isinstance(item, dict) and item.get('url') == request['url'] and isinstance(item.get('label'), str)]
     link.clear_observations()
+    link.pending_entry = {'url': request['url'], 'labels': labels[:4]}
     return {'browser_request': None, 'browser_session_id': link.id,
             'browser_authorization': {'origin': origin, 'outcome': 'allowed'}}
 

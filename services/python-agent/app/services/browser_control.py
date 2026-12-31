@@ -127,11 +127,15 @@ class Link:
     pending_authorization: str | None = None
     allowed_origins: set[str] = field(default_factory=set)
     active_origin: str | None = None
+    pending_entry: dict | None = None
+    navigation: list[dict] = field(default_factory=list)
 
     def live(self):
         return time.monotonic() < self.expires and not self.revoked.is_set()
 
     def clear_observations(self):
+        self.pending_entry = None
+        self.navigation.clear()
         self.snapshot = None
         self.tabs = None
         self.tabs_read_at = 0
@@ -141,6 +145,34 @@ class Link:
         self.filled_fields.clear()
         self.submitted_fields.clear()
         self.results.clear()
+
+    def remember_page(self, page, kind, args):
+        """Keep redirection evidence in this run only, never in the graph checkpoint."""
+        tab_id, origin = page.get('tabId'), page.get('origin')
+        if tab_id is None or not origin:
+            return
+        if self.tabs is not None:
+            for tab in self.tabs:
+                tab['selected'] = tab.get('id') == tab_id
+                if tab['selected']:
+                    tab.update(origin=origin, title=page.get('title', '')[:100])
+        if self.scoped and origin in self.allowed_origins:
+            self.active_origin = origin
+        entry, self.pending_entry = self.pending_entry, None
+        if kind == 'open':
+            entry = {'url': args['url']}
+        current = {k: page.get(k) for k in ('tabId', 'origin', 'path', 'title', 'documentId')}
+        previous = next((row for row in reversed(self.navigation) if row['tabId'] == tab_id), None)
+        if entry and browser_origin(entry['url']) == origin:
+            current['entry'] = entry
+        elif previous and page_location(previous) == page_location(current) and previous.get('entry'):
+            current['entry'] = previous['entry']
+        if kind in ('fill', 'press', 'keypress', 'click', 'visual_click'):
+            self.navigation.clear()
+        if self.navigation and self.navigation[-1]['tabId'] == tab_id:
+            self.navigation.pop()
+        self.navigation.append(current)
+        del self.navigation[:-6]
 
     def submitted_preview(self):
         snapshot = self.snapshot or {}
@@ -836,6 +868,7 @@ async def browser_tool(state):
                 if code != 'wait_unchanged':
                     unchanged = (kind == 'observe' or code == 'page_refreshed') and previous == current
                     link.unchanged_observations = link.unchanged_observations + 1 if unchanged else 0
+                link.remember_page(reply.snapshot, kind, args)
                 link.snapshot = reply.snapshot
             if len(encoded) <= 13000:
                 link.results[task['task_id']] = encoded
