@@ -24,6 +24,9 @@ x-app-env: &app-env
   FILE_UPLOAD_PATH: /uploads
   LANGFUSE_TRACING_ENABLED: "false"
 
+x-bounded-logs: &bounded-logs
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
 services:
   mysql:
     image: mysql:8.4
@@ -34,17 +37,21 @@ services:
       TZ: Asia/Shanghai
     volumes: [mysql-data:/var/lib/mysql, mysql-socket:/var/run/mysqld]
     healthcheck:
-      test: [CMD-SHELL, 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysqladmin ping -h 127.0.0.1 -uroot --silent']
+      # Use the existing local-only identity. mysqladmin ping also succeeds on Access denied.
+      test: [CMD-SHELL, 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" exec mysql --protocol=socket --socket=/var/run/mysqld/mysqld.sock --connect-timeout=3 -uroot -Nse "SELECT 1"']
+      start_period: 30s
       interval: 5s
       timeout: 5s
       retries: 30
+    logging: *bounded-logs
     restart: unless-stopped
   redis:
     image: redis:7.4
     command: [redis-server, --appendonly, '${REDIS_APPENDONLY:-no}', --appendfsync, everysec, --requirepass, '${REDIS_PASSWORD:-}']
     environment: {REDISCLI_AUTH: '${REDIS_PASSWORD:-}'}
     volumes: [redis-data:/data]
-    healthcheck: {test: [CMD, redis-cli, ping], interval: 5s, timeout: 3s, retries: 20}
+    healthcheck: {test: [CMD-SHELL, 'redis-cli ping | grep -qx PONG'], interval: 5s, timeout: 3s, retries: 20}
+    logging: *bounded-logs
     restart: unless-stopped
   redis-stack:
     image: redis/redis-stack-server:7.4.0-v8
@@ -52,7 +59,8 @@ services:
       REDIS_ARGS: '--save 60 1 --appendonly no ${REDIS_STACK_PASSWORD:+--requirepass ${REDIS_STACK_PASSWORD}}'
       REDISCLI_AUTH: ${REDIS_STACK_PASSWORD:-}
     volumes: [checkpoint-data:/data]
-    healthcheck: {test: [CMD, redis-cli, ping], interval: 5s, timeout: 3s, retries: 20}
+    healthcheck: {test: [CMD-SHELL, 'redis-cli ping | grep -qx PONG'], interval: 5s, timeout: 3s, retries: 20}
+    logging: *bounded-logs
     restart: unless-stopped
   rabbitmq:
     image: rabbitmq:4.1-management
@@ -61,6 +69,7 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
     volumes: [rabbit-data:/var/lib/rabbitmq]
     healthcheck: {test: [CMD, rabbitmq-diagnostics, -q, ping], interval: 10s, timeout: 5s, retries: 20}
+    logging: *bounded-logs
     restart: unless-stopped
   elasticsearch:
     build: {context: .., dockerfile: deploy/Dockerfile.elasticsearch}
@@ -76,6 +85,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 30
+    logging: *bounded-logs
     restart: unless-stopped
   migrate:
     <<: *agent-image
@@ -155,9 +165,12 @@ services:
       elasticsearch: {condition: service_healthy}
       nacos-init: {condition: service_completed_successfully}
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8080/actuator/health'], interval: 10s, timeout: 5s, retries: 30, start_period: 60s}
+    logging: *bounded-logs
     restart: unless-stopped
     stop_grace_period: 330s
   search-index:
+    entrypoint: [sh, /opt/wait-ready.sh, 'http://blog:8080/actuator/health', java, -jar, /app/app.jar]
+    volumes: ['./ops/wait-ready.sh:/opt/wait-ready.sh:ro']
     build: {context: .., dockerfile: deploy/Dockerfile.java, target: search-index}
     environment:
       <<: *registry-env
@@ -181,6 +194,7 @@ services:
       blog: {condition: service_healthy}
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8084/actuator/health'], interval: 10s, timeout: 5s, retries: 20, start_period: 30s}
     stop_grace_period: 150s
+    logging: *bounded-logs
     restart: unless-stopped
   excel:
     build: {context: .., dockerfile: deploy/Dockerfile.java, target: excel}
@@ -199,6 +213,7 @@ services:
       database-permissions: {condition: service_completed_successfully}
       blog: {condition: service_healthy}
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8083/actuator/health'], interval: 10s, timeout: 5s, retries: 15, start_period: 30s}
+    logging: *bounded-logs
     restart: unless-stopped
   agent:
     <<: *agent-image
@@ -265,6 +280,7 @@ services:
       upload-init: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
       redis-stack: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
       elasticsearch: {condition: service_healthy}
       nacos-init: {condition: service_completed_successfully}
     healthcheck:
@@ -273,6 +289,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 60s
+    logging: *bounded-logs
     restart: unless-stopped
     stop_grace_period: 330s
   auth:
@@ -299,8 +316,10 @@ services:
     volumes: ['./secrets/auth-private.json:/run/auth-keys/auth-private.json:ro', './secrets/gateway-public.json:/run/auth-keys/gateway-public.json:ro']
     depends_on: {database-permissions: {condition: service_completed_successfully}, nacos-init: {condition: service_completed_successfully}, redis: {condition: service_healthy}, rabbitmq: {condition: service_healthy}}
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8081/actuator/health'], interval: 10s, timeout: 5s, retries: 30, start_period: 30s}
+    logging: *bounded-logs
     restart: unless-stopped
   media:
+    entrypoint: [sh, /opt/wait-ready.sh, 'http://auth:8081/actuator/health', java, -jar, /app/app.jar]
     build: {context: .., dockerfile: deploy/Dockerfile.java, target: media}
     environment:
       <<: *registry-env
@@ -326,9 +345,10 @@ services:
       GATEWAY_IDENTITY_PUBLIC_KEY_FILE: /run/auth-keys/gateway-public.json
       MEDIA_DATA: /data
       MEDIA_SECURE_COOKIE: ${MEDIA_SECURE_COOKIE:-false}
-    volumes: [media-data:/data, './secrets/gateway-public.json:/run/auth-keys/gateway-public.json:ro']
-    depends_on: {database-permissions: {condition: service_completed_successfully}, nacos-init: {condition: service_completed_successfully}, redis: {condition: service_healthy}, rabbitmq: {condition: service_healthy}}
+    volumes: [media-data:/data, './ops/wait-ready.sh:/opt/wait-ready.sh:ro', './secrets/gateway-public.json:/run/auth-keys/gateway-public.json:ro']
+    depends_on: {auth: {condition: service_healthy}, database-permissions: {condition: service_completed_successfully}, nacos-init: {condition: service_completed_successfully}, redis: {condition: service_healthy}, rabbitmq: {condition: service_healthy}}
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8085/health'], interval: 10s, timeout: 5s, retries: 15, start_period: 30s}
+    logging: *bounded-logs
     restart: unless-stopped
     mem_limit: 1536m
     pids_limit: 128
@@ -366,6 +386,7 @@ services:
     networks: [default, web-ingress]
     depends_on: {auth: {condition: service_healthy}, blog: {condition: service_healthy}, nacos-init: {condition: service_completed_successfully}, redis: {condition: service_healthy}}
     healthcheck: {test: [CMD, curl, -fsS, 'http://localhost:8090/actuator/health'], interval: 10s, timeout: 5s, retries: 30, start_period: 30s}
+    logging: *bounded-logs
     restart: unless-stopped
   web:
     build: {context: .., dockerfile: deploy/Dockerfile.web}
@@ -375,6 +396,7 @@ services:
         ipv4_address: ${EASYJOB_EDGE_WEB_IP:-172.29.253.2}
     depends_on: {gateway: {condition: service_healthy}}
     healthcheck: {test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8080/health'], interval: 10s, timeout: 3s, retries: 10}
+    logging: *bounded-logs
     restart: unless-stopped
   backup:
     image: alpine:3.21

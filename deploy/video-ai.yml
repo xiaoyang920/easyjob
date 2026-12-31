@@ -1,4 +1,7 @@
 # Optional, use with compose.yml. No port or media volume is exposed by the worker.
+x-bounded-logs: &bounded-logs
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
 services:
   agent:
     environment:
@@ -27,6 +30,7 @@ services:
       retries: 6
     mem_limit: 2400m
     cpus: 2
+    logging: *bounded-logs
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

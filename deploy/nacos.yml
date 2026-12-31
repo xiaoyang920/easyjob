@@ -1,4 +1,7 @@
 # Shared by the default stack, the Windows launcher, and integration tests.
+x-bounded-logs: &bounded-logs
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
 services:
   nacos:
     image: nacos/nacos-server:v3.3.0
@@ -22,6 +25,7 @@ services:
       timeout: 3s
       retries: 12
       start_period: 30s
+    logging: *bounded-logs
     restart: unless-stopped
 
   nacos-init:

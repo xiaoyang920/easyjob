@@ -1,0 +1,57 @@
+name: Production images
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'services/**'
+      - 'frontend/**'
+      - 'deploy/Dockerfile.*'
+      - 'deploy/nginx*.conf'
+      - 'contracts/**'
+      - '*-common/**'
+      - 'pom.xml'
+      - '.github/workflows/images.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        service: [agent, web, auth, blog, gateway, media, search-index, excel, video-ai]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build exact revision and push only after image checks
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-$SERVICE:$GITHUB_SHA"
+          case "$SERVICE" in
+            agent) args=(-f deploy/Dockerfile.agent --build-arg AGENT_REQUIREMENTS=requirements-gemini.txt .);;
+            web) args=(-f deploy/Dockerfile.web .);;
+            video-ai) args=(services/python-agent/video_ai);;
+            *) args=(-f deploy/Dockerfile.java --target "$SERVICE" .);;
+          esac
+          docker buildx build --load --platform linux/amd64 -t "$image" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --cache-from "type=gha,scope=$SERVICE" --cache-to "type=gha,mode=min,scope=$SERVICE" "${args[@]}"
+          if [[ "$SERVICE" == agent ]]; then
+            docker run --rm --network none "$image" python -c 'import aio_pika, uvicorn, langgraph'
+          fi
+          docker push "$image"
