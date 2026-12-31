@@ -148,6 +148,7 @@ class ChatRequest(BaseModel):
     writing_context: WritingContext | None = None
     model_provider: ModelProvider | None = None
     thinking_level: ThinkingLevel | None = None
+    allow_web: bool = True
     native_answer_strategy: Literal['direct', 'stream'] | None = None
     approximate_location: str | None = Field(default=None, exclude=True, max_length=186)
 

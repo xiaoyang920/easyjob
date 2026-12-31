@@ -32,6 +32,7 @@ from app.services.plugin_submissions import plugin_submissions
 from app.services.standalone_skills import SKILL_ID_PATTERN, StandaloneSkill, import_markdown, standalone_skills
 from app.services.qq_mail import QQ_MAIL_ID, QQMailConnection, qq_mail
 from app.services.feishu import FEISHU_ID, feishu
+from app.services.capability_switches import capability_switches
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ class ChatInput(Input):
     browser_presence_id: str | None = Field(default=None, pattern=BROWSER_ID)
     model_provider: ModelProvider | None = None
     thinking_level: ThinkingLevel | None = None
+    allow_web: bool = True
     native_answer_strategy: Literal['direct', 'stream'] | None = None
     mode: str | None = None  # Kept for existing clients; execution is selected by the Agent.
 
@@ -432,6 +434,19 @@ def router(application):
     async def unpublish_mcp_plugin(plugin_id: PluginId, body: McpUnpublish, user: User):
         return success(await mcp_directory.unpublish(user.user_id, plugin_id, body.expected_version))
 
+    @api.get('/admin/capabilities')
+    async def list_capabilities(user: User):
+        await mcp_directory.require_admin(user.user_id)
+        await capability_switches.sync(force=True)
+        return success(capability_switches.list_items())
+
+    @api.put('/admin/capabilities/{capability}')
+    async def toggle_capability(capability: Annotated[str, Path(pattern=r'^[a-z][a-z0-9_]{0,39}$')],
+                                body: PluginEnable, user: User):
+        await mcp_directory.require_admin(user.user_id)
+        await capability_switches.sync(force=True)
+        return success(await capability_switches.set_enabled(capability, body.enabled))
+
     @api.post('/plugins/github/oauth/start')
     async def start_github_oauth(user: User):
         if not await github_acquired(user.user_id):
@@ -452,17 +467,22 @@ def router(application):
 
     @api.get('/models')
     async def chat_models(user: User):
+        await capability_switches.sync()
         models = available_chat_models()
         default = settings.LLM_PROVIDER if settings.LLM_PROVIDER in models else next(iter(models), None)
-        return success({'defaultProvider': default, 'models': [
-            {
-                'provider': provider,
-                'label': label,
-                'thinkingLevels': list(THINKING_LEVELS) if provider in GEMINI_PROVIDERS else [],
-                'defaultThinkingLevel': gemini_default_thinking_level(provider) if provider in GEMINI_PROVIDERS else None,
-            }
-            for provider, label in models.items()
-        ]})
+        return success({
+            'defaultProvider': default,
+            'webSearchAvailable': capability_switches.is_enabled('web_search', settings.AGENT_WEB_SEARCH_ENABLED),
+            'models': [
+                {
+                    'provider': provider,
+                    'label': label,
+                    'thinkingLevels': list(THINKING_LEVELS) if provider in GEMINI_PROVIDERS else [],
+                    'defaultThinkingLevel': gemini_default_thinking_level(provider) if provider in GEMINI_PROVIDERS else None,
+                }
+                for provider, label in models.items()
+            ],
+        })
 
     @api.post('/browser')
     async def connect_browser(body: BrowserConnect, request: Request, user: User):

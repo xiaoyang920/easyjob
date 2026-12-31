@@ -312,6 +312,22 @@
               @select="selectChatModel"
             />
             <button v-if="chatModelsFailed" class="reload-chat-models" type="button" @click="loadChatModels">重试加载模型</button>
+            <button
+              type="button"
+              class="web-search-toggle"
+              :class="{ active: webSearchAvailable && webSearchEnabled }"
+              :aria-pressed="webSearchAvailable && webSearchEnabled"
+              :disabled="composerBusy || !webSearchAvailable"
+              :title="webSearchAvailable ? (webSearchEnabled ? '已开启联网搜索，点击切换为仅查站内' : '已关闭联网搜索（仅查站内），点击开启') : '管理员已关闭联网搜索'"
+              @click="webSearchEnabled = !webSearchEnabled"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M3.6 9h16.8M3.6 15h16.8" />
+                <path d="M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18" />
+              </svg>
+              <span>{{ webSearchAvailable ? '联网搜索' : '联网已禁用' }}</span>
+            </button>
             <BrowserControl ref="browserControl" v-if="!embedded" :conversation-id="currentConversationId" :refresh-key="browserRefreshKey"
               @status="updateBrowserLink" />
           </div>
@@ -561,7 +577,8 @@ function sessionField<K extends keyof Session>(key: K) {
 const currentConversationId = sessionField('conversationId')
 const browserControl = ref<InstanceType<typeof BrowserControl> | null>(null)
 const browserRefreshKey = ref(0)
-const { chatModels, selectedModelProvider, selectedThinkingLevel, rememberedThinkingLevel, chatModelsLoading, chatModelsFailed, thinkingLevelOptions, loadChatModels, selectChatModel } = useChatModels()
+const { chatModels, selectedModelProvider, selectedThinkingLevel, rememberedThinkingLevel, chatModelsLoading, chatModelsFailed, webSearchAvailable, thinkingLevelOptions, loadChatModels, selectChatModel } = useChatModels()
+const webSearchEnabled = ref(true)
 const browserLink = ref<{ state: string; id: string | null }>({ state: 'disconnected', id: null })
 const { browserCardBusy, handleResume, focusPausedBrowser, resumePausedBrowser, endPausedBrowser } = useChatInterrupts({
   currentSession: () => activeSession.value,
@@ -1185,6 +1202,7 @@ async function streamChat(message: string, imagePaths: string[], msg: ChatMessag
   }
   if (modelProvider) body.modelProvider = modelProvider
   if (thinkingLevel) body.thinkingLevel = thinkingLevel
+  if (!webSearchEnabled.value || !webSearchAvailable.value) body.allowWeb = false
   if (editorContext) body.editorContext = editorContext
   const submittedWritingId = writingArticleId()
   if (props.writing) { body.writingContext = { article_id: submittedWritingId }; submittedWritingIds.set(session, submittedWritingId) }

@@ -5,7 +5,7 @@
         <button class="app-nav-avatar" :aria-expanded="accountOpen" aria-controls="app-account-panel" aria-label="账户菜单" @pointerenter="hoverAvatar" @pointerdown="beginAvatarPress" @click="toggleAccount" @keydown.down.prevent="openAccount">
           <SpaceAvatar class="app-nav-avatar-visual" :src="avatarUrl" :name="displayName" :user-id="accountUserId" />
         </button>
-        <Transition name="app-account" :duration="{ enter: 540, leave: 190 }">
+        <Transition name="app-account" :duration="{ enter: 1300, leave: 250 }">
           <div v-if="accountOpen" id="app-account-panel" class="app-account-menu">
             <div
               ref="cardShell"
@@ -179,7 +179,7 @@ function leaveCreateFocus(event: FocusEvent) {
   }
 }
 
-// 真实 3D 悬挂微倾与柔和丝绸光泽（仅鼠标悬停于卡片内部时触发，阻尼弹簧自然回正）
+// 真实 3D 悬挂弹簧微倾与柔和丝绸光泽（二阶阻尼弹簧 + 帧率无关步长，120Hz 屏同样舒缓）
 const tiltX = ref(0)
 const tiltY = ref(0)
 const glareX = ref(50)
@@ -187,16 +187,19 @@ const glareY = ref(20)
 const glareOpacity = ref(0)
 let targetTiltX = 0
 let targetTiltY = 0
+let velTiltX = 0
+let velTiltY = 0
 let targetGlareX = 50
 let targetGlareY = 20
 let targetGlareOpacity = 0
 let tiltRaf = 0
+let lastTiltTime = 0
 
 const cardTiltStyle = computed(() => {
   const rx = tiltX.value.toFixed(2)
   const ry = tiltY.value.toFixed(2)
-  const sx = (-tiltY.value * 2.2).toFixed(1)
-  const sy = (24 + tiltX.value * 1.4).toFixed(1)
+  const sx = (-tiltY.value * 2.8).toFixed(1)
+  const sy = (24 + tiltX.value * 2.1).toFixed(1)
   return {
     transform: `rotateX(${rx}deg) rotateY(${ry}deg)`,
     '--glare-x': `${glareX.value.toFixed(1)}%`,
@@ -207,30 +210,46 @@ const cardTiltStyle = computed(() => {
   }
 })
 
-function stepTilt() {
-  tiltX.value += (targetTiltX - tiltX.value) * 0.14
-  tiltY.value += (targetTiltY - tiltY.value) * 0.14
-  glareX.value += (targetGlareX - glareX.value) * 0.14
-  glareY.value += (targetGlareY - glareY.value) * 0.14
-  glareOpacity.value += (targetGlareOpacity - glareOpacity.value) * 0.14
+function stepTilt(now: number) {
+  const dt = lastTiltTime ? Math.min(Math.max((now - lastTiltTime) / 16.6667, 0.25), 2) : 1
+  lastTiltTime = now
+  // 二阶欠阻尼弹簧：幅度更舒展、摆动更慢、离开时带极轻余韵回正
+  const stiffness = 0.045
+  const damping = Math.pow(0.86, dt)
+  velTiltX = (velTiltX + (targetTiltX - tiltX.value) * stiffness * dt) * damping
+  velTiltY = (velTiltY + (targetTiltY - tiltY.value) * stiffness * dt) * damping
+  tiltX.value += velTiltX * dt
+  tiltY.value += velTiltY * dt
+  const glareLerp = 1 - Math.pow(0.9, dt)
+  glareX.value += (targetGlareX - glareX.value) * glareLerp
+  glareY.value += (targetGlareY - glareY.value) * glareLerp
+  glareOpacity.value += (targetGlareOpacity - glareOpacity.value) * glareLerp
   const settled =
-    Math.abs(targetTiltX - tiltX.value) < 0.01 &&
-    Math.abs(targetTiltY - tiltY.value) < 0.01 &&
+    Math.abs(targetTiltX - tiltX.value) < 0.015 &&
+    Math.abs(targetTiltY - tiltY.value) < 0.015 &&
+    Math.abs(velTiltX) < 0.01 &&
+    Math.abs(velTiltY) < 0.01 &&
     Math.abs(targetGlareOpacity - glareOpacity.value) < 0.005
   if (settled) {
     tiltX.value = targetTiltX
     tiltY.value = targetTiltY
+    velTiltX = 0
+    velTiltY = 0
     glareX.value = targetGlareX
     glareY.value = targetGlareY
     glareOpacity.value = targetGlareOpacity
     tiltRaf = 0
+    lastTiltTime = 0
     return
   }
   tiltRaf = window.requestAnimationFrame(stepTilt)
 }
 
 function scheduleTilt() {
-  if (!tiltRaf) tiltRaf = window.requestAnimationFrame(stepTilt)
+  if (!tiltRaf) {
+    lastTiltTime = 0
+    tiltRaf = window.requestAnimationFrame(stepTilt)
+  }
 }
 
 function onCardPointerMove(event: PointerEvent) {
@@ -240,10 +259,10 @@ function onCardPointerMove(event: PointerEvent) {
   if (!rect.width || !rect.height) return
   const nx = Math.max(-1, Math.min(1, ((event.clientX - rect.left) / rect.width) * 2 - 1))
   const ny = Math.max(-1, Math.min(1, ((event.clientY - rect.top) / rect.height) * 2 - 1))
-  targetTiltY = nx * 4.2
-  targetTiltX = -ny * 3.0
-  targetGlareX = 50 + nx * 36
-  targetGlareY = 26 + ny * 32
+  targetTiltY = nx * 8.5
+  targetTiltX = -ny * 6.5
+  targetGlareX = 50 + nx * 38
+  targetGlareY = 26 + ny * 34
   targetGlareOpacity = 1
   scheduleTilt()
 }
@@ -262,7 +281,9 @@ function stopCardTiltImmediate() {
     window.cancelAnimationFrame(tiltRaf)
     tiltRaf = 0
   }
+  lastTiltTime = 0
   targetTiltX = targetTiltY = tiltX.value = tiltY.value = 0
+  velTiltX = velTiltY = 0
   targetGlareOpacity = glareOpacity.value = 0
 }
 const unread = ref(0)
@@ -564,8 +585,8 @@ onUnmounted(() => {
 /* 按钮及外层命中区域不动，只缩放没有指针事件的头像视觉层。 */
 #app .app-nav-avatar-visual { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; border: 1.5px solid var(--ej-line); border-radius: 50%; background: var(--ej-surface); pointer-events: none; transition: transform 300ms cubic-bezier(.4,0,.2,1), box-shadow 220ms, border-color 220ms; }
 #app .app-nav-account.is-open .app-nav-avatar-visual { transform: scale(2); border: 1.5px solid #ffffff; box-shadow: 0 6px 18px rgba(32, 24, 68, 0.28), 0 1px 4px rgba(0, 0, 0, 0.16); }
-#app .app-account-menu { position: absolute; z-index: 1; left: calc(50% - 144px); top: 24px; padding-top: 26px; width: min(288px, calc(100vw - 32px)); perspective: 920px; perspective-origin: 50% 0%; }
-#app .app-account-card-shell { position: relative; transform-origin: 50% -6px; perspective: 920px; perspective-origin: 50% 0%; }
+#app .app-account-menu { position: absolute; z-index: 1; left: calc(50% - 144px); top: 24px; padding-top: 26px; width: min(288px, calc(100vw - 32px)); perspective: 760px; perspective-origin: 50% 0%; }
+#app .app-account-card-shell { position: relative; transform-origin: 50% -6px; perspective: 760px; perspective-origin: 50% 0%; will-change: transform, opacity; }
 #app .app-account-tilt { position: relative; transform-origin: 50% 4%; will-change: transform; }
 /* 立体编织挂绳：从头像底部垂下，穿入卡片顶部镂空挂孔，营造真实悬挂立体感 */
 #app .app-account-strap {
@@ -715,23 +736,54 @@ html.dark #app .app-account-menu .app-account-logout,
 html.dark #app .app-account-menu .app-account-logout svg { color: #f08a7c; }
 html.dark #app .app-account-menu .app-account-logout:hover { background: rgba(240, 138, 124, 0.12); color: #ffa699; }
 
-/* 真实 3D 挂孔轴向展开动效：以挂孔为转轴向前轻摆并阻尼停稳（文字全程保持水平，不左右摇晃） */
+/* 真实 3D 挂孔阻尼单摆动效：更大摆幅、更慢周期，每段正弦缓动在波峰自然降速为零再回摆 */
+@keyframes bookmark-fade {
+  0%   { opacity: 0; }
+  100% { opacity: 1; }
+}
 @keyframes bookmark-3d-unfold {
-  0%   { opacity: 0; transform: translateY(-10px) rotateX(-24deg) scale(0.955); }
-  38%  { opacity: 1; transform: translateY(1px) rotateX(4.8deg) scale(1); }
-  66%  { transform: translateY(0) rotateX(-1.35deg) scale(1); }
-  86%  { transform: translateY(0) rotateX(0.32deg) scale(1); }
-  100% { opacity: 1; transform: translateY(0) rotateX(0deg) scale(1); }
+  0% {
+    transform: translateY(-18px) rotateX(-46deg) scale(0.93);
+    animation-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1);
+  }
+  27% {
+    transform: translateY(2px) rotateX(14.5deg) scale(1);
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  }
+  53% {
+    transform: translateY(-0.5px) rotateX(-7.2deg) scale(1);
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  }
+  75% {
+    transform: translateY(0.5px) rotateX(3.1deg) scale(1);
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  }
+  90% {
+    transform: translateY(0) rotateX(-1deg) scale(1);
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  }
+  100% {
+    transform: translateY(0) rotateX(0deg) scale(1);
+  }
 }
 @keyframes bookmark-strap-unfurl {
-  0%   { opacity: 0; transform: translateX(-50%) scaleY(0.35); }
+  0%   { opacity: 0; transform: translateX(-50%) scaleY(0.25); }
   100% { opacity: 1; transform: translateX(-50%) scaleY(1); }
 }
-#app .app-account-enter-active .app-account-card-shell { animation: bookmark-3d-unfold 520ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-#app .app-account-enter-active .app-account-strap { animation: bookmark-strap-unfurl 240ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-#app .app-account-leave-active .app-account-card-shell { transition: opacity 170ms ease-in, transform 185ms cubic-bezier(0.4, 0, 1, 1); }
-#app .app-account-leave-to .app-account-card-shell { opacity: 0; transform: translateY(-7px) rotateX(-14deg) scale(0.97); }
+#app .app-account-enter-active .app-account-card-shell {
+  animation:
+    bookmark-fade 210ms ease-out both,
+    bookmark-3d-unfold 1280ms both;
+}
+#app .app-account-enter-active .app-account-strap { animation: bookmark-strap-unfurl 380ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+#app .app-account-leave-active .app-account-card-shell { transition: opacity 220ms ease-in, transform 240ms cubic-bezier(0.4, 0, 0.2, 1); }
+#app .app-account-leave-to .app-account-card-shell { opacity: 0; transform: translateY(-10px) rotateX(-20deg) scale(0.95); }
 #app .app-account-leave-active { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  #app .app-account-enter-active .app-account-card-shell,
+  #app .app-account-enter-active .app-account-strap { animation: none; }
+  #app .app-account-leave-active .app-account-card-shell { transition: none; }
+}
 #app .app-nav-toggle { display: none; }
 #app .app-navigation :is(a,button):focus-visible { outline: 2px solid var(--ej-ink); outline-offset: 3px; }
 @media(max-width: 1100px) {

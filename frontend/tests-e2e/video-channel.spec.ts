@@ -139,9 +139,11 @@ test('home merges articles and videos without hero, top search finds videos, and
   )
   await expect(cards).toHaveCount(1)
 
-  // 4. Unified top navbar search searches videos on /search?type=video
+  // 4. Global search defaults to all, even from the home video feed
   await topSearch.fill('空')
   await topSearch.press('Enter')
+  await expect(page.getByRole('button', { name: '全部', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: '视频', exact: true }).click()
   await expect(page).toHaveURL(/\/search\?.*type=video/)
   await expect(page.getByText('未找到相关视频')).toBeVisible()
   await topSearch.fill('绘图')

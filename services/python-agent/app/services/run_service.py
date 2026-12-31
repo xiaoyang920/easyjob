@@ -17,6 +17,7 @@ from app.services.run_metrics import RunMetrics, metrics_from
 from app.services.executor_heartbeat import maintain_executor
 from app.services.run_history import run_history
 from app.services.delivery_outcome import incomplete_delivery
+from app.services.capability_switches import capability_switches
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +83,7 @@ class RunService:
         return run if run['status'] in ('running', 'failed', 'expired', 'cancelled') else None
 
     async def prepare_chat(self, request, graph, admission_ticket=None):
+        await capability_switches.sync()
         requested_provider = getattr(request, 'model_provider', None)
         if requested_provider and requested_provider not in available_chat_models():
             raise HTTPException(422, '所选模型暂不可用，请切换模型后重试。')
@@ -144,6 +146,9 @@ class RunService:
         browser_on_demand = bool(getattr(request, 'browser_on_demand', False) and not browser_session)
         if browser_on_demand:
             inputs['browser_on_demand'] = True
+        allow_web = getattr(request, 'allow_web', True)
+        if allow_web is False:
+            inputs['allow_web'] = False
         input_hash = digest(inputs)
         previous = await self.repository.find_request(request.user_id, request_id)
         if previous:
@@ -255,6 +260,8 @@ class RunService:
                     state['native_workflows'] = ['drafts']
             if full_native and browser_session:
                 state['native_browser_task'] = {'goal': message, 'url': None, 'step': 0}
+        if allow_web is False:
+            state['restricted_capabilities'] = sorted(set(state.get('restricted_capabilities') or ()) | {'web_search'})
         if origin is not None and article is None:
             state["article_context"] = {"article_id": str(origin), "availability": "unavailable",
                 "notice": "来源文章已不可读；历史中的旧正文不代表当前版本。可以继续讨论其他主题或检索其他文章。"}

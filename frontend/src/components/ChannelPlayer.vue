@@ -1,5 +1,5 @@
 <template>
-  <div ref="containerRef" class="bili-player" :class="{ 'is-playing': open, 'is-paused': paused }">
+  <div class="bili-player" :class="{ 'is-playing': open, 'is-paused': paused }">
     <!-- Poster state before playback (preserves test selector: button "播放 <title>") -->
     <button
       v-if="!open"
@@ -28,8 +28,12 @@
     <!-- Custom Bilibili-style Video Stage -->
     <div
       v-else
+      ref="stageRef"
       class="player-stage"
-      :class="{ 'controls-visible': controlsVisible || paused || activePopover !== '' }"
+      :class="{
+        'controls-visible': controlsVisible || paused || activePopover !== '',
+        'web-fullscreen': webFullscreen,
+      }"
       @pointermove="revealControls"
       @pointerleave="onStageLeave"
     >
@@ -39,7 +43,7 @@
         autoplay
         preload="metadata"
         :poster="contentUrl(video.id) + 'cover'"
-        @click="togglePlay"
+        @click="onVideoClick"
         @dblclick="toggleFullscreen"
         @loadedmetadata="onLoadedMetadata"
         @timeupdate="onTimeUpdate"
@@ -127,7 +131,7 @@
               <Pause v-else :size="19" fill="currentColor" />
             </button>
             <span class="time-readout">
-              {{ runtime(currentTime) }} / {{ runtime(duration || video.duration) }}
+              {{ runtime(currentTime) }}<span class="time-total"> / {{ runtime(duration || video.duration) }}</span>
             </span>
           </div>
 
@@ -136,16 +140,23 @@
             <div
               v-if="levels.length > 0"
               class="popover-wrap"
-              @pointerenter="activePopover = 'quality'"
-              @pointerleave="activePopover = ''"
+              @pointerenter="onHover($event, 'quality')"
+              @pointerleave="onHover($event, '')"
             >
-              <button type="button" class="text-btn">
+              <button
+                type="button"
+                class="text-btn"
+                aria-label="清晰度"
+                :aria-expanded="activePopover === 'quality'"
+                @click="toggleMenu($event, 'quality')"
+              >
                 {{ quality === -1 ? (currentLevel ? `自动 ${currentLevel}` : '自动') : levels[quality] }}
               </button>
-              <div v-if="activePopover === 'quality'" class="ctrl-popover">
+              <div v-if="activePopover === 'quality'" class="ctrl-popover choice-menu">
                 <button
                   type="button"
                   :class="{ active: quality === -1 }"
+                  :aria-pressed="quality === -1"
                   @click="selectQuality(-1)"
                 >
                   自动{{ currentLevel ? ` (${currentLevel})` : '' }}
@@ -155,6 +166,7 @@
                   :key="label + idx"
                   type="button"
                   :class="{ active: quality === idx }"
+                  :aria-pressed="quality === idx"
                   @click="selectQuality(idx)"
                 >
                   {{ label }}
@@ -165,13 +177,18 @@
             <!-- Playback speed popover -->
             <div
               class="popover-wrap"
-              @pointerenter="activePopover = 'speed'"
-              @pointerleave="activePopover = ''"
+              @pointerenter="onHover($event, 'speed')"
+              @pointerleave="onHover($event, '')"
             >
-              <button type="button" class="text-btn">
+              <button
+                type="button"
+                class="text-btn"
+                :aria-expanded="activePopover === 'speed'"
+                @click="toggleMenu($event, 'speed')"
+              >
                 {{ speed === 1 ? '倍速' : speed + 'x' }}
               </button>
-              <div v-if="activePopover === 'speed'" class="ctrl-popover">
+              <div v-if="activePopover === 'speed'" class="ctrl-popover choice-menu">
                 <button
                   v-for="r in rates"
                   :key="r"
@@ -187,8 +204,8 @@
             <!-- Volume -->
             <div
               class="popover-wrap"
-              @pointerenter="activePopover = 'volume'"
-              @pointerleave="activePopover = ''"
+              @pointerenter="onHover($event, 'volume')"
+              @pointerleave="onHover($event, '')"
             >
               <button
                 type="button"
@@ -218,7 +235,7 @@
             <button
               v-if="pipSupported"
               type="button"
-              class="icon-btn"
+              class="icon-btn pip-btn"
               title="画中画"
               aria-label="画中画"
               @click="togglePip"
@@ -446,7 +463,7 @@ const emit = defineEmits<{
 }>()
 const danmakuText = defineModel<string>('danmakuText', { default: '' })
 
-const containerRef = ref<HTMLElement>()
+const stageRef = ref<HTMLElement>()
 const videoRef = ref<HTMLVideoElement>()
 const progressRef = ref<HTMLElement>()
 const danmakuStageRef = ref<HTMLElement>()
@@ -467,9 +484,12 @@ const quality = ref(-1)
 const currentLevel = ref('')
 const modeLabel = ref('正在加载')
 const pipSupported = ref(false)
-const isFullscreen = ref(false)
+const nativeFullscreen = ref(false)
+const webFullscreen = ref(false)
+const isFullscreen = computed(() => nativeFullscreen.value || webFullscreen.value)
 const controlsVisible = ref(true)
-const activePopover = ref<'' | 'quality' | 'speed' | 'volume'>('')
+type PlayerMenu = '' | 'quality' | 'speed' | 'volume'
+const activePopover = ref<PlayerMenu>('')
 
 // Danmaku local display settings & state
 const danmakuEnabled = ref(true)
@@ -495,6 +515,9 @@ const areaOptions = [
 const danmakuCount = computed(() => props.danmakuList.length)
 
 let engine: Hls | undefined
+let pendingPausedLevel: number | null = null
+let nativePlaylists: string[] = []
+let resumeAfterSwitch: boolean | null = null
 let disposed = false
 let viewCounted = false
 let hideTimer: number | undefined
@@ -526,7 +549,36 @@ function revealControls() {
   }
 }
 
-function onStageLeave() {
+function onHover(event: PointerEvent, menu: PlayerMenu) {
+  if (event.pointerType === 'mouse') activePopover.value = menu
+}
+
+function toggleMenu(event: MouseEvent, menu: 'quality' | 'speed') {
+  // A mouse already opened the menu on hover. Touch and keyboard toggle it explicitly.
+  const mouse = 'pointerType' in event && event.pointerType === 'mouse'
+  activePopover.value = !mouse && activePopover.value === menu ? '' : menu
+}
+
+watch(activePopover, revealControls)
+watch(webFullscreen, (enabled, _, onCleanup) => {
+  if (!enabled) return
+  const root = document.documentElement
+  root.classList.add('video-web-fullscreen')
+  onCleanup(() => root.classList.remove('video-web-fullscreen'))
+})
+
+function onVideoClick() {
+  if (activePopover.value || (!controlsVisible.value && !paused.value)) {
+    activePopover.value = ''
+    revealControls()
+    return
+  }
+  togglePlay()
+}
+
+function onStageLeave(event: PointerEvent) {
+  // Touch generates pointerleave on every finger lift, including menu taps.
+  if (event.pointerType !== 'mouse') return
   activePopover.value = ''
   if (!paused.value) {
     window.clearTimeout(hideTimer)
@@ -609,8 +661,13 @@ function onLoadedMetadata() {
     const target = pendingSeekSec
     pendingSeekSec = null
     applySeekToElement(el, target)
-    void el.play().catch(() => {})
+    if (resumeAfterSwitch !== false) {
+      void el.play().catch(() => {
+        paused.value = true
+      })
+    }
   }
+  resumeAfterSwitch = null
 }
 
 function toggleFooterPopover(target: 'settings' | 'color') {
@@ -731,7 +788,7 @@ function syncDanmakuTimeline(nowSec: number) {
 
 function onTimeUpdate() {
   const el = videoRef.value
-  if (el) {
+  if (el && resumeAfterSwitch === null) {
     currentTime.value = el.currentTime || 0
     emit('timeupdate', currentTime.value)
     syncDanmakuTimeline(currentTime.value)
@@ -787,9 +844,35 @@ function startScrub(e: PointerEvent) {
 }
 
 function selectQuality(idx: number) {
-  quality.value = idx
-  if (engine) engine.nextLevel = idx
   activePopover.value = ''
+  if (idx === quality.value || (idx !== -1 && !levels.value[idx])) return
+  if (engine) {
+    // A short video can already be buffered to the end. Switch the current fragment too.
+    const switchNow = idx !== -1 && idx !== engine.currentLevel
+    pendingPausedLevel = switchNow && videoRef.value?.paused ? idx : null
+    if (switchNow) engine.currentLevel = idx
+    else engine.nextLevel = idx
+  } else if (nativePlaylists.length && videoRef.value) {
+    const playlist = idx === -1 ? 'master.m3u8' : nativePlaylists[idx]
+    replaceSource(videoRef.value, playlist)
+  } else return
+  quality.value = idx
+}
+
+// Native HLS has no JS level selector. Only accept renditions produced by our transcoder.
+async function loadNativePlaylists(baseUrl: string) {
+  try {
+    const response = await fetch(baseUrl + 'master.m3u8')
+    if (!response.ok) return
+    const manifest = await response.text()
+    if (disposed || modeLabel.value !== 'HLS' || engine) return
+    const rendition = /^#EXT-X-STREAM-INF:.*\bRESOLUTION=(\d+)x(\d+).*\r?\n(v[0-2]\.m3u8)\r?$/gm
+    const variants = [...manifest.matchAll(rendition)]
+    nativePlaylists = variants.map((match) => match[3])
+    levels.value = variants.map((match) => Math.min(Number(match[1]), Number(match[2])) + 'p')
+  } catch {
+    // Let the browser keep playing the adaptive master if the separate lookup failed.
+  }
 }
 
 function selectSpeed(r: number) {
@@ -829,48 +912,68 @@ async function togglePip() {
 }
 
 async function toggleFullscreen() {
-  const el = containerRef.value
+  const el = stageRef.value
   if (!el) return
-  try {
-    if (document.fullscreenElement) {
-      await document.exitFullscreen()
-    } else {
-      await el.requestFullscreen()
-    }
-  } catch {
-    /* ignore */
+  activePopover.value = ''
+  revealControls()
+  if (webFullscreen.value) {
+    webFullscreen.value = false
+    return
   }
+  if (document.fullscreenElement === el) {
+    await document.exitFullscreen().catch(onFullscreenChange)
+    return
+  }
+  try {
+    await el.requestFullscreen()
+  } catch {
+    // Embedded browsers may reject container fullscreen. Keep our controls and danmaku.
+    if (stageRef.value === el) webFullscreen.value = true
+  }
+}
+
+function onEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  if (activePopover.value) activePopover.value = ''
+  else webFullscreen.value = false
+}
+
+function dismissMenu(event: PointerEvent) {
+  const target = event.target
+  if (target === videoRef.value || !(target instanceof Element) || target.closest('.popover-wrap')) {
+    return
+  }
+  activePopover.value = ''
+}
+
+function replaceSource(el: HTMLVideoElement, part: string) {
+  // Keep the original position and play intent even across rapid successive selections.
+  resumeAfterSwitch ??= !el.paused || pendingSeekSec != null || !el.currentSrc
+  pendingSeekSec ??= el.currentTime || null
+  engine?.destroy()
+  engine = undefined
+  el.autoplay = resumeAfterSwitch
+  bufferedEnd.value = 0
+  el.src = contentUrl(props.video.id) + part
+  el.playbackRate = speed.value
 }
 
 function fallbackMp4() {
   if (disposed || !videoRef.value || modeLabel.value === 'MP4') return
   const el = videoRef.value
-  const resumeTime = el.currentTime
-  const wasPlaying = !el.paused
   modeLabel.value = 'MP4'
-  engine?.destroy()
-  engine = undefined
+  nativePlaylists = []
   levels.value = []
+  quality.value = -1
   currentLevel.value = ''
-  el.src = contentUrl(props.video.id) + 'stream'
-  el.playbackRate = speed.value
-  el.addEventListener(
-    'loadedmetadata',
-    () => {
-      const target = pendingSeekSec ?? (resumeTime || null)
-      if (target != null) {
-        pendingSeekSec = null
-        applySeekToElement(el, target)
-      }
-      if (wasPlaying || target != null) void el.play().catch(() => {})
-    },
-    { once: true },
-  )
+  replaceSource(el, 'stream')
 }
 
 function onMediaError() {
   if (disposed) return
   if (modeLabel.value === 'MP4') {
+    webFullscreen.value = false
+    resumeAfterSwitch = null
     failed.value = true
   } else {
     fallbackMp4()
@@ -912,6 +1015,14 @@ async function attachStream() {
       hls.on(HlsLib.Events.LEVEL_SWITCHED, (_, info) => {
         currentLevel.value = levels.value[info.level] || ''
       })
+      hls.on(HlsLib.Events.FRAG_BUFFERED, (_, { frag }) => {
+        // Paused decoders can keep displaying the old frame after the buffer was replaced.
+        if (frag.type !== 'main' || frag.level !== pendingPausedLevel) return
+        const time = el.currentTime
+        if (time < frag.start || time >= frag.end) return
+        pendingPausedLevel = null
+        if (el.paused) el.currentTime = time
+      })
       hls.on(HlsLib.Events.FRAG_LOADED, () => {
         saveBandwidthEstimate(hls.bandwidthEstimate)
       })
@@ -923,6 +1034,7 @@ async function attachStream() {
     } else if (el.canPlayType('application/vnd.apple.mpegurl')) {
       modeLabel.value = 'HLS'
       el.src = baseUrl + 'master.m3u8'
+      void loadNativePlaylists(baseUrl)
       void el.play().catch(() => {
         paused.value = true
       })
@@ -956,7 +1068,8 @@ function submitDanmaku() {
 }
 
 function onFullscreenChange() {
-  isFullscreen.value = Boolean(document.fullscreenElement)
+  nativeFullscreen.value = document.fullscreenElement === stageRef.value
+  revealControls()
 }
 
 watch(
@@ -971,6 +1084,8 @@ watch(
 
 onMounted(() => {
   document.addEventListener('fullscreenchange', onFullscreenChange)
+  document.addEventListener('keydown', onEscape)
+  document.addEventListener('pointerdown', dismissMenu)
   document.addEventListener('click', closeFooterPopovers)
 })
 
@@ -978,6 +1093,8 @@ onBeforeUnmount(() => {
   disposed = true
   window.clearTimeout(hideTimer)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
+  document.removeEventListener('keydown', onEscape)
+  document.removeEventListener('pointerdown', dismissMenu)
   document.removeEventListener('click', closeFooterPopovers)
   clearActiveDanmaku()
   if (engine) saveBandwidthEstimate(engine.bandwidthEstimate)
@@ -1190,7 +1307,38 @@ defineExpose({
 }
 
 .player-stage {
-  container-type: inline-size;
+  container-type: size;
+}
+
+.player-stage:fullscreen,
+.player-stage.web-fullscreen {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+}
+
+.player-stage.web-fullscreen {
+  position: fixed;
+  inset: 0;
+  height: 100%;
+  height: 100dvh;
+  z-index: 10000;
+  overscroll-behavior: contain;
+}
+
+:global(html.video-web-fullscreen),
+:global(html.video-web-fullscreen body) {
+  overflow: hidden;
+}
+
+:global(html.video-web-fullscreen .page-frame) {
+  z-index: auto;
+}
+
+.player-stage:is(:fullscreen, .web-fullscreen) .overlay-controls {
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+  padding-left: max(14px, env(safe-area-inset-left));
+  padding-right: max(14px, env(safe-area-inset-right));
 }
 
 .center-indicator {
@@ -1256,11 +1404,14 @@ defineExpose({
   background: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.72) 100%);
   color: #fff;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 220ms ease;
 }
 
-.player-stage.controls-visible .overlay-controls {
+.player-stage.controls-visible .overlay-controls,
+.overlay-controls:has(:focus-visible) {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .scrubber {
@@ -1268,6 +1419,7 @@ defineExpose({
   padding: 7px 0;
   cursor: pointer;
   outline: none;
+  touch-action: none;
 }
 
 .scrubber-track {
@@ -1383,7 +1535,7 @@ defineExpose({
   gap: 2px;
 }
 
-.ctrl-popover::after {
+.volume-popover::after {
   content: '';
   position: absolute;
   left: 0;
@@ -1413,6 +1565,68 @@ defineExpose({
 .ctrl-popover button.active {
   color: var(--bili-blue);
   font-weight: 600;
+}
+
+.choice-menu {
+  z-index: 1;
+  max-height: calc(100cqh - 64px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Keep the menu and its hover bridge connected, even with scrollable options. */
+.popover-wrap:has(.choice-menu)::before {
+  content: '';
+  position: absolute;
+  inset: -8px 0 100%;
+}
+
+@media (pointer: coarse) {
+  .ctrl-row button {
+    min-height: 40px;
+    min-width: 40px;
+    touch-action: manipulation;
+  }
+
+  .ctrl-row,
+  .ctrl-left,
+  .ctrl-right {
+    gap: 2px;
+  }
+}
+
+@container (max-width: 480px) {
+  .ctrl-row,
+  .ctrl-left,
+  .ctrl-right {
+    gap: 0;
+  }
+
+  .pip-btn {
+    display: none;
+  }
+
+  .choice-menu {
+    grid-template-columns: repeat(2, minmax(64px, auto));
+    left: auto;
+    right: -32px;
+    transform: none;
+  }
+
+  .choice-menu button {
+    padding: 4px 8px;
+  }
+}
+
+@container (max-width: 370px) {
+  .time-total {
+    display: none;
+  }
+
+  .ctrl-row button {
+    padding-inline: 3px;
+    min-width: 34px;
+  }
 }
 
 .volume-popover {

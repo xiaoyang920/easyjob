@@ -1,38 +1,28 @@
 <template>
-  <div class="search-page">
-    <!-- 导航栏 -->
-
-
+  <main class="search-page">
     <div class="container">
-      <!-- 搜索信息 -->
-      <div class="search-header">
-        <h1>搜索结果</h1>
-        <p class="search-info" v-if="submittedKeyword">
-          关键词 "<span class="highlight">{{ submittedKeyword }}</span>"<template v-if="!loading && !searchError">
-            <template v-if="currentTab === 'video'">
-              <template v-if="videoTotal !== null"> 共找到 <span class="highlight">{{ videoTotal }}</span> 个视频</template>
-              <template v-else> 当前页找到 <span class="highlight">{{ results.length }}</span> 个视频</template>
-            </template>
-            <template v-else> 共找到 <span class="highlight">{{ total }}</span> {{ currentTab === 'article' ? '篇文章' : '位用户' }}</template>
-          </template>
-        </p>
-      </div>
-
-      <!-- 筛选栏 -->
-      <div class="filter-bar">
-        <div class="filter-tabs">
-          <button 
-            v-for="tab in tabs" 
-            :key="tab.value"
-            :class="['filter-tab', { active: currentTab === tab.value }]"
-            @click="changeTab(tab.value)"
-          >
-            {{ tab.label }}
-          </button>
-        </div>
+      <nav class="search-types" aria-label="搜索类型">
+        <button
+          v-for="tab in tabs"
+          :key="tab.value"
+          type="button"
+          :aria-label="tab.label"
+          :aria-pressed="currentTab === tab.value"
+          @click="changeTab(tab.value)"
+        >
+          {{ tab.label }}
+          <span v-if="tab.value !== 'all' && countLabel(tab.value)" class="type-count">
+            {{ countLabel(tab.value) }}
+          </span>
+        </button>
+      </nav>
+      <div class="search-tools">
+        <h1 class="search-info" aria-live="polite">
+          <strong v-if="submittedKeyword">“{{ submittedKeyword }}”</strong>
+          <span>{{ resultSummary }}</span>
+        </h1>
         <div v-if="currentTab === 'article'" class="sort-options">
-          <span>排序：</span>
-          <AppSelect aria-label="排序方式" v-model="sortBy" @change="doSearch">
+          <AppSelect aria-label="排序方式" v-model="sortBy" @change="load('article')">
             <AppSelectOption value="">相关度</AppSelectOption>
             <AppSelectOption value="1">最新发布</AppSelectOption>
             <AppSelectOption value="0">最多点赞</AppSelectOption>
@@ -41,8 +31,7 @@
           </AppSelect>
         </div>
         <div v-else-if="currentTab === 'video'" class="sort-options">
-          <span>排序：</span>
-          <AppSelect aria-label="视频排序" v-model="videoSort" @change="changeVideoSort">
+          <AppSelect aria-label="视频排序" v-model="videoSort" @change="load('video')">
             <AppSelectOption value="relevance">相关度</AppSelectOption>
             <AppSelectOption value="latest">最新发布</AppSelectOption>
             <AppSelectOption value="popular">最多播放</AppSelectOption>
@@ -50,29 +39,54 @@
         </div>
       </div>
 
-      <!-- 搜索结果 -->
-      <ContentState v-if="loading" kind="loading" title="正在搜索" />
-      <ContentState v-else-if="searchError" kind="error" title="搜索暂时未完成" :description="searchError" @retry="doSearch" />
+      <ContentState v-if="!submittedKeyword" kind="empty" title="输入关键词开始搜索" />
+      <ContentState v-else-if="!visibleGroups.length" kind="empty" :title="emptyTitle" description="换个关键词试试吧" />
 
-      <div v-else-if="results.length === 0 && !loading" class="empty-state">
-        <div class="empty-icon">🔍</div>
-        <p>{{ submittedKeyword ? (currentTab === 'article' ? '未找到相关文章' : currentTab === 'video' ? '未找到相关视频' : '未找到相关用户') : '输入关键词开始搜索' }}</p>
-        <p v-if="submittedKeyword" class="empty-tip">换个关键词试试吧</p>
-      </div>
-
-      <div v-else class="result-list">
-        <!-- 文章结果 -->
-        <template v-if="currentTab === 'article'">
-          <div 
-            v-for="item in results" 
+      <section
+        v-for="group in visibleGroups"
+        :key="group.value"
+        :aria-label="group.label + '搜索结果'"
+        class="result-section"
+        :class="{ preview: currentTab === 'all' }"
+      >
+        <header v-if="currentTab === 'all'" class="section-heading">
+          <h2>{{ group.label }}</h2>
+          <button
+            v-if="group.items.length > group.limit || group.more"
+            type="button"
+            @click="changeTab(group.value)"
+          >
+            查看全部{{ group.label }} <ChevronRight :size="15" />
+          </button>
+        </header>
+        <ContentState v-if="group.loading" kind="loading" :title="'正在搜索' + group.label" />
+        <ContentState
+          v-else-if="group.error"
+          kind="error"
+          :title="group.label + '搜索暂时未完成'"
+          :description="group.error"
+          @retry="load(group.value, group.page)"
+        />
+        <div v-else-if="group.value === 'video'" class="video-search-grid">
+          <VideoFeedCard
+            v-for="item in shownItems(group)"
+            :key="item.id"
+            :video="item"
+            :author-name="videoAuthorNames[item.authorId]"
+            :to="videoResultRoute(item)"
+          />
+        </div>
+        <div v-else-if="group.value === 'article'" class="result-list article-results">
+          <div
+            v-for="item in shownItems(group)"
             :key="item.articleId"
             class="result-card article-card"
             @click="viewArticle(item.articleId)"
           >
             <div class="article-cover">
               <div class="cover-wrapper">
-                <img 
-                  v-if="item.coverImage" 
+                <img
+                  v-if="item.coverImage"
                   v-lazyload="{
                     src: getThumbUrl(articleCoverUrl(item.coverImage)) || articleCoverUrl(item.coverImage),
                     fallback: articleCoverUrl(item.coverImage)
@@ -87,9 +101,9 @@
               <h3 class="article-title"><SearchHighlight :text="item.title" :keyword="submittedKeyword" es-markers /></h3>
               <p class="article-summary"><SearchHighlight :text="item.summary || ''" :keyword="submittedKeyword" /></p>
               <div class="article-tags" v-if="item.tags">
-                <span 
-                  v-for="(tag, index) in parseTags(item.tags)" 
-                  :key="index" 
+                <span
+                  v-for="(tag, index) in parseTags(item.tags)"
+                  :key="index"
                   class="tag"
                 ><SearchHighlight :text="tag" :keyword="submittedKeyword" /></span>
               </div>
@@ -107,23 +121,10 @@
               </div>
             </div>
           </div>
-        </template>
-
-        <!-- 视频结果 -->
-        <div v-if="currentTab === 'video'" class="video-search-grid">
-          <VideoFeedCard
-            v-for="item in results"
-            :key="item.id"
-            :video="item"
-            :author-name="videoAuthorNames[item.authorId]"
-            :to="videoResultRoute(item)"
-          />
         </div>
-
-        <!-- 用户结果 -->
-        <template v-if="currentTab === 'user'">
-          <div 
-            v-for="item in results" 
+        <div v-else class="result-list user-results">
+          <div
+            v-for="item in shownItems(group)"
             :key="item.userId"
             class="result-card user-card"
             @click="viewUser(item.userId)"
@@ -139,52 +140,31 @@
             </div>
             <FollowButton :user-id="String(item.userId)" @changed="Object.assign(item,$event)" />
           </div>
-        </template>
-      </div>
-
-      <!-- 分页 -->
-      <div v-if="currentTab === 'video' && (currentPage > 1 || videoMore)" class="pagination">
-        <button
-          class="page-btn"
-          :disabled="currentPage === 1"
-          @click="changePage(currentPage - 1)"
+        </div>
+        <div
+          v-if="currentTab !== 'all' && !group.loading && !group.error && (group.page > 1 || group.more)"
+          class="pagination"
         >
-          上一页
-        </button>
-        <span class="page-info">第 {{ currentPage }} 页</span>
-        <button
-          class="page-btn"
-          :disabled="!videoMore"
-          @click="changePage(currentPage + 1)"
-        >
-          下一页
-        </button>
-      </div>
-      <div v-else-if="currentTab !== 'video' && totalPages > 1" class="pagination">
-        <button 
-          class="page-btn" 
-          :disabled="currentPage === 1"
-          @click="changePage(currentPage - 1)"
-        >
-          上一页
-        </button>
-        <span class="page-info">{{ currentPage }} / {{ totalPages }}</span>
-        <button 
-          class="page-btn" 
-          :disabled="currentPage === totalPages"
-          @click="changePage(currentPage + 1)"
-        >
-          下一页
-        </button>
-      </div>
+          <button class="page-btn" :disabled="group.page === 1" @click="changePage(group.value, group.page - 1)">
+            上一页
+          </button>
+          <span class="page-info">
+            {{ group.value === 'video' ? `第 ${group.page} 页` : `${group.page} / ${Math.ceil((group.total || 0) / pageSize)}` }}
+          </span>
+          <button class="page-btn" :disabled="!group.more" @click="changePage(group.value, group.page + 1)">
+            下一页
+          </button>
+        </div>
+      </section>
     </div>
-  </div>
+  </main>
 </template>
 
 <script setup lang="ts">
 import FollowButton from '@/components/FollowButton.vue'
 import ContentState from '@/components/ContentState.vue'
-import { ref, computed, watch, onUnmounted } from 'vue'
+import { ChevronRight } from '@lucide/vue'
+import { ref, computed, reactive, watch, onUnmounted } from 'vue'
 import { latestRequest } from '@/utils/latestRequest'
 import { errorMessage } from '@/utils/feedback'
 import SearchHighlight from '@/components/SearchHighlight.vue'
@@ -201,29 +181,85 @@ import type { ChannelVideo, VideoPage } from '@/utils/videoChannel'
 const route = useRoute()
 const router = useRouter()
 
-const keyword = ref('')
-const submittedKeyword = ref('')
-const searchError = ref('')
-const requests = latestRequest()
-const results = ref<any[]>([])
-const loading = ref(false)
-const total = ref(0)
-const currentPage = ref(1)
-const pageSize = ref(10)
-const currentTab = ref('article')
-const sortBy = ref('')  // 空字符串表示相关度排序
+type ArticleHit = {
+  articleId: string
+  title: string
+  summary?: string
+  tags?: string
+  coverImage?: string
+  requiredLevel: number
+  authorName?: string
+  authorAvatar?: string
+  userId: string
+  viewCount?: number
+  likeCount?: number
+  createTime: string
+}
+type UserHit = {
+  userId: string
+  nickName: string
+  avatar?: string
+  personIntroduction?: string
+  followerCount?: number
+  articleCount?: number
+}
+
+type SearchHits = { article: ArticleHit; video: ChannelVideo; user: UserHit }
+type Kind = keyof SearchHits
+type Tab = 'all' | Kind
+
+function groupState<K extends Kind>(value: K, label: string, limit: number) {
+  return {
+    value, label, limit, items: [] as SearchHits[K][], page: 1, total: null as number | null,
+    more: false, loading: false, error: '', requests: latestRequest(),
+  }
+}
+const groups = reactive({
+  video: groupState('video', '视频', 4),
+  article: groupState('article', '文章', 2),
+  user: groupState('user', '用户', 3),
+})
+const categories = Object.values(groups)
+const tabs = [{ label: '全部', value: 'all' } as const, ...categories]
+const pageSize = 10
+const sortBy = ref('')
 const videoSort = ref<'relevance' | 'latest' | 'popular'>('relevance')
-const videoMore = ref(false)
-const videoTotal = ref<number | null>(null)
 const videoAuthorNames = ref<Record<string, string>>({})
+const submittedKeyword = computed(() => String(route.query.keyword || '').trim())
+const currentTab = computed<Tab>(() => {
+  const type = route.query.type
+  return type === 'video' || type === 'article' || type === 'user' ? type : 'all'
+})
+const visibleGroups = computed(() => categories.filter(group =>
+  (currentTab.value === 'all' || group.value === currentTab.value) &&
+  (group.loading || group.error || group.items.length || group.page > 1),
+))
+const emptyTitle = computed(() => currentTab.value === 'all'
+  ? '未找到相关结果' : '未找到相关' + groups[currentTab.value].label)
 
-const tabs = [
-  { label: '文章', value: 'article' },
-  { label: '视频', value: 'video' },
-  { label: '用户', value: 'user' }
-]
+function shownItems<T>(group: { items: T[]; limit: number }) {
+  return currentTab.value === 'all' ? group.items.slice(0, group.limit) : group.items
+}
 
-const totalPages = computed(() => Math.ceil(total.value / pageSize.value))
+function countLabel(kind: Kind) {
+  const { total, items, more, page } = groups[kind]
+  if (total !== null) return total > 99 ? '99+' : String(total)
+  if (page !== 1 || !items.length) return ''
+  return String(items.length) + (more ? '+' : '')
+}
+
+const resultSummary = computed(() => {
+  if (!submittedKeyword.value) return '搜索结果'
+  const tab = currentTab.value
+  if (tab === 'all') {
+    if (categories.some(g => g.loading || g.error || g.total === null)) return '搜索结果'
+    return `共找到 ${categories.reduce((sum, g) => sum + (g.total ?? 0), 0)} 条结果`
+  }
+  const group = groups[tab]
+  if (group.loading || group.error) return '搜索结果'
+  const unit = { video: '个视频', article: '篇文章', user: '位用户' }[tab]
+  return group.total === null ? `当前页找到 ${group.items.length} ${unit}` : `共找到 ${group.total} ${unit}`
+})
 
 function videoResultRoute(item: ChannelVideo) {
   const query =
@@ -233,7 +269,7 @@ function videoResultRoute(item: ChannelVideo) {
   return { name: 'VideoDetail', params: { id: item.id }, query }
 }
 
-async function loadVideoAuthors(videos: ChannelVideo[], ticket: ReturnType<typeof requests.begin>) {
+async function loadVideoAuthors(videos: ChannelVideo[], ticket: ReturnType<typeof groups.video.requests.begin>) {
   const ids = [...new Set(videos.map((v) => v.authorId).filter(Boolean))].join(',')
   if (!ids) return
   try {
@@ -247,81 +283,57 @@ async function loadVideoAuthors(videos: ChannelVideo[], ticket: ReturnType<typeo
   }
 }
 
-function changeVideoSort() {
-  currentPage.value = 1
-  void doSearch()
-}
-
-// 搜索
-async function doSearch() {
-  const ticket = requests.begin()
-  searchError.value = ''
-  results.value = []
-  total.value = 0
-  videoMore.value = false
-  videoTotal.value = null
-  videoAuthorNames.value = {}
-  if (!submittedKeyword.value) { loading.value = false; return }
-  loading.value = true
-
+async function load(kind: Kind, page = 1) {
+  const group = groups[kind]
+  const ticket = group.requests.begin()
+  const keyword = submittedKeyword.value
+  group.page = page
+  group.error = ''
+  group.items = []
+  group.more = false
+  group.loading = true
   try {
-    if (currentTab.value === 'video') {
+    if (group.value === 'video') {
+      videoAuthorNames.value = {}
       const res = await request.get<VideoPage>('/media/videos', {
-        params: { q: submittedKeyword.value, page: currentPage.value, sort: videoSort.value },
-        signal: ticket.signal
+        params: { q: keyword, page, sort: videoSort.value },
+        signal: ticket.signal,
       })
       if (!ticket.isCurrent()) return
-      if (res.code === 200 && res.data) {
-        const items = res.data.items || []
-        results.value = items
-        videoTotal.value = typeof res.data.total === 'number' ? res.data.total : null
-        total.value = videoTotal.value ?? items.length
-        videoMore.value = Boolean(res.data.more)
-        void loadVideoAuthors(items, ticket)
-      } else {
-        throw new Error('搜索结果暂时不可用，请重新加载')
-      }
-      return
-    }
-
-    const params: any = {
-      keyword: submittedKeyword.value,
-      pageNo: currentPage.value,
-      pageSize: pageSize.value,
-      highlight: true
-    }
-
-    // 排序类型: 0=点赞, 1=时间, 2=评论, 3=收藏, 空=相关度
-    if (currentTab.value === 'article' && sortBy.value !== '') {
-      params.orderType = parseInt(sortBy.value)
-    }
-
-    const res = await request.get(currentTab.value === 'user' ? '/search/users' : '/search', { params, signal: ticket.signal })
-    if (!ticket.isCurrent()) return
-
-    if (res.code === 200 && res.data) {
-      results.value = res.data.records || res.data.list || []
-      total.value = res.data.total || 0
+      if (!res.data) throw new Error('搜索结果暂时不可用，请重新加载')
+      group.items = res.data.items || []
+      group.more = Boolean(res.data.more)
+      // MySQL fallback may only provide a next-page flag.
+      group.total = res.data.total != null ? Number(res.data.total)
+        : page === 1 && !group.more ? group.items.length : null
+      void loadVideoAuthors(group.items, ticket)
     } else {
-      throw new Error('搜索结果暂时不可用，请重新加载')
+      const res = await request.get(kind === 'user' ? '/search/users' : '/search', {
+        params: {
+          keyword, pageNo: page, pageSize, highlight: true,
+          orderType: kind === 'article' && sortBy.value !== '' ? Number(sortBy.value) : undefined,
+        },
+        signal: ticket.signal,
+      })
+      if (!ticket.isCurrent()) return
+      if (!res.data) throw new Error('搜索结果暂时不可用，请重新加载')
+      group.items = res.data.records || res.data.list || []
+      group.total = Number(res.data.total ?? group.items.length)
+      group.more = group.total > page * pageSize
     }
   } catch (error) {
-    if (ticket.isCurrent()) searchError.value = errorMessage(error, '网络连接失败，请稍后重试')
+    if (ticket.isCurrent()) group.error = errorMessage(error, '网络连接失败，请稍后重试')
   } finally {
-    if (ticket.isCurrent()) loading.value = false
+    if (ticket.isCurrent()) group.loading = false
   }
 }
 
-// 切换标签
-function changeTab(tab: string) {
-  if (currentTab.value === tab) return
-  router.replace({ query: { ...route.query, type: tab } })
+function changeTab(tab: Tab) {
+  if (currentTab.value !== tab) void router.replace({ query: { ...route.query, type: tab } })
 }
 
-// 切换页码
-function changePage(page: number) {
-  currentPage.value = page
-  doSearch()
+function changePage(kind: Kind, page: number) {
+  void load(kind, page)
   window.scrollTo(0, 0)
 }
 
@@ -348,9 +360,6 @@ function stripHtmlTags(str: string): string {
   if (!str) return ''
   return str.replace(/<[^>]*>/g, '')
 }
-
-// 图片处理
-
 
 function handleCoverError(e: Event, originalCover?: string) {
   const target = e.target as HTMLImageElement
@@ -381,22 +390,34 @@ function formatDate(dateStr: string): string {
   return localCalendarDate(date)
 }
 
-// 监听路由变化
-watch(() => [route.query.keyword, route.query.type], ([newKeyword, type]) => {
-    currentTab.value = type === 'user' ? 'user' : type === 'video' ? 'video' : 'article'
-    keyword.value = String(newKeyword || '').trim()
-    submittedKeyword.value = keyword.value
-    currentPage.value = 1
-    doSearch()
+// Keep first-page results when switching filters. Only refresh a paged or reordered section.
+watch([submittedKeyword, currentTab], ([keyword], [previous]) => {
+  const changed = keyword !== previous
+  for (const group of categories) {
+    const reordered = (group.value === 'article' && sortBy.value !== '') ||
+      (group.value === 'video' && videoSort.value !== 'relevance')
+    if (!changed && !reordered && group.page === 1) continue
+    if (group.value === 'article') sortBy.value = ''
+    if (group.value === 'video') videoSort.value = 'relevance'
+    if (changed) group.total = null
+    if (keyword) void load(group.value)
+    else {
+      group.requests.cancel()
+      group.items = []
+      group.error = ''
+      group.loading = false
+      group.page = 1
+    }
+  }
 }, { immediate: true })
 
 function authChanged() {
-  if (currentTab.value === 'user') doSearch()
+  if (submittedKeyword.value) void load('user', groups.user.page)
 }
 eventBus.on(EVENT_AUTH_CHANGED, authChanged)
 eventBus.on(EVENT_AUTH_EXPIRED, authChanged)
 onUnmounted(() => {
-  requests.cancel()
+  categories.forEach(group => group.requests.cancel())
   eventBus.off(EVENT_AUTH_CHANGED, authChanged)
   eventBus.off(EVENT_AUTH_EXPIRED, authChanged)
 })
@@ -405,7 +426,7 @@ onUnmounted(() => {
 
 <style scoped>
 .search-page {
-  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  font-family: var(--ej-font);
   min-height: 100vh;
   position: relative;
 }
@@ -421,215 +442,161 @@ onUnmounted(() => {
   z-index: -2;
 }
 
-.navbar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 70px;
-  background: color-mix(in srgb, var(--ej-surface) 10%, transparent);
-  backdrop-filter: blur(10px);
-  border-bottom: 1px solid color-mix(in srgb, var(--ej-hairline) 20%, transparent);
-  display: flex;
-  align-items: center;
-  padding: 0 50px;
-  z-index: 1000;
-}
-
-.logo {
-  font-size: 28px;
-  font-weight: bold;
-  color: var(--ej-accent);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.nav-center {
-  flex: 1;
-  display: flex;
-  justify-content: center;
-  margin: 0 20px;
-}
-
-.nav-menu {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  margin-left: auto;
-}
-
-.search-box {
-  flex: 1;
-  max-width: 500px;
-  margin: 0;
-  position: relative;
-}
-
-.search-box input {
-  width: 100%;
-  height: 42px;
-  padding: 0 50px 0 20px;
-  border: 1px solid var(--ej-line);
-  border-radius: 21px;
-  font-size: 15px;
-  outline: none;
-  background: var(--ej-surface);
-  color: var(--ej-ink);
-}
-
-.search-box input::placeholder {
-  color: var(--ej-muted);
-}
-
-/* 隐藏原生搜索清除按钮 */
-.search-box input[type="search"]::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  display: none;
-}
-
-.search-box input:focus {
-  border-color: var(--ej-accent);
-  background: var(--ej-surface);
-}
-
-.search-btn {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 34px;
-  height: 34px;
-  background: var(--ej-accent);
-  border: none;
-  border-radius: 50%;
-  color: var(--ej-surface);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.search-btn:hover {
-  background: var(--ej-ink);
-}
-
-.nav-right {
-  display: flex;
-  gap: 15px;
-}
-
-.nav-btn {
-  background: transparent;
-  color: var(--ej-body);
-  border: none;
-  padding: 10px 20px;
-  border-radius: 20px;
-  cursor: pointer;
-  font-size: 14px;
-}
-
-.nav-btn:hover {
-  background: var(--ej-canvas);
-}
-
 .container {
-  max-width: 900px;
-  margin: 100px auto 50px;
-  padding: 0 20px;
+  margin: 0 auto;
+  padding: calc(var(--ej-header-height) + 12px) 24px 56px;
 }
 
-.search-header {
-  margin-bottom: 25px;
+.search-types {
+  display: flex;
+  align-items: center;
+  gap: clamp(32px, 4vw, 64px);
+  border-bottom: 1px solid var(--ej-line);
 }
 
-.search-header h1 {
-  color: var(--ej-ink);
-  font-size: 28px;
-  margin-bottom: 10px;
+.search-types button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 0;
+  border: 0;
+  color: var(--ej-body);
+  background: transparent;
+  font: 600 18px/1.4 var(--ej-font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 160ms;
+}
+
+.search-types button:is(:hover, [aria-pressed="true"]),
+.section-heading button:hover {
+  color: var(--ej-accent);
+}
+
+.search-types button[aria-pressed="true"]::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: 2em;
+  height: 4px;
+  border-radius: 4px;
+  background: currentColor;
+}
+
+.type-count {
+  padding: 1px 6px;
+  border-radius: 12px;
+  font: 500 12px/1.4 var(--ej-font);
+  font-variant-numeric: tabular-nums;
+  background: var(--ej-soft);
+}
+
+[aria-pressed="true"] .type-count {
+  background: var(--ej-accent-soft);
+}
+
+.search-tools,
+.section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.search-tools {
+  flex-wrap: wrap;
+  padding: 18px 0 22px;
 }
 
 .search-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 400;
   color: var(--ej-body);
-  font-size: 16px;
 }
 
-.search-info .highlight {
-  color: #4facfe;
+.search-info strong {
+  color: var(--ej-ink);
   font-weight: 600;
+  font-size: 16px;
+  overflow-wrap: anywhere;
 }
 
-.filter-bar {
-  background: color-mix(in srgb, var(--ej-surface) 95%, transparent);
-  border-radius: 12px;
-  padding: 15px 20px;
-  margin-bottom: 20px;
-  display: flex;
-  justify-content: space-between;
+.section-heading {
+  margin-bottom: 14px;
+}
+
+.section-heading h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ej-ink);
+}
+
+.section-heading button {
+  display: inline-flex;
   align-items: center;
-}
-
-.filter-tabs {
-  display: flex;
-  gap: 10px;
-}
-
-.filter-tab {
-  padding: 8px 20px;
-  border: 1px solid var(--ej-line);
-  background: var(--ej-surface);
-  border-radius: 20px;
-  cursor: pointer;
-  font-size: 14px;
+  gap: 2px;
   color: var(--ej-body);
-  transition: all 0.3s;
-}
-
-.filter-tab:hover {
-  border-color: #4facfe;
-  color: #4facfe;
-}
-
-.filter-tab.active {
-  background: #4facfe;
-  border-color: #4facfe;
-  color: white;
-}
-
-.sort-options {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  color: var(--ej-body);
-}
-
-.sort-options select {
-  padding: 6px 12px;
-  border: 1px solid var(--ej-line);
-  border-radius: 6px;
-  font-size: 14px;
-  outline: none;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
   cursor: pointer;
 }
 
-.loading-state,
-.empty-state {
-  text-align: center;
-  padding: 80px 20px;
-  background: color-mix(in srgb, var(--ej-surface) 95%, transparent);
-  border-radius: 16px;
-  color: var(--ej-body);
+.result-section + .result-section {
+  margin-top: 28px;
+  padding-top: 22px;
+  border-top: 1px solid var(--ej-hairline);
 }
 
-.empty-icon {
-  font-size: 60px;
-  margin-bottom: 20px;
+.preview .article-results,
+.preview .user-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
 }
 
-.empty-tip {
-  font-size: 14px;
-  color: var(--ej-muted);
-  margin-top: 10px;
+.preview .user-results {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+}
+
+.preview .article-cover {
+  width: 148px;
+  padding: 14px 0 14px 14px;
+}
+
+.preview .article-content {
+  padding: 14px 16px;
+}
+
+.preview .article-tags,
+.preview .stats span:last-child {
+  display: none;
+}
+
+.preview .article-title {
+  font-size: 16px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.preview .user-card {
+  padding: 16px;
+}
+
+.preview .user-intro {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .result-list {
@@ -705,6 +672,7 @@ onUnmounted(() => {
 }
 
 .article-title {
+  overflow-wrap: anywhere;
   font-size: 18px;
   font-weight: 800;
   line-height: 1.5;
@@ -807,7 +775,9 @@ onUnmounted(() => {
 
 .user-info {
   flex: 1;
-  margin-left: 20px;
+  min-width: 0;
+  margin: 0 14px;
+  overflow-wrap: anywhere;
 }
 
 .user-name {
@@ -881,46 +851,74 @@ onUnmounted(() => {
 }
 
 @media (max-width: 768px) {
-  .navbar {
-    padding: 0 15px;
-    height: 55px;
+  .container {
+    padding: calc(var(--ej-header-height) + 4px) 16px 36px;
   }
 
-  .logo {
-    font-size: 20px;
+  .search-types {
+    justify-content: space-between;
+    gap: 8px;
   }
 
-  .nav-center {
+  .search-types button {
+    font-size: 16px;
+    padding-block: 13px;
+    gap: 4px;
+  }
+
+  .type-count {
+    font-size: 11px;
+    padding-inline: 4px;
+  }
+
+  .search-tools {
+    padding-block: 14px;
+  }
+
+  .result-section + .result-section {
+    margin-top: 20px;
+    padding-top: 16px;
+  }
+
+  .section-heading {
+    margin-bottom: 10px;
+  }
+
+  .section-heading h2 {
+    font-size: 16px;
+  }
+
+  .user-avatar {
+    width: 44px;
+    height: 44px;
+  }
+
+  .user-info {
     margin: 0 10px;
-    flex: 1;
   }
 
-  .search-box {
-    margin: 0;
-    max-width: none;
+  .user-name {
+    font-size: 16px;
   }
 
-  .search-box input {
-    height: 36px;
-    font-size: 13px;
-  }
-
-  .nav-menu {
-    margin-left: 10px;
-  }
-
-  .nav-btn {
-    padding: 6px 12px;
+  .user-stats,
+  .stats {
+    flex-wrap: wrap;
+    gap: 4px 8px;
     font-size: 12px;
   }
 
-  .main-content {
-    padding: 20px 15px;
-    margin-top: 75px;
+  .article-meta {
+    flex-wrap: wrap;
   }
 
   .article-card {
     flex-direction: column;
+  }
+
+  .preview .article-cover {
+    width: 100%;
+    padding: 12px 12px 0;
   }
 
   .article-cover {
@@ -944,49 +942,6 @@ onUnmounted(() => {
 }
 
 @media (max-width: 480px) {
-  .navbar {
-    padding: 0 12px;
-    height: 50px;
-  }
-
-  .logo {
-    font-size: 18px;
-  }
-
-  .search-box input {
-    height: 34px;
-    font-size: 12px;
-    padding: 0 35px 0 12px;
-  }
-
-  .nav-btn {
-    padding: 5px 10px;
-    font-size: 11px;
-  }
-
-  .main-content {
-    padding: 15px 10px;
-    margin-top: 65px;
-  }
-
-  .search-header h2 {
-    font-size: 18px;
-  }
-
-  .filter-tabs {
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  .filter-tab {
-    padding: 6px 12px;
-    font-size: 12px;
-  }
-
-  .article-info h3 {
-    font-size: 15px;
-  }
-
   .article-summary {
     font-size: 12px;
   }

@@ -98,6 +98,7 @@ test('answer feedback uses the paper dropdown and keyboard selection preserves s
 test('empty string remains a valid filter option and sort changes still send the original value',async({page})=>{
   const {errors,searches}=await fixture(page)
   await page.goto('/search?keyword=缓存')
+  await page.getByRole('button',{name:'文章',exact:true}).click()
   const sort=page.getByRole('combobox',{name:'排序方式',exact:true})
   await expect(selectRoot(sort)).toContainText('相关度')
   await sort.click();await page.getByRole('option',{name:'最多收藏',exact:true}).click()

@@ -870,6 +870,36 @@
 }
 
 .composer-options :deep(.browser-control) { padding: 0; }
+.web-search-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--ej-line);
+  background: var(--ej-surface);
+  color: var(--ej-muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+.web-search-toggle:hover:not(:disabled) {
+  border-color: var(--ej-ink);
+  color: var(--ej-ink);
+}
+.web-search-toggle.active {
+  background: color-mix(in srgb, var(--ej-accent-soft) 78%, var(--ej-surface));
+  border-color: color-mix(in srgb, var(--ej-accent) 45%, var(--ej-line));
+  color: var(--ej-accent);
+  font-weight: 600;
+}
+.web-search-toggle:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
 .reload-chat-models {
   background: transparent;
   border: 0;

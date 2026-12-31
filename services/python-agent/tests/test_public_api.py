@@ -81,25 +81,62 @@ class PublicApiTests(unittest.TestCase):
         path = '/api/agent/models'
         self.assertEqual(self.client.get(path).status_code, 401)
         with (patch.object(public_api.settings, 'LLM_PROVIDER', 'gemini'),
+              patch.object(public_api.settings, 'AGENT_WEB_SEARCH_ENABLED', True),
+              patch.object(public_api.capability_switches, 'sync', AsyncMock()),
+              patch.object(public_api.capability_switches, 'is_enabled', return_value=True),
               patch.object(public_api, 'available_chat_models', return_value={'deepseek': 'DeepSeek'})):
             response = self.call('GET', path)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()['data'], {'defaultProvider': 'deepseek', 'models': [
-            {'provider': 'deepseek', 'label': 'DeepSeek', 'thinkingLevels': [], 'defaultThinkingLevel': None},
-        ]})
+        self.assertEqual(response.json()['data'], {
+            'defaultProvider': 'deepseek',
+            'webSearchAvailable': True,
+            'models': [
+                {'provider': 'deepseek', 'label': 'DeepSeek', 'thinkingLevels': [], 'defaultThinkingLevel': None},
+            ],
+        })
         with (patch.object(public_api.settings, 'LLM_PROVIDER', 'gemini'),
               patch.object(public_api.settings, 'GEMINI_THINKING_LEVEL', 'medium'),
+              patch.object(public_api.settings, 'AGENT_WEB_SEARCH_ENABLED', True),
+              patch.object(public_api.capability_switches, 'sync', AsyncMock()),
+              patch.object(public_api.capability_switches, 'is_enabled', return_value=False),
               patch.object(public_api, 'available_chat_models', return_value={
                   'deepseek': 'DeepSeek', 'gemini': 'Gemini 4 Hydrogen', 'gemini-neon': 'Gemini 4 Neon'})):
             gemini_response = self.call('GET', path)
         self.assertEqual(gemini_response.status_code, 200)
-        self.assertEqual(gemini_response.json()['data'], {'defaultProvider': 'gemini', 'models': [
-            {'provider': 'deepseek', 'label': 'DeepSeek', 'thinkingLevels': [], 'defaultThinkingLevel': None},
-            {'provider': 'gemini', 'label': 'Gemini 4 Hydrogen',
-             'thinkingLevels': ['low', 'medium', 'high', 'xhigh'], 'defaultThinkingLevel': 'medium'},
-            {'provider': 'gemini-neon', 'label': 'Gemini 4 Neon',
-             'thinkingLevels': ['low', 'medium', 'high', 'xhigh'], 'defaultThinkingLevel': 'low'},
-        ]})
+        self.assertEqual(gemini_response.json()['data'], {
+            'defaultProvider': 'gemini',
+            'webSearchAvailable': False,
+            'models': [
+                {'provider': 'deepseek', 'label': 'DeepSeek', 'thinkingLevels': [], 'defaultThinkingLevel': None},
+                {'provider': 'gemini', 'label': 'Gemini 4 Hydrogen',
+                 'thinkingLevels': ['low', 'medium', 'high', 'xhigh'], 'defaultThinkingLevel': 'medium'},
+                {'provider': 'gemini-neon', 'label': 'Gemini 4 Neon',
+                 'thinkingLevels': ['low', 'medium', 'high', 'xhigh'], 'defaultThinkingLevel': 'low'},
+            ],
+        })
+
+    def test_admin_capability_switches_and_chat_allow_web(self):
+        self.application.chat = AsyncMock(return_value={})
+        with patch.object(public_api.mcp_directory, 'require_admin', AsyncMock()) as require_admin, \
+                patch.object(public_api.capability_switches, 'sync', AsyncMock()), \
+                patch.object(public_api.capability_switches, 'list_items', return_value=[
+                    {'key': 'web_search', 'label': '联网搜索', 'enabled': True, 'effectiveEnabled': True},
+                ]), \
+                patch.object(public_api.capability_switches, 'set_enabled', AsyncMock(return_value={
+                    'key': 'web_search', 'label': '联网搜索', 'enabled': False, 'effectiveEnabled': False,
+                })) as set_enabled:
+            listed = self.call('GET', '/api/agent/admin/capabilities')
+            self.assertEqual(listed.status_code, 200)
+            self.assertEqual(listed.json()['data'][0]['key'], 'web_search')
+            updated = self.call('PUT', '/api/agent/admin/capabilities/web_search', json={'enabled': False})
+            self.assertEqual(updated.status_code, 200)
+            self.assertFalse(updated.json()['data']['enabled'])
+            set_enabled.assert_awaited_once_with('web_search', False)
+            self.assertEqual(require_admin.await_count, 2)
+
+        response = self.call('POST', '/api/agent/chat', json={'message': '你好', 'allowWeb': False})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(self.application.chat.call_args.args[0].allow_web)
 
     def test_context_usage_endpoints_pass_authenticated_owner(self):
         from app.services.context_usage import context_usage

@@ -6,11 +6,12 @@ from typing import Callable
 
 from app.config import settings
 from app.security.delegation import current_identity
+from app.services.capability_switches import capability_switches
 
 
 def _authenticated(state):
     uid = state.get('user_id')
-    if not settings.PRIVATE_TOOLS_ENABLED or type(uid) is not int or uid <= 0:
+    if not capability_switches.is_enabled('private_tools', settings.PRIVATE_TOOLS_ENABLED) or type(uid) is not int or uid <= 0:
         return False
     identity = current_identity.get()
     # A service key or persisted user_id alone cannot prove the user's identity.
@@ -43,12 +44,12 @@ class ReadPolicy:
 
 READ_POLICIES = MappingProxyType({
     'platform_read': ReadPolicy('public', lambda state: True),
-    'web_search': ReadPolicy('run_only', lambda state: settings.AGENT_WEB_SEARCH_ENABLED),
+    'web_search': ReadPolicy('run_only', lambda state: capability_switches.is_enabled('web_search', settings.AGENT_WEB_SEARCH_ENABLED)),
     'conversation_read': ReadPolicy('private', _conversation, _require_owner),
-    'favorites_read': ReadPolicy('private', lambda state: settings.FAVORITES_ENABLED and authenticated_account(state)),
-    'order_read': ReadPolicy('private', lambda state: settings.ORDERS_ENABLED and authenticated_account(state)),
-    'coin_read': ReadPolicy('private', lambda state: settings.COINS_ENABLED and authenticated_account(state)),
-    'notification_read': ReadPolicy('private', lambda state: settings.NOTIFICATIONS_ENABLED and authenticated_account(state)),
-    'decoration_read': ReadPolicy('private', authenticated_account),
+    'favorites_read': ReadPolicy('private', lambda state: capability_switches.is_enabled('favorites_read', settings.FAVORITES_ENABLED) and authenticated_account(state)),
+    'order_read': ReadPolicy('private', lambda state: capability_switches.is_enabled('order_read', settings.ORDERS_ENABLED) and authenticated_account(state)),
+    'coin_read': ReadPolicy('private', lambda state: capability_switches.is_enabled('coin_read', settings.COINS_ENABLED) and authenticated_account(state)),
+    'notification_read': ReadPolicy('private', lambda state: capability_switches.is_enabled('notification_read', settings.NOTIFICATIONS_ENABLED) and authenticated_account(state)),
+    'decoration_read': ReadPolicy('private', lambda state: capability_switches.is_enabled('decoration_read', True) and authenticated_account(state)),
     'own_private_read': ReadPolicy('private', _authenticated),
 })

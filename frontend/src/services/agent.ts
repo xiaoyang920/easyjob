@@ -17,7 +17,7 @@ export type ChatModel = {
 const conversationUrl = (id: string) => '/agent/conversations/' + encodeURIComponent(id)
 const runUrl = (id: string) => '/agent/runs/' + encodeURIComponent(id)
 
-export async function getChatModels(): Promise<{ data: { models: ChatModel[]; defaultProvider: ModelProvider | null } }> {
+export async function getChatModels(): Promise<{ data: { models: ChatModel[]; defaultProvider: ModelProvider | null; webSearchAvailable?: boolean } }> {
   return request.get('/agent/models')
 }
 
@@ -65,6 +65,7 @@ export type ChatRequest = {
   conversationId: string | null
   modelProvider?: ModelProvider
   thinkingLevel?: ThinkingLevel
+  allowWeb?: boolean
   editorContext?: EditorSnapshot
   browserOnDemand?: boolean
   browserPresenceId?: string

@@ -27,6 +27,7 @@ export function useChatModels() {
   const rememberedThinkingLevel = ref<ThinkingLevel | ''>((readPreference(preferredThinkingKey) as ThinkingLevel | null) || '')
   const chatModelsLoading = ref(false)
   const chatModelsFailed = ref(false)
+  const webSearchAvailable = ref(true)
   const currentChatModel = computed(() => chatModels.value.find(model => model.provider === selectedModelProvider.value))
   const thinkingLevelOptions = computed(() =>
     (currentChatModel.value?.thinkingLevels || []).map(level => ({ value: level, label: thinkingLevelLabels[level] || level }))
@@ -62,6 +63,7 @@ export function useChatModels() {
       if (!Array.isArray(data?.models)) throw new Error('模型列表格式无效')
       chatModels.value = data.models
       defaultProvider = data.defaultProvider
+      webSearchAvailable.value = data.webSearchAvailable !== false
       applyPreference()
     } catch {
       chatModelsFailed.value = true
@@ -81,5 +83,5 @@ export function useChatModels() {
       syncThinkingLevel(currentChatModel.value)
     }
   }
-  return { chatModels, selectedModelProvider, selectedThinkingLevel, rememberedThinkingLevel, chatModelsLoading, chatModelsFailed, thinkingLevelOptions, loadChatModels, selectChatModel }
+  return { chatModels, selectedModelProvider, selectedThinkingLevel, rememberedThinkingLevel, chatModelsLoading, chatModelsFailed, webSearchAvailable, thinkingLevelOptions, loadChatModels, selectChatModel }
 }

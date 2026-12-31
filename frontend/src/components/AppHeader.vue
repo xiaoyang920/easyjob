@@ -110,8 +110,7 @@ const title = computed(() => route.name === 'GrowthShop' ? '硬币商城' : titl
 const searchable = computed(() => ['Home', 'Search', 'UserSpace'].includes(String(route.name)))
 function search(value: string) {
   const query: Record<string, string> = { keyword: value }
-  if (route.name === 'Home' && route.query.tab === 'videos') query.type = 'video'
-  else if (route.name === 'Search' && route.query.type) query.type = String(route.query.type)
+  if (route.name === 'Search' && route.query.type) query.type = String(route.query.type)
   void router.push({ path: '/search', query })
 }
 watch(() => route.fullPath, () => {
@@ -305,5 +304,10 @@ html.dark #app .navbar.app-header.is-over-banner > .search-box .search-btn { col
   #app .app-header > .search-box.mobile-search-open { display:block; position:absolute; top:calc(100% + 8px); left:18px; right:18px; width:auto; background:var(--ej-surface); }
   #app .app-header .mobile-search-open .search-history-panel { position:absolute; inset:calc(100% + 8px) 0 auto; }
   #app .app-header-tools .header-tools-toggle { padding:8px; font-size:11px; }
+}
+@media(max-width:360px) {
+  #app .navbar.app-header { padding-inline:12px; gap:6px; }
+  #app .app-header .app-navigation > .nav-btn { padding-inline:10px; }
+  #app .app-header-right { gap:6px; }
 }
 </style>

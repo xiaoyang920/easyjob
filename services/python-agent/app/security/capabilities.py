@@ -2,6 +2,7 @@
 from app.config import settings
 from app.models.memory_overlay import turn_memory_context
 from app.security.tool_policies import READ_POLICIES
+from app.services.capability_switches import capability_switches
 from app.tools.public_queries import BUSINESS_TOOLS
 from app.services.browser_control import BROWSER_TOOLS
 
@@ -35,7 +36,7 @@ def task_capabilities(task, state=None) -> frozenset[str]:
             return frozenset({'browser_control'})
         if task.tool_name in ('read_task_result', 'read_task_results'):
             allowed = {'platform_read'}
-            if (task.tool_args or {}).get('allow_web') and settings.AGENT_WEB_SEARCH_ENABLED:
+            if (task.tool_args or {}).get('allow_web') and capability_switches.is_enabled('web_search', settings.AGENT_WEB_SEARCH_ENABLED):
                 allowed.add('web_search')
             return frozenset(allowed)
     if task.kind == 'search' and task.retrieval_target == 'editor':
@@ -49,7 +50,7 @@ def task_capabilities(task, state=None) -> frozenset[str]:
     allowed = {"search": {"platform_read"}, "tool": set(), "analysis": set(), "writing": {"draft_generate"}}[task.kind]
     if task.allow_web and task.kind != "search":
         raise PermissionError("当前任务不能请求联网能力")
-    if task.kind == "search" and task.allow_web and settings.AGENT_WEB_SEARCH_ENABLED:
+    if task.kind == "search" and task.allow_web and capability_switches.is_enabled('web_search', settings.AGENT_WEB_SEARCH_ENABLED):
         allowed.add("web_search")
     return frozenset(allowed)
 
