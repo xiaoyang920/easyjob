@@ -24,7 +24,7 @@ for i in {1..60}; do
 done
 docker exec "$id" sh -c "$probe"
 if docker exec -e MYSQL_ROOT_PASSWORD=wrong "$id" sh -c "$probe"; then exit 1; fi
-docker exec "$id" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot easyjob -e "CREATE TABLE sample(id INT PRIMARY KEY); INSERT INTO sample VALUES(100)"'
+docker exec "$id" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot easyjob -e "CREATE TABLE sample(id INT PRIMARY KEY); INSERT INTO sample VALUES(100); CREATE DEFINER=CURRENT_USER VIEW sample_view AS SELECT id FROM sample"'
 EJ_MYSQL="$id" EJ_BACKUP_DIR="$dir/backups" bash deploy/ops/backup.sh sql-only
 bash deploy/ops/restore-check.sh "$dir"/backups/ej-*
 echo bad >> "$dir"/backups/ej-*/easyjob.sql.gz
